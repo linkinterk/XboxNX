@@ -38,6 +38,8 @@ void crash_guard_push(jmp_buf *jb, bool quiet);
 void crash_guard_pop(void);
 /* Dónde leer la instrucción x86 que corría (para el informe). */
 void crash_set_eip(const uint32_t *eip);
+/* v0.18.88: dónde empieza la memoria plana (para decir si el fallo fue ahí). */
+void crash_set_flat(const void *flat);
 /* Una línea para la pantalla con lo que pasó en g_crash. */
 void crash_summary(char *out, size_t n);
 /* Qué está haciendo la app al salir (va en cierre.txt si algo falla ahí). */

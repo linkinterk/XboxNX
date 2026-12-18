@@ -2669,7 +2669,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
     nb->eip = eip;
     nb->ppage = pp;
     if (!c->vm->code[pp]) {
-        c->vm->code[pp] = 1;
+        vm_set_code(c->vm, pp);
     }
     nb->gen = c->vm->gen[pp];
     nb->n = n;
@@ -2993,6 +2993,12 @@ static CpuStop run_blocks_(Cpu *c, uint64_t max)
         }
 #ifdef HAVE_JIT
         if (c->jit_hot) {
+            if (__builtin_expect(c->vm->flat_fails != g_jit_flat_fails, 0)) {
+                /* v0.18.88: un tramo no entró en la ventana plana: todo lo
+                 * traducido con ella (la pila no mira) otra vez, sin ella */
+                g_jit_flat_fails = c->vm->flat_fails;
+                jit_flush_all();
+            }
             bool have = b->jit && b->jit_epoch == g_jit.epoch;
             if (!have && ++b->hits >= c->jit_hot) {
                 uint64_t t0 = cpu_tick();

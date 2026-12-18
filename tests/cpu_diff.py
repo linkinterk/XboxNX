@@ -226,7 +226,7 @@ def gen():
 def run_unicorn(code, regs, flags, mem, stack, until=None):
     mu = Uc(UC_ARCH_X86, UC_MODE_32)
     mu.mem_map(0, 0x4000)  # el destino de saltos y llamadas cercanas también
-    mu.mem_map(MEM, 0x1000)
+    mu.mem_map(MEM, 0x2000)
     mu.mem_map(STACK - 0x1000, 0x2000)
     mu.mem_write(CODE, code + b"\x90" * 16)
     mu.mem_write(MEM, mem)

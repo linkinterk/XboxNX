@@ -1063,6 +1063,18 @@ void ui_resumen_exit(Runner *r)
     if (r->end[0]) {
         fprintf(f, "Al salir · el juego terminó: %s\n", r->end);
     }
+    if (r->k && r->k->vm) { /* v0.18.88 */
+        const Vm *vm = r->k->vm;
+        if (vm->flat) {
+            fprintf(f, "Al salir · memoria plana (fastmem): sí, %u tramos%s", vm->nruns,
+                    vm->flat_fails ? "" : "\n");
+            if (vm->flat_fails) {
+                fprintf(f, ", %u no entraron (el JIT siguió sin ella)\n", vm->flat_fails);
+            }
+        } else {
+            fprintf(f, "Al salir · memoria plana (fastmem): no (%s)\n", vm->flat_why[0] ? vm->flat_why : "?");
+        }
+    }
     if (r->k) {
         unsigned nm = 0;
         for (unsigned ord = 1; ord < K_ORDINAL_MAX; ord++) {

@@ -212,6 +212,12 @@ typedef struct Em {
     uint32_t *xw_first;        /* la primera escritura a un xmm de esta instrucción */
     bool fz;                   /* v0.18.80: la instrucción deja NZCV de un fcmp (comiss): su lento lo rehace */
     uint8_t nzk;               /* v0.18.86: la instrucción deja NZCV de este tipo: su lento lo rehace de lf_* */
+    /* v0.18.88: memoria plana. flat: este bloque la usa (x27 = vm->flat, x28 =
+     * vm->fslow; sin la página guardada). Tras emit_page, x10 = x27 y x11 = w9
+     * (fx_at: justo después de esos dos mov); acc1 los quita si lo que sigue
+     * es un solo acceso [x10, x11], que pasa a ser [x27, w9, uxtw] (fold). */
+    bool flat, fold;
+    uint32_t *fx_at;
 } Em;
 /* v0.18.80: lf_kind/nzcv tras comiss/ucomiss hechos aquí (NZCV = fcmp a, b) */
 #define LFK_FCMP 32u
@@ -219,13 +225,57 @@ typedef struct Em {
 #define LFK_TZ 33u   /* test: solo ZF */
 #define LFK_CMPN 34u /* cmp con los dos extendidos (sin signo, o con signo para jl/jge/jle/jg) */
 
-static inline void E(Em *e, uint32_t ins)
+static inline void E_raw(Em *e, uint32_t ins)
 {
     if (e->p < e->end) {
         *e->p++ = ins;
     } else {
         e->full = true;
     }
+}
+
+#define XFLAT 27 /* v0.18.88: vm->flat (con la memoria plana) */
+#define XFS 28   /* vm->fslow */
+
+#define MOV_X10_FLAT (0xAA0003EAu | (uint32_t)XFLAT << 16) /* mov x10, x27 */
+#define MOV_W11_W9 0x2A0903EBu                             /* mov w11, w9: x10 + x11 = la dirección */
+
+/* v0.18.88: el acceso que sigue a acc1 */
+static void fold_emit(Em *e, uint32_t ins)
+{
+    e->fold = false;
+    /* ldr/str (de cualquier tamaño, también SIMD) [x10, x11]: [x27, w9, uxtw] */
+    if ((ins & 0x3B20FC00u) == 0x38206800u && ((ins >> 5) & 31u) == 10u && ((ins >> 16) & 31u) == 11u) {
+        E_raw(e, (ins & ~(0x1Fu << 5 | 0x1Fu << 16 | 7u << 13)) | (uint32_t)XFLAT << 5 | 9u << 16 | 2u << 13);
+        return;
+    }
+    if (ins == 0x8B0B014Du) { /* add x13, x10, x11: add x13, x27, w9, uxtw */
+        E_raw(e, 0x8B204000u | 9u << 16 | (uint32_t)XFLAT << 5 | 13u);
+        return;
+    }
+    E_raw(e, MOV_X10_FLAT); /* no era: los dos mov otra vez */
+    E_raw(e, MOV_W11_W9);
+    E_raw(e, ins);
+}
+
+static inline void E(Em *e, uint32_t ins)
+{
+    if (__builtin_expect(e->fold, 0)) {
+        fold_emit(e, ins);
+        return;
+    }
+    E_raw(e, ins);
+}
+
+/* v0.18.88: lo próximo es un solo acceso [x10, x11] y después nadie usa x10 ni
+ * x11: sin los dos mov de la memoria plana (si vienen justo antes) */
+static void acc1(Em *e)
+{
+    if (e->flat && e->fx_at && e->fx_at == e->p && !e->full) {
+        e->p -= 2;
+        e->fold = true;
+    }
+    e->fx_at = NULL;
 }
 
 enum { X0 = 0, X1 = 1, W9 = 9, W10 = 10, W11 = 11, W12 = 12, W13 = 13, XC = 19, XRAM = 20, XPT = 21, XCODE = 22,
@@ -728,14 +778,57 @@ static void pc_post(Em *e, uint32_t *hit, int est, bool write)
 /* lea: al registro del x86 (sin segmento) */
 static void emit_ea_to(Em *e, const Insn *in, int dst) { emit_ea_at(e, in, false, dst); }
 
+/* v0.18.88: con la memoria plana, la página de w9 para n bytes: una mirada a
+ * fslow (bit 0: no se puede leer directo; cualquiera: no se puede escribir)
+ * y el acceso queda [x27, w9, uxtw] (fx). Cruzar a la página siguiente no se
+ * mira: en la ventana es la que sigue. La pila (push, pop, call, ret, [esp +
+ * d]) ni siquiera mira: siempre es RAM sin código. */
+/* CPU_PILA_MIRA=1: la pila también mira fslow (las pruebas al azar ponen
+ * cualquier cosa en ESP; un juego no hace push con ESP fuera de su pila) */
+static int g_jit_stk_check = -1;
+static void flat_page(Em *e, bool write, unsigned n, uint32_t **slow1, uint32_t **slow2, uint32_t **slow3)
+{
+    const Insn *in = e->cur_in;
+    bool stk = e->pc_stack || (in && e->ea_mark == e->p && e->ea_in == in && in->base == R_ESP &&
+                               in->index == NOREG && !in->fs);
+    (void)n;
+    e->pc_stack = false;
+    e->pc_cand = false;
+    *slow1 = *slow2 = *slow3 = NULL;
+    if (g_jit_lento == 1) {
+        *slow2 = fwd_cb(e, J_CBZ, 31); /* pruebas: siempre el lento */
+    } else if (g_jit_lento == 2) {
+        *slow2 = e->p;
+        E(e, 0x37000000u | 4u << 19 | (uint32_t)W9); /* tbnz w9, #4: la mitad de las veces */
+    }
+    if (g_jit_stk_check < 0) {
+        g_jit_stk_check = getenv("CPU_PILA_MIRA") != NULL;
+    }
+    if (!stk || g_jit_lento || g_jit_stk_check) {
+        lsrw(e, W13, W9, 12);
+        ldrb_r(e, W13, XFS, W13);
+        if (write) {
+            *slow1 = fwd_cb(e, J_CBNZ, W13);
+        } else {
+            *slow1 = e->p;
+            E(e, 0x37000000u | (uint32_t)W13); /* tbnz w13, #0 */
+        }
+    }
+    E(e, MOV_X10_FLAT);
+    E(e, MOV_W11_W9);
+    e->fx_at = e->p;
+}
+
 /* v0.18.87: el operando es una dirección fija (mov eax, [0x404FE0]: las
  * variables globales): la página y el offset se saben al traducir; queda
  * leer la tabla, ver que esté (y que no tenga código si se escribe). */
 static int g_jit_pc = -1;
+static int g_jit_flat = -1; /* v0.18.88: CPU_SIN_FASTMEM=1 (sin_fastmem.txt): sin la memoria plana */
+static unsigned g_jit_flat_fails; /* los vm->flat_fails que ya vio el despachador */
 static bool page_const(Em *e, bool write, unsigned n, uint32_t **slow1, uint32_t **slow2, uint32_t **slow3)
 {
     const Insn *in = e->cur_in;
-    if (!g_jit_pc || !in || e->pc_stack || e->ea_mark != e->p || e->ea_in != in || in->base != NOREG ||
+    if (!g_jit_pc || e->flat || !in || e->pc_stack || e->ea_mark != e->p || e->ea_in != in || in->base != NOREG ||
         in->index != NOREG || in->fs) {
         return false;
     }
@@ -766,6 +859,10 @@ static bool page_const(Em *e, bool write, unsigned n, uint32_t **slow1, uint32_t
  * Si no está (o es de código y se va a escribir) salta al camino lento. */
 static void emit_page(Em *e, bool write, uint32_t **slow1, uint32_t **slow2, uint32_t **slow3)
 {
+    if (e->flat) {
+        flat_page(e, write, 4, slow1, slow2, slow3);
+        return;
+    }
     if (page_const(e, write, 4, slow1, slow2, slow3)) {
         return;
     }
@@ -1020,9 +1117,9 @@ static void emit_load_or_call(Em *e, const Block *b, unsigned i, const Vm *vm, v
     emit_ea(e, in, true);
     emit_page(e, false, &s1, &s2, &s3);
     if (then == then_mov_ge) { /* v0.18.61: directo al registro del x86 */
-        ldrw_r(e, k_rmap[in->reg], W10, W11);
+        acc1(e); ldrw_r(e, k_rmap[in->reg], W10, W11);
     } else {
-        ldrw_r(e, W12, W10, W11);
+        acc1(e); ldrw_r(e, W12, W10, W11);
         then(e, in);
     }
     uint32_t *sites[2] = {s1, s2};
@@ -1047,7 +1144,7 @@ static void emit_store_src(Em *e, const Block *b, unsigned i, const Vm *vm, int 
 {
     uint32_t *s1, *s2, *s3;
     emit_page(e, true, &s1, &s2, &s3);
-    strw_r(e, src, W10, W11);
+    acc1(e); strw_r(e, src, W10, W11);
     uint32_t *sites[3] = {s1, s2, s3};
     slow_cold(e, b, i, vm, sites, 3);
 }
@@ -1212,6 +1309,10 @@ static void strd_r(Em *e, int vt, int rn, int rm) { E(e, 0xFC206800u | (uint32_t
 /* Como emit_page, para 8 bytes. */
 static void emit_page8(Em *e, bool write, uint32_t **slow1, uint32_t **slow2, uint32_t **slow3)
 {
+    if (e->flat) {
+        flat_page(e, write, 8, slow1, slow2, slow3);
+        return;
+    }
     if (page_const(e, write, 8, slow1, slow2, slow3)) {
         return;
     }
@@ -1329,7 +1430,7 @@ static void mmx_src(Em *e, const Insn *in, uint32_t **s1, uint32_t **s2)
     uint32_t *s3;
     emit_ea(e, in, true);
     emit_page8(e, false, s1, s2, &s3);
-    ldrd_r(e, 1, W10, W11);
+    acc1(e); ldrd_r(e, 1, W10, W11);
 }
 
 static void mmx_tail(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t *s1, uint32_t *s2)
@@ -1370,7 +1471,7 @@ static bool emit_mmx(Em *e, const Block *b, unsigned i, const Vm *vm)
         }
         emit_ea(e, in, true);
         emit_page8(e, true, &s1, &s2, &s3);
-        strd_r(e, 0, W10, W11);
+        acc1(e); strd_r(e, 0, W10, W11);
         uint32_t *sites[3] = {s1, s2, s3};
         slow_cold(e, b, i, vm, sites, 3);
         return true;
@@ -1384,7 +1485,7 @@ static bool emit_mmx(Em *e, const Block *b, unsigned i, const Vm *vm)
         } else {
             emit_ea(e, in, true);
             emit_page(e, false, &s1, &s2, &s3);
-            ldrw_r(e, W12, W10, W11);
+            acc1(e); ldrw_r(e, W12, W10, W11);
             E(e, 0x1E270000u | (uint32_t)W12 << 5 | 0u);
             strd(e, 0, XC, MMOFF(in->reg));
         }
@@ -1468,6 +1569,10 @@ static void strh_r(Em *e, int rt, int rn, int rm) { E(e, 0x78206800u | (uint32_t
 /* Como emit_page, para un acceso de n bytes. */
 static void emit_page_n(Em *e, bool write, unsigned n, uint32_t **slow1, uint32_t **slow2, uint32_t **slow3)
 {
+    if (e->flat) {
+        flat_page(e, write, n, slow1, slow2, slow3);
+        return;
+    }
     if (page_const(e, write, n, slow1, slow2, slow3)) {
         return;
     }
@@ -1678,9 +1783,9 @@ static bool emit_more(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned 
             emit_ea(e, in, true);
             emit_page_n(e, false, in->aop, &s1, &s2, &s3);
             if (in->aop == 1) {
-                ldrb_r(e, W12, W10, W11);
+                acc1(e); ldrb_r(e, W12, W10, W11);
             } else {
-                ldrh_r(e, W12, W10, W11);
+                acc1(e); ldrh_r(e, W12, W10, W11);
             }
         }
         if (sx) {
@@ -1710,10 +1815,10 @@ static bool emit_more(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned 
             emit_ea(e, in, true);
             emit_page_n(e, false, n, &s1, &s2, &s3);
             if (n == 1) {
-                ldrb_r(e, W12, W10, W11);
+                acc1(e); ldrb_r(e, W12, W10, W11);
                 strb(e, W12, XC, ro);
             } else {
-                ldrh_r(e, W12, W10, W11);
+                acc1(e); ldrh_r(e, W12, W10, W11);
                 strh_i(e, W12, XC, ro);
             }
             uint32_t *done = fwd_b(e);
@@ -1741,9 +1846,9 @@ static bool emit_more(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned 
         emit_ea(e, in, true);
         emit_page_n(e, true, n, &s1, &s2, &s3);
         if (n == 1) {
-            strb_r(e, W12, W10, W11);
+            acc1(e); strb_r(e, W12, W10, W11);
         } else {
-            strh_r(e, W12, W10, W11);
+            acc1(e); strh_r(e, W12, W10, W11);
         }
         uint32_t *done = fwd_b(e);
         fallback_tail(e, b, i, vm, done, s1, s2, s3);
@@ -2183,7 +2288,7 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
             uint32_t *s1, *s2, *s3;
             e->pc_stack = true;
             emit_page(e, true, &s1, &s2, &s3);
-            strw_r(e, src, W10, W11);
+            acc1(e); strw_r(e, src, W10, W11);
             strw(e, W9, XC, ROFF(R_ESP));
             uint32_t *sites[3] = {s1, s2, s3};
             slow_cold(e, b, i, vm, sites, 3);
@@ -2195,7 +2300,7 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
         mov_w(e, W9, k_rmap[R_ESP]);
         e->pc_stack = true;
         emit_page(e, false, &s1, &s2, &s3);
-        ldrw_r(e, k_rmap[in->reg], W10, W11);
+        acc1(e); ldrw_r(e, k_rmap[in->reg], W10, W11);
         addwi(e, k_rmap[R_ESP], W9, 4);
         uint32_t *sites[2] = {s1, s2};
         slow_cold(e, b, i, vm, sites, 2);
@@ -2369,6 +2474,7 @@ static unsigned emit_stack_run(Em *e, const Block *b, unsigned i, const Vm *vm)
         mov_w(e, W9, k_rmap[R_ESP]);
     }
     emit_page_n(e, push, 4 * k, &s1, &s2, &s3);
+    acc1(e);
     E(e, 0x8B0B014Du); /* add x13, x10, x11 */
     for (unsigned j = 0; j < k; j++) {
         const Insn *in = &b->in[i + j];
@@ -2399,6 +2505,19 @@ static unsigned emit_stack_run(Em *e, const Block *b, unsigned i, const Vm *vm)
     patch(e, done);
     e->nzcv = e->nzcv_prev = 0;
     return k;
+}
+
+/* Todo lo traducido deja de valer (solo desde el despachador: nada del JIT en la pila) */
+static void jit_flush_all(void)
+{
+    if (!g_jit.rw) {
+        return;
+    }
+    g_jit.used = g_jit.base;
+    g_jit.epoch++;
+    jit_table_clear();
+    memset(g_jcnt, 0, sizeof(g_jcnt));
+    g_jcnt_next = 1;
 }
 
 static bool jit_compile(Cpu *c, Block *b)
@@ -2434,6 +2553,8 @@ static bool jit_compile(Cpu *c, Block *b)
         ldrx(&s0, XPT, W9, (uint32_t)offsetof(Vm, pt));
         ldrx(&s0, XCODE, W9, (uint32_t)offsetof(Vm, code));
         ldrx(&s0, 26, W9, (uint32_t)offsetof(Vm, gen)); /* v0.18.68: x26 = gen[], x25 = &yield */
+        ldrx(&s0, XFLAT, W9, (uint32_t)offsetof(Vm, flat)); /* v0.18.88: la memoria plana (o la página guardada) */
+        ldrx(&s0, XFS, W9, (uint32_t)offsetof(Vm, fslow));
         /* v0.18.86: x25 y x29 son la segunda página guardada (pc[1]) */
         E(&s0, 0xD1400694u); /* sub x20, x20, #1, lsl #12: la tabla de páginas guarda página + 1 */
         E(&s0, 0xD10006D6u); /* sub x22, x22, #1 */
@@ -2573,6 +2694,11 @@ static bool jit_compile(Cpu *c, Block *b)
         pc_drop_all(&e);
         e.pc_cand = false;
         e.xc_on = g_jit_xc && !xc_off;
+        if (g_jit_flat < 0) {
+            g_jit_flat = getenv("CPU_SIN_FASTMEM") == NULL;
+        }
+        /* v0.18.88: la memoria plana si la hay y no falló ningún tramo (entonces la pila podría no estar) */
+        e.flat = g_jit_flat && c->vm->flat && c->vm->fslow && !c->vm->flat_fails;
         e.xl = e.xd = 0;
         e.ea_mark = NULL;
         memset(e.pc, 0, sizeof(e.pc));
@@ -2678,6 +2804,8 @@ static bool jit_compile(Cpu *c, Block *b)
             e.xc_cl = e.xl;
             e.xw_first = NULL;
             e.fz = false;
+            e.fold = false;
+            e.fx_at = NULL;
             e.nzk = 0;
             e.jcc_site = NULL;
             e.jcc_none = false;

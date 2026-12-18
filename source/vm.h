@@ -38,13 +38,34 @@ typedef struct Vm {
      * escritura en datos de la misma página no obliga a traducir otra vez. */
     uint8_t **cbits;
     uint64_t rewrites; /* veces que se escribió encima de código traducido */
+    /* v0.18.88: memoria plana (fastmem, la técnica de melonDS y h2nx). flat
+     * son los 4 GB del Xbox: flat + va es la RAM de esa página (la misma RAM
+     * vista otra vez), así el JIT lee y escribe con una instrucción. Solo
+     * vale donde fslow[va >> 12] lo dice. NULL: no hay (el JIT usa pt). */
+    uint8_t *flat;
+    uint8_t *fslow;    /* por página virtual: bit 0 leer por el camino lento, bit 1 escribir */
+    uint8_t *inflat;   /* por página virtual: está en la ventana plana */
+    uint32_t *rev;     /* página física -> página virtual del juego + 1 (fuera del espejo) */
+    struct VmRun *runs; /* los tramos mapeados en la ventana (fuera del espejo) */
+    unsigned nruns, cap_runs;
+    unsigned flat_fails;   /* tramos que no se pudieron mapear (quedan por pt) */
+    void *plat;            /* lo de cada sistema (vm_flat.inc) */
+    char flat_why[96];     /* por qué no hay memoria plana (vacío: sí hay) */
 } Vm;
 
+#define VM_FS_RD 1u
+#define VM_FS_WR 2u
+
 /* Alguien escribió en la página física p (toda). */
+void vm_flat_code_changed(Vm *vm, uint32_t p);
+
 static inline void vm_touch(Vm *vm, uint32_t p)
 {
     if (vm->code && vm->code[p]) {
         vm->code[p] = 0;
+        if (vm->fslow) {
+            vm_flat_code_changed(vm, p);
+        }
         vm->gen[p]++;
         vm->rewrites++;
         if (vm->cbits && vm->cbits[p]) {
@@ -74,6 +95,9 @@ static inline void vm_touch_range(Vm *vm, uint32_t p, uint32_t off, uint32_t len
     }
     vm_touch(vm, p);
 }
+
+/* La página física p tiene código traducido (escribirla va por el camino lento). */
+void vm_set_code(Vm *vm, uint32_t p);
 
 /* Los bytes [off, end) de la página p son código decodificado. */
 void vm_mark_code(Vm *vm, uint32_t p, uint32_t off, uint32_t end);

@@ -187,7 +187,9 @@ def piece():
 def main():
     exe = sys.argv[1]
     cases = int(sys.argv[2]) if len(sys.argv) > 2 else 3000
-    env_b = dict(os.environ, CPU_BLOQUES="1", CPU_BLOQUES_N="100000", CPU_DIFF_XMM="1")
+    # v0.18.88: aquí ESP puede quedar con cualquier cosa (xor esp, imul esp...)
+    # y luego un push: con la memoria plana la pila no mira si la página existe
+    env_b = dict(os.environ, CPU_BLOQUES="1", CPU_BLOQUES_N="100000", CPU_DIFF_XMM="1", CPU_PILA_MIRA="1")
     env_i = {k: v for k, v in os.environ.items() if not k.startswith("CPU_BLOQUES")}
     env_i["CPU_DIFF_XMM"] = "1"
     pb = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env_b)

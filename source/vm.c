@@ -1,10 +1,22 @@
 /*
  * XboxNX — memoria del Xbox.
  */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* memfd_create */
+#endif
 #include "vm.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__SWITCH__)
+#include <malloc.h>
+#include <switch.h>
+#elif defined(__linux__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #define VPAGES (1u << 20)                 /* 4 GB / 4 KB */
 #define PPAGES (VM_RAM_SIZE / VM_PAGE)    /* 16384 */
@@ -22,10 +34,28 @@ static void *alloc_aligned(size_t align, size_t size)
     return p;
 }
 
+#include "vm_flat.inc"
+
+void vm_set_code(Vm *vm, uint32_t p)
+{
+    vm->code[p] = 1;
+    if (vm->fslow) {
+        vm_flat_code_changed(vm, p);
+    }
+}
+
 bool vm_init(Vm *vm)
 {
     memset(vm, 0, sizeof(*vm));
-    vm->ram = alloc_aligned(VM_PAGE, VM_RAM_SIZE);
+    bool want_flat = !getenv("VM_SIN_PLANA");
+    if (!want_flat) {
+        snprintf(vm->flat_why, sizeof(vm->flat_why), "apagada (sin_fastmem.txt)");
+    }
+    if (!plat_init(vm, want_flat) || !vm->ram) {
+        plat_fini(vm);
+        memset(vm, 0, sizeof(*vm));
+        return false;
+    }
     vm->pt = calloc(VPAGES, sizeof(uint32_t));
     vm->used = calloc(PPAGES, 1);
     vm->code = calloc(PPAGES, 1);
@@ -40,6 +70,20 @@ bool vm_init(Vm *vm)
     for (uint32_t p = 0; p < PPAGES; p++) {
         vm->pt[(VM_MIRROR_BASE / VM_PAGE) + p] = p + 1;
     }
+    if (vm->flat) {
+        vm->fslow = malloc(VPAGES);
+        vm->inflat = calloc(VPAGES, 1);
+        vm->rev = calloc(PPAGES, sizeof(uint32_t));
+        if (!vm->fslow || !vm->inflat || !vm->rev) {
+            vm_free(vm);
+            return false;
+        }
+        memset(vm->fslow, VM_FS_RD | VM_FS_WR, VPAGES);
+        for (uint32_t p = 0; p < PPAGES; p++) { /* el espejo ya está en la ventana */
+            vm->inflat[(VM_MIRROR_BASE / VM_PAGE) + p] = 1;
+            fs_page(vm, (VM_MIRROR_BASE / VM_PAGE) + p);
+        }
+    }
     /* La página 0 física queda reservada (nadie debería recibirla). */
     vm->used[0] = 1;
     vm->pages_used = 1;
@@ -49,7 +93,16 @@ bool vm_init(Vm *vm)
 
 void vm_free(Vm *vm)
 {
-    free(vm->ram);
+    if (vm->flat) {
+        for (unsigned i = 0; i < vm->nruns; i++) {
+            plat_unmap(vm, vm->runs[i].va, vm->runs[i].pa, vm->runs[i].len);
+        }
+    }
+    plat_fini(vm);
+    free(vm->runs);
+    free(vm->fslow);
+    free(vm->inflat);
+    free(vm->rev);
     free(vm->pt);
     free(vm->used);
     free(vm->code);
@@ -192,14 +245,27 @@ void vm_free_phys(Vm *vm, uint32_t pa, uint32_t size)
 void vm_unmap(Vm *vm, uint32_t va, uint32_t len)
 {
     uint64_t end = ((uint64_t)va + len + VM_PAGE - 1) & ~(uint64_t)(VM_PAGE - 1);
+    uint32_t v0 = va / VM_PAGE, v1 = (uint32_t)(end / VM_PAGE), lo = 0, hi = 0;
+    if (vm->flat && v1 > v0) {
+        flat_unmap_range(vm, v0, v1, &lo, &hi); /* v0.18.88: antes de cambiar pt */
+    }
     for (uint64_t a = va & ~(VM_PAGE - 1); a < end; a += VM_PAGE) {
         if (a >= VM_MIRROR_BASE && a < VM_MIRROR_END) {
             continue;
         }
         uint32_t *e = &vm->pt[a / VM_PAGE];
         if (*e) {
+            if (vm->rev && vm->rev[*e - 1] == a / VM_PAGE + 1) {
+                vm->rev[*e - 1] = 0;
+            }
             vm_free_phys(vm, (*e - 1) * VM_PAGE, VM_PAGE);
             *e = 0;
+        }
+    }
+    if (vm->flat && v1 > v0) {
+        flat_map_range(vm, lo, hi); /* lo de esos tramos que sigue con RAM, otra vez */
+        for (uint32_t v = v0; v < v1; v++) {
+            fs_page(vm, v);
         }
     }
 }
@@ -218,18 +284,37 @@ bool vm_alloc_at(Vm *vm, uint32_t va, uint32_t len)
     if (end > VM_MIRROR_BASE && va < VM_MIRROR_END) {
         return false; /* el espejo no se reasigna */
     }
-    for (uint64_t a = va & ~(VM_PAGE - 1); a < end; a += VM_PAGE) {
-        uint32_t *e = &vm->pt[a / VM_PAGE];
-        if (*e) {
+    uint32_t v0 = va / VM_PAGE, v1 = (uint32_t)(end / VM_PAGE);
+    bool ok = true;
+    for (uint32_t v = v0; v < v1 && ok;) {
+        if (vm->pt[v]) {
+            v++;
             continue;
         }
-        uint32_t p = take_page(vm);
-        if (p == VM_NO_PHYS) {
-            return false;
+        /* v0.18.88: cada hueco con páginas físicas seguidas (las más altas
+         * libres), así la ventana plana lo ve en un solo tramo; si no hay
+         * tantas seguidas, de a una como antes */
+        uint32_t s = v;
+        while (v < v1 && !vm->pt[v]) {
+            v++;
         }
-        *e = p + 1;
+        uint32_t pa = vm_alloc_phys_high(vm, (v - s) * VM_PAGE);
+        for (uint32_t k = s; k < v; k++) {
+            uint32_t p = pa != VM_NO_PHYS ? pa / VM_PAGE + (k - s) : take_page(vm);
+            if (p == VM_NO_PHYS) {
+                ok = false;
+                break;
+            }
+            vm->pt[k] = p + 1;
+            if (vm->rev) {
+                vm->rev[p] = k + 1;
+            }
+        }
     }
-    return true;
+    if (vm->flat) {
+        flat_map_range(vm, v0, v1);
+    }
+    return ok;
 }
 
 uint32_t vm_phys(const Vm *vm, uint32_t va)

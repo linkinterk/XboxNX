@@ -1137,6 +1137,94 @@ static void sys_tests(void)
 /* ---- etapa 3e: hardware e interrupciones ---- */
 static void mov_mem_imm(uint32_t va, uint32_t v) { b1(0xC7); b1(0x05); d4(va); d4(v); }
 
+/* v0.18.88: la memoria plana: lo que se ve en flat + va es la misma RAM, y
+ * fslow dice qué páginas no se pueden usar directo. */
+static unsigned flat_check(Vm *m, uint32_t lo, uint32_t hi)
+{
+    unsigned bad = 0;
+    for (uint32_t v = lo; v < hi; v++) {
+        uint32_t e = m->pt[v];
+        uint8_t fs = m->fslow[v];
+        if (!e) {
+            bad += fs != (VM_FS_RD | VM_FS_WR);
+            continue;
+        }
+        if (!(fs & VM_FS_RD)) { /* directo: la misma memoria */
+            uint8_t *a = m->flat + (size_t)v * VM_PAGE, *b = m->ram + (size_t)(e - 1) * VM_PAGE;
+            bad += memcmp(a, b, 64) != 0;
+            uint8_t old = b[7];
+            b[7] = (uint8_t)(old ^ 0x5A);
+            bad += a[7] != b[7];
+            b[7] = old;
+            bad += ((fs & VM_FS_WR) != 0) != (m->code[e - 1] != 0);
+        }
+    }
+    return bad;
+}
+
+static void flat_tests(void)
+{
+    static Vm m;
+    char *falla = getenv("VM_FALLA_MAPEO"); /* lo de abajo cuenta con que todo entra */
+    unsetenv("VM_FALLA_MAPEO");
+    CHECK(vm_init(&m));
+    if (!m.flat) {
+        printf("7 memoria plana: no hay (%s)\n", m.flat_why);
+        vm_free(&m);
+        return;
+    }
+    const uint32_t A = 0x00100000u;
+    CHECK(vm_alloc_at(&m, A, 0x20000));                 /* 32 páginas, un tramo */
+    CHECK(vm_alloc_at(&m, A + 0x40000, 0x3000));
+    CHECK(vm_alloc_at(&m, 0xD0000000u, 0x8000));        /* una pila */
+    unsigned runs0 = m.nruns;
+    CHECK(runs0 <= 3);
+    CHECK(vm_wr32(&m, A + 0x1FFE, 0x11223344u));        /* cruza página */
+    uint32_t v = 0;
+    memcpy(&v, m.flat + A + 0x1FFE, 4);
+    CHECK(v == 0x11223344u);
+    memcpy(m.flat + 0xD0007FFCu, "\x78\x56\x34\x12", 4);
+    CHECK(vm_rd32(&m, 0xD0007FFCu) == 0x12345678u);
+    CHECK(m.fslow[(A >> 12)] == 0 && m.fslow[(A >> 12) + 32] == (VM_FS_RD | VM_FS_WR));
+    CHECK(m.fslow[0xFD000] == (VM_FS_RD | VM_FS_WR));   /* registros de la GPU: siempre lento */
+    /* código: escribir va por el camino lento; leer no */
+    uint32_t p = vm_phys(&m, A + 0x3000) / VM_PAGE;
+    vm_set_code(&m, p);
+    CHECK(m.fslow[(A >> 12) + 3] == VM_FS_WR && m.fslow[0x80000 + p] == VM_FS_WR);
+    vm_touch(&m, p);
+    CHECK(m.fslow[(A >> 12) + 3] == 0 && m.fslow[0x80000 + p] == 0);
+    vm_set_code(&m, p);
+    /* sacar el medio de un tramo: lo de los lados sigue visto */
+    vm_unmap(&m, A + 0x8000, 0x4000);
+    CHECK(m.fslow[(A >> 12) + 8] == (VM_FS_RD | VM_FS_WR) && m.fslow[(A >> 12) + 12] == 0);
+    CHECK(m.fslow[(A >> 12) + 3] == VM_FS_WR); /* sigue siendo código */
+    CHECK(vm_wr32(&m, A + 0xC000, 0xCAFEF00Du));
+    memcpy(&v, m.flat + A + 0xC000, 4);
+    CHECK(v == 0xCAFEF00Du);
+    CHECK(vm_alloc_at(&m, A + 0x8000, 0x2000));          /* parte del hueco otra vez */
+    CHECK(vm_rd32(&m, A + 0x8000) == 0);
+    CHECK(flat_check(&m, 0, 1u << 20) == 0);
+    unsigned runs1 = m.nruns, fails = m.flat_fails;
+    vm_unmap(&m, A, 0x60000);
+    CHECK(flat_check(&m, 0, 1u << 20) == 0);
+    printf("7 memoria plana: %u tramos (%u tras partir), %u sin mapear\n", runs0, runs1, fails);
+    vm_free(&m);
+    /* que algunos tramos no se puedan mapear: quedan por la tabla de páginas */
+    setenv("VM_FALLA_MAPEO", "1", 1);
+    CHECK(vm_init(&m));
+    for (unsigned i = 0; i < 12; i++) {
+        CHECK(vm_alloc_at(&m, 0x00200000u + i * 0x2000u, 0x1000));
+    }
+    CHECK(m.flat_fails > 0);
+    CHECK(flat_check(&m, 0, 1u << 20) == 0);
+    vm_free(&m);
+    if (falla) {
+        setenv("VM_FALLA_MAPEO", "1", 1);
+    } else {
+        unsetenv("VM_FALLA_MAPEO");
+    }
+}
+
 static void hw_tests(void)
 {
     const uint32_t EV = SCRATCH + 0x600, DPC = SCRATCH + 0x620, KI = SCRATCH + 0x640;
@@ -1572,6 +1660,7 @@ int main(int argc, char **argv)
 
     thread_tests();
     extra_tests();
+    flat_tests();
     hw_tests();
     if (argc > 1) {
         io_tests(argv[1]);

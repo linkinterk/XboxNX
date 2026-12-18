@@ -35,7 +35,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.18.87"
+#define APP_VER   "0.18.88"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -258,7 +258,7 @@ static void load_into_memory(void)
     gpu_reset(); /* lo de la ejecución anterior ya no vale */
     if (!vm_init(&g_vm)) {
         snprintf(g_load.error, sizeof(g_load.error), "No hay RAM para los 64 MB del Xbox");
-    } else if ((gpu_set_ram(g_vm.ram, VM_RAM_SIZE), !kernel_init(&g_kernel, &g_vm))) {
+    } else if ((gpu_set_ram(g_vm.ram, VM_RAM_SIZE), crash_set_flat(g_vm.flat), !kernel_init(&g_kernel, &g_vm))) {
         snprintf(g_load.error, sizeof(g_load.error), "No se pudo preparar el área del kernel");
     } else {
         /* D: es la ISO; el disco duro del Xbox, carpetas en la SD */
@@ -649,6 +649,13 @@ int main(int argc, char **argv)
             setenv("CPU_SIN_XMM", "1", 1);
             setenv("CPU_SIN_PAGINA", "1", 1);
             setenv("CPU_SIN_VECINOS", "1", 1); /* v0.18.86: sin mirar el código que sigue al bloque */
+        }
+        /* v0.18.88: sin la memoria plana (fastmem): crear sin_fastmem.txt
+         * (también la apaga jit_simple.txt) */
+        if (stat("sdmc:/switch/XboxNX/sin_fastmem.txt", &sj) == 0 ||
+            stat("sdmc:/switch/XboxNX/jit_simple.txt", &sj) == 0) {
+            setenv("VM_SIN_PLANA", "1", 1);
+            setenv("CPU_SIN_FASTMEM", "1", 1);
         }
     }
     bool probar = gpu_check_previous(forzar);

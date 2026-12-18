@@ -304,10 +304,10 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
             if (reg == 2 || reg == 3) {
                 mem_at(e, in, op == 0xD8 ? 4 : 8, false, &s);
                 if (op == 0xD8) {
-                    ldrs_r(e, 1, W10, W11);
+                    acc1(e); ldrs_r(e, 1, W10, W11);
                     fcvt_ds(e, 1, 1);
                 } else {
-                    ldrd_r(e, 1, W10, W11);
+                    acc1(e); ldrd_r(e, 1, W10, W11);
                 }
                 st_load(e, 0, 0);
                 fcompare_n(e);
@@ -319,10 +319,10 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
             cw_rc0(e, &s);
             mem_at(e, in, op == 0xD8 ? 4 : 8, false, &s);
             if (op == 0xD8) {
-                ldrs_r(e, 1, W10, W11);
+                acc1(e); ldrs_r(e, 1, W10, W11);
                 fcvt_ds(e, 1, 1);
             } else {
-                ldrd_r(e, 1, W10, W11);
+                acc1(e); ldrd_r(e, 1, W10, W11);
             }
             st_load(e, 0, 0);
             farith_n(e, reg, &s);
@@ -332,7 +332,7 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
         case 0xD9:
             if (reg == 0) { /* fld m32 */
                 mem_at(e, in, 4, false, &s);
-                ldrs_r(e, 0, W10, W11);
+                acc1(e); ldrs_r(e, 0, W10, W11);
                 fcvt_ds(e, 0, 0);
                 fpush_d(e, 0);
             } else if (reg == 2 || reg == 3) { /* fst / fstp m32 */
@@ -340,18 +340,18 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
                 mem_at(e, in, 4, true, &s);
                 st_load(e, 0, 0);
                 fcvt_sd(e, 0, 0);
-                strs_r(e, 0, W10, W11);
+                acc1(e); strs_r(e, 0, W10, W11);
                 if (reg == 3) {
                     fpop_n(e);
                 }
             } else if (reg == 5) { /* fldcw */
                 mem_at(e, in, 2, false, &s);
-                ldrh_r(e, W12, W10, W11);
+                acc1(e); ldrh_r(e, W12, W10, W11);
                 strh_i(e, W12, XC, OFF(fpu_cw));
             } else if (reg == 7) { /* fnstcw */
                 mem_at(e, in, 2, true, &s);
                 ldrh_i(e, W12, XC, OFF(fpu_cw));
-                strh_r(e, W12, W10, W11);
+                acc1(e); strh_r(e, W12, W10, W11);
             } else {
                 return false;
             }
@@ -359,12 +359,12 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
         case 0xDD:
             if (reg == 0) { /* fld m64 */
                 mem_at(e, in, 8, false, &s);
-                ldrd_r(e, 0, W10, W11);
+                acc1(e); ldrd_r(e, 0, W10, W11);
                 fpush_d(e, 0);
             } else if (reg == 2 || reg == 3) { /* fst / fstp m64 */
                 mem_at(e, in, 8, true, &s);
                 st_load(e, 0, 0);
-                strd_r(e, 0, W10, W11);
+                acc1(e); strd_r(e, 0, W10, W11);
                 if (reg == 3) {
                     fpop_n(e);
                 }
@@ -375,7 +375,7 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
         case 0xDB:
             if (reg == 0) { /* fild m32 */
                 mem_at(e, in, 4, false, &s);
-                ldrw_r(e, W12, W10, W11);
+                acc1(e); ldrw_r(e, W12, W10, W11);
                 E(e, 0x1E620000u | (uint32_t)W12 << 5 | 0u); /* scvtf d0, w12 */
                 fpush_d(e, 0);
             } else if (reg == 2 || reg == 3) { /* fist / fistp m32 */
@@ -383,7 +383,7 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
                 mem_at(e, in, 4, true, &s);
                 st_load(e, 0, 0);
                 fist_n(e, 32);
-                strw_r(e, W12, W10, W11);
+                acc1(e); strw_r(e, W12, W10, W11);
                 if (reg == 3) {
                     fpop_n(e);
                 }
@@ -394,13 +394,13 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
         case 0xDF:
             if (reg == 0) { /* fild m16 */
                 mem_at(e, in, 2, false, &s);
-                ldrh_r(e, W12, W10, W11);
+                acc1(e); ldrh_r(e, W12, W10, W11);
                 E(e, 0x13003C00u | (uint32_t)W12 << 5 | (uint32_t)W12); /* sxth */
                 E(e, 0x1E620000u | (uint32_t)W12 << 5 | 0u);
                 fpush_d(e, 0);
             } else if (reg == 5) { /* fild m64 */
                 mem_at(e, in, 8, false, &s);
-                ldrx_r(e, W12, W10, W11);
+                acc1(e); ldrx_r(e, W12, W10, W11);
                 E(e, 0x9E620000u | (uint32_t)W12 << 5 | 0u); /* scvtf d0, x12 */
                 fpush_d(e, 0);
             } else if (reg == 2 || reg == 3 || reg == 7) { /* fist(p) m16, fistp m64 */
@@ -410,9 +410,9 @@ static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
                 st_load(e, 0, 0);
                 fist_n(e, bits);
                 if (bits == 64) {
-                    strx_r(e, W12, W10, W11);
+                    acc1(e); strx_r(e, W12, W10, W11);
                 } else {
-                    strh_r(e, W12, W10, W11);
+                    acc1(e); strh_r(e, W12, W10, W11);
                 }
                 if (reg != 2) {
                     fpop_n(e);
@@ -654,9 +654,9 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
             break;
         }
         if (ss) {
-            ldrs_r(e, 0, W10, W11); /* el resto a cero */
+            acc1(e); ldrs_r(e, 0, W10, W11); /* el resto a cero */
         } else {
-            ldrq_r(e, 0, W10, W11);
+            acc1(e); ldrq_r(e, 0, W10, W11);
         }
         xmm_base(e);
         strq_i(e, 0, XC, XO + xo);
@@ -685,10 +685,10 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
         xmm_base(e);
         if (ss) {
             ldrs_i(e, 0, XC, XO + xo);
-            strs_r(e, 0, W10, W11);
+            acc1(e); strs_r(e, 0, W10, W11);
         } else {
             ldrq_i(e, 0, XC, XO + xo);
-            strq_r(e, 0, W10, W11);
+            acc1(e); strq_r(e, 0, W10, W11);
         }
         break;
     case 0x12: case 0x13: case 0x16: case 0x17: { /* movlps movhlps / movhps movlhps */
@@ -704,7 +704,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
             mem_at(e, in, 8, true, &s);
             xmm_base(e);
             ldrd(e, 0, XC, XO + half);
-            strd_r(e, 0, W10, W11);
+            acc1(e); strd_r(e, 0, W10, W11);
             break;
         }
         if (in->is_reg) {
@@ -714,7 +714,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
             return true;
         }
         mem_at(e, in, 8, false, &s);
-        ldrd_r(e, 0, W10, W11);
+        acc1(e); ldrd_r(e, 0, W10, W11);
         xmm_base(e);
         strd(e, 0, XC, XO + half);
         break;
@@ -727,9 +727,9 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
         } else {
             mem_at(e, in, ss ? 4 : 16, false, &s);
             if (ss) {
-                ldrs_r(e, 1, W10, W11);
+                acc1(e); ldrs_r(e, 1, W10, W11);
             } else {
-                ldrq_r(e, 1, W10, W11);
+                acc1(e); ldrq_r(e, 1, W10, W11);
             }
         }
         va = xreg(e, 0, x, ss);
@@ -780,7 +780,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
             vb = xreg(e, 1, in->rm, false);
         } else {
             mem_at(e, in, 16, false, &s);
-            ldrq_r(e, 1, W10, W11);
+            acc1(e); ldrq_r(e, 1, W10, W11);
         }
         va = xreg(e, 0, x, false);
         switch (op) {
@@ -825,7 +825,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
             ldrs_i(e, 1, XC, XO + 16u * in->rm);
         } else {
             mem_at(e, in, 4, false, &s);
-            ldrs_r(e, 1, W10, W11);
+            acc1(e); ldrs_r(e, 1, W10, W11);
             xmm_base(e);
         }
         int va = xreg(e, 0, x, true);
@@ -872,7 +872,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
             ldrs_i(e, 0, XC, XO + 16u * in->rm);
         } else {
             mem_at(e, in, 4, false, &s);
-            ldrs_r(e, 0, W10, W11);
+            acc1(e); ldrs_r(e, 0, W10, W11);
         }
         E(e, 0x1E380000u | 0u << 5 | (uint32_t)W12); /* fcvtzs w12, s0 */
         movw(e, W13, 0x80000000u);
@@ -1066,6 +1066,7 @@ static void zext_sz(Em *e, int rd, unsigned sz)
 static void mem_x13(Em *e, const Insn *in, unsigned n, bool write, Slow *sl)
 {
     mem_at(e, in, n, write, sl);
+    acc1(e);
     E(e, 0x8B0B014Du); /* add x13, x10, x11 */
 }
 
@@ -1539,6 +1540,7 @@ static void mem_addr4(Em *e, const Insn *in, bool write, uint32_t **s1, uint32_t
 {
     emit_ea(e, in, true);
     emit_page(e, write, s1, s2, s3);
+    acc1(e);
     E(e, 0x8B0B014Du); /* add x13, x10, x11 */
 }
 
@@ -1705,9 +1707,9 @@ static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned p
             emit_page(e, true, &p1, &p2, &p3);
             if (f == x_call_e) {
                 movw(e, W12, in->next);
-                strw_r(e, W12, W10, W11);
+                acc1(e); strw_r(e, W12, W10, W11);
             } else {
-                strw_r(e, W14, W10, W11);
+                acc1(e); strw_r(e, W14, W10, W11);
             }
             strw(e, W9, XC, ROFF(R_ESP));
         }
@@ -1788,7 +1790,7 @@ static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned p
             subwi(e, W9, W9, 4);
             emit_page(e, true, &s1, &s2, &s3);
             movw(e, W12, in->next);
-            strw_r(e, W12, W10, W11);
+            acc1(e); strw_r(e, W12, W10, W11);
             strw(e, W9, XC, ROFF(R_ESP));
             movw(e, W12, in->imm);
             strw(e, W12, XC, OFF(eip)); /* (también lo pone el trocito de la casilla) */
@@ -1797,7 +1799,7 @@ static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned p
             }
         } else {
             emit_page(e, false, &s1, &s2, &s3);
-            ldrw_r(e, W12, W10, W11);
+            acc1(e); ldrw_r(e, W12, W10, W11);
             addwi(e, W9, W9, 4 + in->imm);
             strw(e, W9, XC, ROFF(R_ESP));
             strw(e, W12, XC, OFF(eip));
@@ -1983,7 +1985,7 @@ static bool emit_sse2(Em *e, const Block *b, unsigned i, const Vm *vm)
             ldrw(e, W12, XC, ROFF(in->rm));
         } else {
             mem_at(e, in, 4, false, &s);
-            ldrw_r(e, W12, W10, W11);
+            acc1(e); ldrw_r(e, W12, W10, W11);
         }
         E(e, 0x1E220000u | (uint32_t)W12 << 5 | 0u); /* scvtf s0, w12 */
         xmm_base(e);
@@ -2017,9 +2019,9 @@ static bool emit_sse2(Em *e, const Block *b, unsigned i, const Vm *vm)
         } else {
             mem_at(e, in, ss ? 4 : 16, false, &s);
             if (ss) {
-                ldrs_r(e, 1, W10, W11);
+                acc1(e); ldrs_r(e, 1, W10, W11);
             } else {
-                ldrq_r(e, 1, W10, W11);
+                acc1(e); ldrq_r(e, 1, W10, W11);
             }
             xmm_base(e);
         }
@@ -2063,9 +2065,9 @@ static bool emit_sse2(Em *e, const Block *b, unsigned i, const Vm *vm)
         } else {
             mem_at(e, in, ss ? 4 : 16, false, &s);
             if (ss) {
-                ldrs_r(e, 1, W10, W11);
+                acc1(e); ldrs_r(e, 1, W10, W11);
             } else {
-                ldrq_r(e, 1, W10, W11);
+                acc1(e); ldrq_r(e, 1, W10, W11);
             }
             xmm_base(e);
         }
@@ -2105,7 +2107,7 @@ static bool emit_sse2(Em *e, const Block *b, unsigned i, const Vm *vm)
             ldrw(e, W12, XC, ROFF(in->rm));
         } else {
             mem_at(e, in, 4, false, &s);
-            ldrw_r(e, W12, W10, W11);
+            acc1(e); ldrw_r(e, W12, W10, W11);
         }
         movw_r(e, W9, W12);
         movw_r(e, W10, W12);
@@ -2213,7 +2215,7 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
         uint32_t *s1, *s2, *s3;
         ldrw(e, W9, XC, ROFF(R_EBP));
         emit_page(e, false, &s1, &s2, &s3);
-        ldrw_r(e, W12, W10, W11);
+        acc1(e); ldrw_r(e, W12, W10, W11);
         addwi(e, W9, W9, 4);
         strw(e, W9, XC, ROFF(R_ESP));
         strw(e, W12, XC, ROFF(R_EBP));
@@ -2230,7 +2232,7 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
     if (f == x_setcc && !in->is_reg) {
         emit_cond_call(e, in->aop);
         mem_at(e, in, 1, true, &s);
-        strb_r(e, X0, W10, W11);
+        acc1(e); strb_r(e, X0, W10, W11);
         slow_tail(e, b, i, vm, &s);
         return true;
     }
@@ -2346,7 +2348,7 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
         ldrb_i(e, W13, XC, OFF(fp.top));
         lslw(e, W13, W13, 11);
         rrr(e, ORRW, W12, W12, W13);
-        strh_r(e, W12, W10, W11);
+        acc1(e); strh_r(e, W12, W10, W11);
         slow_tail(e, b, i, vm, &s);
         return true;
     }

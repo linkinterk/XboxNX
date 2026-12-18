@@ -37,7 +37,7 @@ static size_t unhex(const char *s, uint8_t *out, size_t cap)
 int main(void)
 {
     static Vm vm;
-    if (!vm_init(&vm) || !vm_alloc_at(&vm, CODE_VA, 0x1000) || !vm_alloc_at(&vm, MEM_VA, 0x1000) ||
+    if (!vm_init(&vm) || !vm_alloc_at(&vm, CODE_VA, 0x1000) || !vm_alloc_at(&vm, MEM_VA, 0x2000) ||
         !vm_alloc_at(&vm, STACK_VA - 0x1000, 0x2000)) {
         return 1;
     }
@@ -58,7 +58,9 @@ int main(void)
         vm_write(&vm, CODE_VA, code, n);
         /* v0.18.87: la página entera igual en cada caso (los operandos de
          * dirección fija leen fuera de MEM_LEN: antes quedaba lo del caso anterior) */
-        static uint8_t page[0x1000]; /* ceros, como la de Unicorn */
+        /* v0.18.88: dos páginas (con la memoria plana, cruzar a una sin mapear
+         * no se mira: en el Xbox también es un fallo) */
+        static uint8_t page[0x2000]; /* ceros, como la de Unicorn */
         vm_write(&vm, MEM_VA, page, sizeof(page));
         vm_write(&vm, MEM_VA, mem, MEM_LEN);
         static uint8_t zero[0x2000];

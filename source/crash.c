@@ -96,6 +96,8 @@ void crash_guard_pop(void)
 }
 
 void crash_set_eip(const uint32_t *eip) { g_eip = eip; }
+static uint64_t g_flat;
+void crash_set_flat(const void *flat) { g_flat = (uint64_t)(uintptr_t)flat; }
 
 /* ---- el informe, sin malloc ni stdio (el fallo pudo ser dentro de ellos) ---- */
 
@@ -250,6 +252,11 @@ static void report(void)
     addr(g_crash.lr);
     put("\ndirección ");
     hex(g_crash.far);
+    if (g_flat && g_crash.far >= g_flat && g_crash.far < g_flat + (1ull << 32)) {
+        put(" (memoria plana: el Xbox en "); /* v0.18.88 */
+        hex(g_crash.far - g_flat);
+        put("; sin_fastmem.txt la apaga)");
+    }
     put("\nparte ");
     put(g_crash.part ? g_crash.part : "?");
     put("\neip x86 ");
@@ -436,6 +443,7 @@ bool crash_last(char *out, size_t n)
 void crash_guard_push(jmp_buf *jb, bool quiet) { (void)jb, (void)quiet; }
 void crash_guard_pop(void) {}
 void crash_set_eip(const uint32_t *eip) { (void)eip; }
+void crash_set_flat(const void *flat) { (void)flat; }
 void crash_step(const char *step) { (void)step; }
 void crash_mem(unsigned *used_mb, unsigned *total_mb) { *used_mb = *total_mb = 0; }
 void crash_heap(unsigned *used_mb, unsigned *total_mb) { *used_mb = *total_mb = 0; }
