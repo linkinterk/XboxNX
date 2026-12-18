@@ -72,6 +72,32 @@ void kernel_impl(Kernel *k, const char *name, KFn fn)
     }
 }
 
+bool kernel_is_partial(unsigned ordinal)
+{
+    static const char *const names[] = {
+        "IoBuildSynchronousFsdRequest", "IoSynchronousFsdRequest", "IofCallDriver", "IofCompleteRequest",
+        "IoStartPacket", "IoStartNextPacket", "IoMarkIrpMustComplete", "IoInvalidDeviceRequest",
+        "MmPersistContiguousMemory", "MmLockUnlockBufferPages", "MmLockUnlockPhysicalPage",
+        "HalWriteSMBusValue", "HalEnableSecureTrayEject", "HalRegisterShutdownNotification",
+        "HalIsResetOrShutdownPending", "FscGetCacheSize", "FscSetCacheSize", "PhyGetLinkState", "PhyInitialize",
+        "XcCryptService", "XcUpdateCrypto", "KeSaveFloatingPointState", "KeRestoreFloatingPointState",
+        "KeBoostPriorityThread", "KeSetDisableBoostThread", "KeStallExecutionProcessor",
+    };
+    static bool init;
+    static bool part[K_ORDINAL_MAX];
+    if (!init) {
+        for (size_t i = 0; i < sizeof(k_exports) / sizeof(k_exports[0]); i++) {
+            for (size_t j = 0; j < sizeof(names) / sizeof(names[0]); j++) {
+                if (k_exports[i].ordinal < K_ORDINAL_MAX && !strcmp(k_exports[i].name, names[j])) {
+                    part[k_exports[i].ordinal] = true;
+                }
+            }
+        }
+        init = true;
+    }
+    return ordinal < K_ORDINAL_MAX && part[ordinal];
+}
+
 unsigned kernel_real_count(const Kernel *k)
 {
     unsigned n = 0;

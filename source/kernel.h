@@ -22,7 +22,7 @@
 #define K_CALL_VECTOR 0x3Fu
 #define K_ORDINAL_MAX 512u
 
-typedef enum { KX_DATA, KX_IMPL, KX_TODO } KxKind;
+typedef enum { KX_DATA, KX_IMPL, KX_TODO, KX_PARTIAL /* v0.18.89: solo en informes */ } KxKind;
 typedef enum { KC_STD, KC_FAST, KC_CDECL, KC_DATA } KcConv;
 
 typedef struct KExport {
@@ -235,6 +235,9 @@ bool kernel_init(Kernel *k, Vm *vm);
 void kernel_impl(Kernel *k, const char *name, KFn fn);
 /* Cuántas funciones tienen implementación real aquí. */
 unsigned kernel_real_count(const Kernel *k);
+/* v0.18.89 (de la 0.18.86.4): funciones hechas a medias (contestan sin hacer
+ * todo lo del Xbox: drivers, SMBus, red, crypto...) */
+bool kernel_is_partial(unsigned ordinal);
 
 /* Lo que el kernel deja listo al cargar el juego: XeImageFileName (la ruta
  * del XBE, como hakuX: \Device\CdRom0\default.xbe). */

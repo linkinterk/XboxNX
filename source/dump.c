@@ -43,6 +43,16 @@ static void text(FILE *f, const Runner *r)
     fprintf(f, "XboxNX volcado\nfin: %s\nicount %llu  now_ns %llu  ns/instr %u\n", r->end,
             (unsigned long long)c->icount, (unsigned long long)k->now_ns, k->ns_per_instr);
     fprintf(f, "CPU eip %08X flags %08X fs %08X\n", c->eip, c->flags, c->fs_base);
+    if (c->stop == CPU_BREAK || c->stop == CPU_UNIMPL || c->stop == CPU_FAULT || c->stop == CPU_DIVIDE) { /* v0.18.89 */
+        fprintf(f, "CPU stop %u (%s) instrucción %08X bytes", (unsigned)c->stop, cpu_stop_text(c->stop), c->stop_eip);
+        for (int i = 0; i < 8; i++) {
+            fprintf(f, " %02X", c->stop_bytes[i]);
+        }
+        if (c->stop == CPU_FAULT) {
+            fprintf(f, " dirección %08X %s", c->fault_addr, c->fault_write ? "escritura" : "lectura");
+        }
+        fprintf(f, "\n");
+    }
     static const char *rn[8] = {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"};
     for (int i = 0; i < 8; i++) {
         fprintf(f, "  %s %08X\n", rn[i], c->r[i]);
@@ -177,4 +187,61 @@ bool dump_state(const Runner *r, const XDisc *disc, const char *dir, char *msg, 
     }
     snprintf(msg, n, "Volcado guardado en %s", dir);
     return true;
+}
+
+/* v0.18.89 (de la 0.18.86.4): cada volcado en su carpeta, con el nombre del
+ * juego, su Title ID y un número (los anteriores no se pisan). */
+bool dump_game(const Runner *r, const Game *g, const char *image, const char *base, char *out, size_t on, char *msg,
+               size_t n)
+{
+    mkdir(base, 0777);
+    char nm[48];
+    const char *src = g && g->xbe_rc == XBE_OK && g->xbe.title_name[0] ? g->xbe.title_name : "(sin nombre)";
+    size_t j = 0;
+    for (size_t i = 0; src[i] && j < sizeof(nm) - 1; i++) {
+        char ch = src[i];
+        bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-';
+        nm[j++] = ok ? ch : '_';
+    }
+    nm[j] = 0;
+    uint32_t tid = g && g->xbe_rc == XBE_OK ? g->xbe.title_id : 0;
+    struct stat st;
+    unsigned num = 1;
+    for (; num < 10000; num++) {
+        snprintf(out, on, "%s/%s_%08X_%04u", base, nm, (unsigned)tid, num);
+        if (stat(out, &st) != 0) {
+            break;
+        }
+    }
+    if (mkdir(out, 0777) != 0 && errno != EEXIST) {
+        snprintf(msg, n, "No se pudo crear la carpeta del volcado (%s)", strerror(errno));
+        return false;
+    }
+    char path[600];
+    snprintf(path, sizeof(path), "%s/identificador.txt", out);
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "XboxNX — identificador del volcado\nJuego: %s\nTitle ID: %08X\n", src, (unsigned)tid);
+        if (g && g->xbe_rc == XBE_OK) {
+            fprintf(f, "Versión XBE: %08X\nRegión: %08X\n", (unsigned)g->xbe.version, (unsigned)g->xbe.region);
+        }
+        fprintf(f, "Imagen: %s\n", image ? image : "?");
+        if (g && g->xbe_found) {
+            fprintf(f, "XBE: %u bytes\n", (unsigned)g->xbe_file.size);
+        }
+        if (g && g->xbe_rc == XBE_OK) {
+            fprintf(f, "Entrada XBE: %08X\n", (unsigned)g->xbe.entry);
+        }
+        fprintf(f, "EIP capturado: %08X\nInstrucciones ejecutadas: %llu\n", r->cpu.eip,
+                (unsigned long long)r->cpu.icount);
+        fclose(f);
+    }
+    char m2[256];
+    bool ok = dump_state(r, g && g->disc_ok ? &g->disc : NULL, out, m2, sizeof(m2));
+    if (ok) {
+        snprintf(msg, n, "Volcado guardado: %s", out);
+    } else {
+        snprintf(msg, n, "Volcado incompleto en %s (%s)", out, m2);
+    }
+    return ok;
 }

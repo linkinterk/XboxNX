@@ -77,7 +77,7 @@ int main(int argc, char **argv)
     }
     CHECK(r.nimports == 4);
     CHECK(r.imports[0].ordinal == 1 && r.imports[3].ordinal == 366);
-    CHECK(r.n_impl + r.n_data + r.n_todo == 4);
+    CHECK(r.n_impl + r.n_data + r.n_todo + r.n_partial == 4);
     /* la tabla quedó apuntando al kernel */
     CHECK(vm_rd32(&vm, 0x12000) == kernel_resolve(&k, 1));
     CHECK(vm_rd32(&vm, 0x1200C) == kernel_resolve(&k, 366));

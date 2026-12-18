@@ -1669,6 +1669,21 @@ int main(int argc, char **argv)
         /* el volcado (botón − en la Switch): RAM, páginas y estado en texto */
         char msg[160];
         CHECK(dump_state(&g_run, NULL, "build-test/volcado", msg, sizeof(msg)));
+        {
+            /* v0.18.89: cada volcado en su carpeta con identificador.txt */
+            char d1[256], d2[256], p1[300];
+            CHECK(dump_game(&g_run, NULL, "prueba.iso", "build-test/volcados", d1, sizeof(d1), msg, sizeof(msg)));
+            CHECK(dump_game(&g_run, NULL, "prueba.iso", "build-test/volcados", d2, sizeof(d2), msg, sizeof(msg)));
+            CHECK(strcmp(d1, d2) != 0 && strstr(d1, "_sin_nombre__00000000_") != NULL);
+            snprintf(p1, sizeof(p1), "%s/identificador.txt", d2);
+            FILE *fi = fopen(p1, "r");
+            char l1[128] = {0}, l2[128] = {0};
+            CHECK(fi && fgets(l1, sizeof(l1), fi) && fgets(l2, sizeof(l2), fi) && !strncmp(l2, "Juego: (sin nombre)", 19));
+            if (fi) {
+                fclose(fi);
+            }
+            printf("  volcados: %s\n", d2);
+        }
         FILE *f = fopen("build-test/volcado/estado.txt", "r");
         CHECK(f != NULL);
         if (f) {

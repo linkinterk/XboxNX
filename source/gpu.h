@@ -70,6 +70,7 @@ typedef struct GpuDraw {
     bool fog;                   /* niebla: el factor sale de oFog del vertex program */
     uint32_t fog_mode;          /* 0x2601 lineal, 0x800 exp, 0x801 exp2 (0x802..0x804: con valor absoluto) */
     float fog_p[3];
+    uint32_t fog_gen;           /* v0.18.89: SET_FOG_GEN_MODE (0 la alfa del especular) */
     bool poff;                  /* desplazamiento de profundidad (calcomanías sobre paredes) */
     float poff_factor, poff_bias;
     bool stest, swrite;         /* esténcil (solo con Z24S8) */

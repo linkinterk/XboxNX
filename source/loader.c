@@ -150,12 +150,18 @@ bool loader_load(Vm *vm, Kernel *k, const Game *g, LoadReport *r)
         LoadImport *im = &r->imports[r->nimports++];
         im->ordinal = ord;
         im->name = e->name;
-        im->kind = e->kind;
+        /* v0.18.89: lo que de verdad tiene el kernel (las de kextra también) */
+        im->kind = e->kind == KX_DATA ? KX_DATA
+                   : !k->impl[ord]     ? KX_TODO
+                   : kernel_is_partial(ord) ? KX_PARTIAL
+                                            : KX_IMPL;
         im->target = target;
-        if (e->kind == KX_DATA) {
+        if (im->kind == KX_DATA) {
             r->n_data++;
-        } else if (e->kind == KX_IMPL) {
+        } else if (im->kind == KX_IMPL) {
             r->n_impl++;
+        } else if (im->kind == KX_PARTIAL) {
+            r->n_partial++;
         } else {
             r->n_todo++;
         }

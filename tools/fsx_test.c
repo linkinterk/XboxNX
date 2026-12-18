@@ -109,6 +109,7 @@ int main(int argc, char **argv)
         d.fog = rnd() % 3 == 0;
         static const uint32_t fm[] = {0x2601, 0x800, 0x801, 0x802, 0x803, 0x804};
         d.fog_mode = fm[rnd() % 6];
+        d.fog_gen = rnd() % 2 ? 0 : 6; /* v0.18.89: especular o oFog */
         d.fog_p[0] = rf() * 2, d.fog_p[1] = rf() * 2 - 1;
         d.atest = rnd() % 4 == 0;
         d.afunc = 0x200 + rnd() % 8;

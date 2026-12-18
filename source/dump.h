@@ -9,9 +9,14 @@
 #include <stddef.h>
 
 #include "disc.h"
+#include "game.h"
 #include "runner.h"
 
 /* Escribe todo en dir (lo crea). Devuelve false si algo falló; msg dice qué. */
 bool dump_state(const Runner *r, const XDisc *disc, const char *dir, char *msg, size_t n);
+/* v0.18.89: en base/<juego>_<TitleID>_<n>/ (out: la carpeta) con identificador.txt;
+ * image: el archivo de la imagen. g puede ser NULL. */
+bool dump_game(const Runner *r, const Game *g, const char *image, const char *base, char *out, size_t on, char *msg,
+               size_t n);
 
 #endif

@@ -35,7 +35,7 @@ typedef struct LoadReport {
     uint32_t ram_used_kb;        /* KB de RAM del Xbox ocupados (kernel + juego) */
     unsigned sections_total, sections_loaded, sections_later, sha_ok, sha_bad;
     uint8_t sec_state[XBE_MAX_SECTIONS];
-    unsigned nimports, n_impl, n_data, n_todo;
+    unsigned nimports, n_impl, n_data, n_todo, n_partial; /* v0.18.89: parciales aparte de las listas */
     LoadImport imports[K_ORDINAL_MAX];
     uint8_t entry_bytes[16];     /* las primeras instrucciones x86 del juego */
     unsigned ms;                 /* cuánto tardó */

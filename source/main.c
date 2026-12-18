@@ -35,7 +35,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.18.88"
+#define APP_VER   "0.18.89"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -144,6 +144,10 @@ static bool g_pfifo_want = true; /* v0.18.79: el push buffer en su hilo (ajustes
 /* v0.18.84: idioma y región de la consola, y la pantalla a 16:9 (ajustes) */
 static unsigned g_lang = 5, g_region;
 static bool g_wide;
+/* v0.18.89 (de la 0.18.86.4): la imagen del juego */
+static int g_brillo, g_contraste = 100, g_saturacion = 100, g_gamma = 100;
+
+static void imagen_aplicar(void) { gfx_set_adjust(g_brillo, g_contraste, g_saturacion, g_gamma); }
 
 static void console_apply(void)
 {
@@ -158,8 +162,9 @@ static void ajustes_guardar(void)
     g_pfifo_want = hw_pfifo_wanted();
     FILE *f = fopen(AJUSTES, "w");
     if (f) {
-        fprintf(f, "ajustes=2\nreloj=%u\ncuadros=%u\nnucleo_push=%d\nidioma=%u\nregion=%u\nancha=%d\n", g_nspi,
+        fprintf(f, "ajustes=3\nreloj=%u\ncuadros=%u\nnucleo_push=%d\nidioma=%u\nregion=%u\nancha=%d\n", g_nspi,
                 hw_frameskip(), g_pfifo_want ? 1 : 0, g_lang, g_region, g_wide ? 1 : 0);
+        fprintf(f, "brillo=%d\ncontraste=%d\nsaturacion=%d\ngamma=%d\n", g_brillo, g_contraste, g_saturacion, g_gamma);
         fclose(f);
     }
 }
@@ -192,6 +197,17 @@ static void ajustes_leer(void)
             g_region = v;
         } else if (sscanf(line, "ancha=%u", &v) == 1) {
             g_wide = v != 0;
+        } else {
+            int iv;
+            if (sscanf(line, "brillo=%d", &iv) == 1 && iv >= -50 && iv <= 50) {
+                g_brillo = iv;
+            } else if (sscanf(line, "contraste=%d", &iv) == 1 && iv >= 50 && iv <= 200) {
+                g_contraste = iv;
+            } else if (sscanf(line, "saturacion=%d", &iv) == 1 && iv >= 0 && iv <= 200) {
+                g_saturacion = iv;
+            } else if (sscanf(line, "gamma=%d", &iv) == 1 && iv >= 50 && iv <= 200) {
+                g_gamma = iv;
+            }
         }
     }
     fclose(f);
@@ -701,6 +717,7 @@ int main(int argc, char **argv)
     sound_init(); /* 3h: el audio del Xbox por la Switch */
     ui_thread_start(); /* etapa 5: la pantalla en el núcleo 2 mientras se juega */
     ajustes_leer(); /* el reloj y los cuadros que dejaste la última vez */
+    imagen_aplicar();
     console_apply(); /* v0.18.84: idioma, región y pantalla */
     s32 prev_touches = 0;
 
@@ -881,16 +898,45 @@ int main(int argc, char **argv)
                 }
                 if (k & HidNpadButton_Minus) {
                     /* volcado para depurar: RAM, páginas, hilos, llamadas, default.xbe */
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "Guardando el volcado (64 MB)...");
+                    /* v0.18.89 (de la 0.18.86.4): cada uno en volcados/<juego>_<TitleID>_<n> */
+                    snprintf(g_ui.toast, sizeof(g_ui.toast), "Guardando volcado de %s...",
+                             g_game.xbe_rc == XBE_OK && g_game.xbe.title_name[0] ? g_game.xbe.title_name : "(sin nombre)");
                     present();
                     hw_pfifo_hold(true); /* v0.18.79: el hilo del push buffer, quieto mientras tanto */
                     gpu_flush_all(); /* lo que está en la GPU, a la RAM */
-                    dump_state(&g_run, &g_game.disc, "sdmc:/switch/XboxNX/volcado", g_ui.toast, sizeof(g_ui.toast));
+                    static char vdir[256];
+                    bool vok = dump_game(&g_run, &g_game, g_cards[g_ui.sel].file, "sdmc:/switch/XboxNX/volcados", vdir,
+                                         sizeof(vdir), g_ui.toast, sizeof(g_ui.toast));
                     /* y el cuadro siguiente entero, para repetirlo en la PC */
-                    hw_capture_arm("sdmc:/switch/XboxNX/volcado");
+                    hw_capture_arm(vok || vdir[0] ? vdir : "sdmc:/switch/XboxNX/volcado");
                     hw_pfifo_hold(false);
                     g_cap_seen = 1;
                     dirty = true;
+                }
+                u64 held_lr = padGetButtons(&pad);
+                if ((held_lr & (HidNpadButton_L | HidNpadButton_R)) &&
+                    (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown))) {
+                    /* v0.18.89 (de la 0.18.86.4): L + flechas contraste (←/→) y
+                     * brillo (↑/↓); R + ←/→ saturación, R + ↑/↓ gamma */
+                    int dx = (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0;
+                    int dy = (k & HidNpadButton_AnyUp) ? 1 : (k & HidNpadButton_AnyDown) ? -1 : 0;
+                    if (held_lr & HidNpadButton_L) {
+                        g_contraste += dx * 10;
+                        g_brillo += dy * 5;
+                    } else {
+                        g_saturacion += dx * 10;
+                        g_gamma += dy * 10;
+                    }
+                    g_brillo = g_brillo < -50 ? -50 : g_brillo > 50 ? 50 : g_brillo;
+                    g_contraste = g_contraste < 50 ? 50 : g_contraste > 200 ? 200 : g_contraste;
+                    g_saturacion = g_saturacion < 0 ? 0 : g_saturacion > 200 ? 200 : g_saturacion;
+                    g_gamma = g_gamma < 50 ? 50 : g_gamma > 200 ? 200 : g_gamma;
+                    imagen_aplicar();
+                    ajustes_guardar();
+                    snprintf(g_ui.toast, sizeof(g_ui.toast), "Imagen · B%+d C%d%% S%d%% G%d%%", g_brillo, g_contraste,
+                             g_saturacion, g_gamma);
+                    dirty = true;
+                    k &= ~(u64)(HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown);
                 }
                 if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) { /* saltar cuadros: dibujar 1 de cada n */
                     unsigned n = hw_frameskip();
@@ -959,7 +1005,7 @@ int main(int argc, char **argv)
                     g_cap_seen = cs;
                     snprintf(g_ui.toast, sizeof(g_ui.toast), "%s",
                              cs == 2 ? "Capturando un cuadro entero... (sigue corriendo, puede tardar)"
-                             : cs == 3 ? "Cuadro capturado: volcado/cuadro.bin y cuadro_ram.bin"
+                             : cs == 3 ? "Cuadro capturado: cuadro.bin y cuadro_ram.bin, en la carpeta del volcado"
                              : cs < 0 ? "No se pudo capturar el cuadro" : "Esperando el próximo cuadro para capturarlo...");
                 }
                 dirty = true;

@@ -584,14 +584,18 @@ static void draw_memory(const UiState *s)
     gfx_rrect(40, y, UI_W - 80, 70, 20, C_SURF);
     int bx = 64, bw = 560, by = y + 22;
     unsigned tot = r->nimports ? r->nimports : 1;
-    int wi = (int)(bw * r->n_impl / tot), wd = (int)(bw * r->n_data / tot);
+    int wi = (int)(bw * r->n_impl / tot), wd = (int)(bw * r->n_data / tot), wp = (int)(bw * r->n_partial / tot);
     gfx_rrect(bx, by, bw, 26, 13, HEX(0x3B3320));
-    gfx_rrect(bx, by, wi + wd, 26, 13, HEX(0x37474F));
+    gfx_rrect(bx, by, wi + wp + wd, 26, 13, HEX(0x37474F));
+    gfx_rrect(bx, by, wi + wp, 26, 13, HEX(0x8D7A2E));
     gfx_rrect(bx, by, wi, 26, 13, C_GREEN_MID);
     char lg[64];
     int lx = bx + bw + 30;
     gfx_circle(lx + 8, by + 13, 8, C_GREEN_MID);
-    snprintf(lg, sizeof(lg), "%u ya en hakuX", r->n_impl);
+    snprintf(lg, sizeof(lg), "%u listas", r->n_impl);
+    lx += 24 + gfx_text(lx + 24, by + 1, 19, C_ON, lg) + 28;
+    gfx_circle(lx + 8, by + 13, 8, HEX(0x8D7A2E));
+    snprintf(lg, sizeof(lg), "%u parciales", r->n_partial);
     lx += 24 + gfx_text(lx + 24, by + 1, 19, C_ON, lg) + 28;
     gfx_circle(lx + 8, by + 13, 8, HEX(0x78909C));
     snprintf(lg, sizeof(lg), "%u datos", r->n_data);
@@ -622,6 +626,8 @@ static void draw_memory(const UiState *s)
             chip(px + 470, ly - 2, "lista", C_GREEN_BG, C_GREEN);
         } else if (im->kind == KX_DATA) {
             chip(px + 470, ly - 2, "dato", HEX(0x263238), HEX(0xB0BEC5));
+        } else if (im->kind == KX_PARTIAL) {
+            chip(px + 470, ly - 2, "parcial (etapa 3)", HEX(0x3B3320), HEX(0xE0C060));
         } else {
             chip(px + 470, ly - 2, "falta (etapa 3)", C_WARN_BG, C_WARN);
         }
@@ -1086,6 +1092,19 @@ void ui_resumen_exit(Runner *r)
                     (unsigned long long)r->counts[ord]);
         }
         if (nm) {
+            fprintf(f, "\n");
+        }
+        /* v0.18.89 (de la 0.18.86.4): las hechas a medias que llamó */
+        unsigned np = 0;
+        for (unsigned ord = 1; ord < K_ORDINAL_MAX; ord++) {
+            if (!r->k->impl[ord] || !r->counts[ord] || !kernel_is_partial(ord)) {
+                continue;
+            }
+            const KExport *ke = kernel_export(ord);
+            fprintf(f, "%s %s×%llu", np++ ? " ·" : "Al salir · respuestas parciales del kernel que el juego llamó:",
+                    ke ? ke->name : "?", (unsigned long long)r->counts[ord]);
+        }
+        if (np) {
             fprintf(f, "\n");
         }
     }
@@ -1710,6 +1729,9 @@ static void draw_run(const UiState *s)
     if (s->toast[0]) {
         gfx_rrect(20, BOTBAR_Y - 44, UI_W - 40, 36, 12, C_SURF_HI);
         gfx_text_fit(36, BOTBAR_Y - 36, 18, UI_W - 72, C_GREEN, s->toast);
+    } else if (r->state == RUN_ACTIVE) { /* v0.18.89 */
+        gfx_text_fit(36, BOTBAR_Y - 30, 15, UI_W - 72, C_ON_VAR,
+                     "L + flechas: contraste y brillo  ·  R + ←/→: saturación  ·  R + ↑/↓: gamma");
     }
 
     if (r->state == RUN_ACTIVE) {

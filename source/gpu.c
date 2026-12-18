@@ -617,11 +617,14 @@ static const char *k_fs =
     "  if (u_misc[0] == 0) R[5] = vec4(0.0, 0.0, 0.0, 1.0); else if (u_misc[0] == 2) R[5].a = 1.0;\n"
     "  float fg = 1.0;\n"
     "  if (u_fogp.w != 0.0) {\n"
-    "    float fd = isinf(v_fog) || isnan(v_fog) ? 0.0 : v_fog;\n"
+    /* v0.18.89 (de la 0.18.86.4): con FOG_GEN_MODE en SPEC_ALPHA (z >= 2) el
+     * factor sale de la alfa del especular */
+    "    float fd = u_fogp.z >= 1.5 ? clamp(v_c1.a, 0.0, 1.0) : v_fog;\n"
+    "    fd = isinf(fd) || isnan(fd) ? 0.0 : fd;\n"
     "    if (u_fogp.w < 1.5) fg = u_fogp.x + fd * u_fogp.y - 1.0;\n"
     "    else if (u_fogp.w < 2.5) fg = u_fogp.x + exp2(fd * u_fogp.y * 16.0) - 1.5;\n"
     "    else fg = u_fogp.x + exp2(-fd * fd * u_fogp.y * u_fogp.y * 32.0) - 1.5;\n"
-    "    if (u_fogp.z != 0.0) fg = abs(fg);\n"
+    "    if (fract(u_fogp.z * 0.5) != 0.0) fg = abs(fg);\n"
     "    fg = clamp(fg, 0.0, 1.0);\n"
     "  }\n"
     "  R[3] = vec4(u_fog.rgb, fg);\n"
@@ -1443,6 +1446,7 @@ static void fx_key(const GpuDraw *d, const GLint *tmode, const GLint *tcube, FsK
     w1 |= (uint32_t)(d->spec ? (d->spec_a1 ? 2 : 1) : 0) << 7;
     w1 |= (uint32_t)(d->prim == 1 && d->psprite) << 9;
     w1 |= fogw << 10 | fogabs << 12;
+    w1 |= (uint32_t)(d->fog && d->fog_gen == 0) << 13; /* v0.18.89 */
     k->n = 0;
     k->w[k->n++] = w0;
     k->w[k->n++] = w1;
@@ -1466,7 +1470,7 @@ static char *fx_gen(const FsKey *k)
     uint32_t w0 = k->w[0], w1 = k->w[1];
     unsigned n = w1 & 15u;
     bool per = (w1 >> 4) & 1u, msb = (w1 >> 5) & 1u, atest = (w1 >> 6) & 1u, psprite = (w1 >> 9) & 1u;
-    unsigned spec = (w1 >> 7) & 3u, fogw = (w1 >> 10) & 3u, fogabs = (w1 >> 12) & 1u;
+    unsigned spec = (w1 >> 7) & 3u, fogw = (w1 >> 10) & 3u, fogabs = (w1 >> 12) & 1u, foggen0 = (w1 >> 13) & 1u;
     sbp(&o, "#version 330 core\n"
             "LOC(0) in vec4 v_c0; LOC(1) in vec4 v_c1; LOC(2) in vec4 v_t0; LOC(3) in vec4 v_t1;\n"
             "LOC(4) in vec4 v_t2; LOC(5) in vec4 v_t3; LOC(6) in float v_fog;\n"
@@ -1487,7 +1491,8 @@ static char *fx_gen(const FsKey *k)
     }
     sbp(&o, "  float fg = 1.0;\n");
     if (fogw) {
-        sbp(&o, "  { float fd = isinf(v_fog) || isnan(v_fog) ? 0.0 : v_fog;\n");
+        sbp(&o, foggen0 ? "  { float fd = clamp(v_c1.a, 0.0, 1.0);\n"
+                        : "  { float fd = isinf(v_fog) || isnan(v_fog) ? 0.0 : v_fog;\n");
         if (fogw == 1) {
             sbp(&o, "    fg = u_fogp.x + fd * u_fogp.y - 1.0;\n");
         } else if (fogw == 2) {
@@ -3449,6 +3454,9 @@ static bool gpu_draw_(const GpuDraw *d)
             uint32_t fm = d->fog_mode;
             fp4[3] = fm == 0x800 || fm == 0x802 ? 2.0f : fm == 0x801 || fm == 0x803 ? 3.0f : 1.0f;
             fp4[2] = fm == 0x802 || fm == 0x803 || fm == 0x804 ? 1.0f : 0.0f;
+            if (d->fog_gen == 0) {
+                fp4[2] += 2.0f; /* v0.18.89: niebla de la alfa del especular */
+            }
         }
         if (sc_u(F, 17, fp4, sizeof(fp4))) pu4fv(fp, F->u_fogp, 1, fp4);
         uint32_t fcs[2] = {d->fc0, d->fc1};

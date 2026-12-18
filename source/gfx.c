@@ -291,6 +291,92 @@ static void vmix(const uint32_t *a, const uint32_t *b, uint32_t *dst, int n, uin
     }
 }
 
+/* v0.18.89 (de la 0.18.86.4): brillo, contraste, saturación y gamma de la
+ * imagen del juego, en cada fila ya escalada a lo ancho (una vez por fila de
+ * origen). Brillo, contraste y gamma son una tabla de 256 para R, G y B;
+ * la saturación mezcla con la luma (77R + 150G + 29B) / 256. */
+static uint8_t g_adj_lut[256];
+static bool g_adj_lut_on;
+static int g_adj_sat = 256; /* 256 = sin cambio */
+
+void gfx_set_adjust(int brillo, int contraste, int saturacion, int gamma)
+{
+    g_adj_lut_on = brillo != 0 || contraste != 100 || gamma != 100;
+    g_adj_sat = saturacion * 256 / 100;
+    double ge = gamma > 0 ? 100.0 / gamma : 1.0;
+    for (int i = 0; i < 256; i++) {
+        double v = i / 255.0;
+        v = pow(v, ge);
+        v = (v - 0.5) * contraste / 100.0 + 0.5;
+        v += brillo * 2 / 255.0;
+        int o = (int)(v * 255.0 + 0.5);
+        g_adj_lut[i] = (uint8_t)(o < 0 ? 0 : o > 255 ? 255 : o);
+    }
+}
+
+bool gfx_adjust_on(void) { return g_adj_lut_on || g_adj_sat != 256; }
+
+static inline uint8_t sat8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+static void adjust_row(uint32_t *row, int n)
+{
+    uint8_t *p = (uint8_t *)row;
+    int i = 0;
+    if (g_adj_sat != 256) {
+#if defined(__aarch64__)
+        const int16x8_t vs = vdupq_n_s16((int16_t)g_adj_sat);
+        for (; i + 8 <= n; i += 8) {
+            uint8x8x4_t c = vld4_u8(p + i * 4);
+            uint16x8_t y16 = vmull_u8(c.val[0], vdup_n_u8(77));
+            y16 = vmlal_u8(y16, c.val[1], vdup_n_u8(150));
+            y16 = vmlal_u8(y16, c.val[2], vdup_n_u8(29));
+            int16x8_t y = vreinterpretq_s16_u16(vshrq_n_u16(y16, 8));
+            for (int k = 0; k < 3; k++) {
+                int16x8_t d = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(c.val[k])), y);
+                int32x4_t lo = vmull_s16(vget_low_s16(d), vget_low_s16(vs));
+                int32x4_t hi = vmull_s16(vget_high_s16(d), vget_high_s16(vs));
+                int16x8_t m = vcombine_s16(vshrn_n_s32(lo, 8), vshrn_n_s32(hi, 8));
+                c.val[k] = vqmovun_s16(vaddq_s16(y, m));
+            }
+            vst4_u8(p + i * 4, c);
+        }
+#endif
+        for (; i < n; i++) {
+            uint8_t *q = p + i * 4;
+            int y = (77 * q[0] + 150 * q[1] + 29 * q[2]) >> 8;
+            for (int k = 0; k < 3; k++) {
+                q[k] = sat8(y + (((q[k] - y) * g_adj_sat) >> 8));
+            }
+        }
+    }
+    if (g_adj_lut_on) {
+        i = 0;
+#if defined(__aarch64__)
+        uint8x16x4_t t0 = vld1q_u8_x4(g_adj_lut), t1 = vld1q_u8_x4(g_adj_lut + 64), t2 = vld1q_u8_x4(g_adj_lut + 128),
+                     t3 = vld1q_u8_x4(g_adj_lut + 192);
+        const uint8x16_t k64 = vdupq_n_u8(64);
+        const uint8x16_t amask = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000u));
+        for (; i + 4 <= n; i += 4) {
+            uint8x16_t x = vld1q_u8(p + i * 4);
+            uint8x16_t r = vqtbl4q_u8(t0, x);
+            uint8x16_t xi = vsubq_u8(x, k64);
+            r = vqtbx4q_u8(r, t1, xi);
+            xi = vsubq_u8(xi, k64);
+            r = vqtbx4q_u8(r, t2, xi);
+            xi = vsubq_u8(xi, k64);
+            r = vqtbx4q_u8(r, t3, xi);
+            vst1q_u8(p + i * 4, vbslq_u8(amask, x, r)); /* la alfa queda */
+        }
+#endif
+        for (; i < n; i++) {
+            uint8_t *q = p + i * 4;
+            q[0] = g_adj_lut[q[0]];
+            q[1] = g_adj_lut[q[1]];
+            q[2] = g_adj_lut[q[2]];
+        }
+    }
+}
+
 void gfx_image_opaque(const XImage *img, int x, int y, int w, int h)
 {
     if (!img || !img->px || w <= 0 || h <= 0 || img->w < 2 || img->h <= 0 || img->w > 2048 || w > 2048) {
@@ -327,6 +413,7 @@ void gfx_image_opaque(const XImage *img, int x, int y, int w, int h)
     }
     uint32_t *ra = rows, *rb = rows + n;
     int ca = -1, cb = -1;
+    const bool adj = gfx_adjust_on();
     const uint32_t *px = (const uint32_t *)img->px;
     for (int yy = 0; yy < h; yy++) {
         int dy = y + yy;
@@ -345,6 +432,9 @@ void gfx_image_opaque(const XImage *img, int x, int y, int w, int h)
                 cb = ca, ca = ya;
             } else {
                 hscale(px + (size_t)ya * img->w, ra, n);
+                if (adj) {
+                    adjust_row(ra, n);
+                }
                 ca = ya;
             }
         }
@@ -355,6 +445,9 @@ void gfx_image_opaque(const XImage *img, int x, int y, int w, int h)
         }
         if (yb != cb) {
             hscale(px + (size_t)yb * img->w, rb, n);
+            if (adj) {
+                adjust_row(rb, n);
+            }
             cb = yb;
         }
         vmix(ra, rb, dst, n, fy);

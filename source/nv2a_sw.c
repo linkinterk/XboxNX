@@ -68,7 +68,7 @@ static struct {
     uint32_t c_icw[8], a_icw[8], c_ocw[8], a_ocw[8], factor0[8], factor1[8], cctl, fcw0, fcw1;
     uint32_t fog_color;
     /* v0.18.70 */
-    uint32_t fc0, fc1, fog_en, fog_mode, fog_p[3], poff, poff_factor, poff_bias, control0;
+    uint32_t fc0, fc1, fog_en, fog_mode, fog_gen, fog_p[3], poff, poff_factor, poff_bias, control0;
     uint32_t st_en, st_mask, st_func, st_ref, st_fmask, st_fail, st_zfail, st_zpass;
     uint32_t spec_en, light_ctl, pt_params, pt_smooth, pt_size;
     /* rasterización */
@@ -1947,6 +1947,7 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     d.fc0 = S.fc0, d.fc1 = S.fc1;
     d.fog = S.fog_en != 0; /* el factor lo da oFog del vertex program */
     d.fog_mode = S.fog_mode;
+    d.fog_gen = S.fog_gen;
     d.fog_p[0] = f32(S.fog_p[0]), d.fog_p[1] = f32(S.fog_p[1]), d.fog_p[2] = f32(S.fog_p[2]);
     d.poff = S.poff != 0;
     d.poff_factor = f32(S.poff_factor), d.poff_bias = f32(S.poff_bias);
@@ -2332,6 +2333,7 @@ static void sw_method_(uint32_t m, uint32_t v)
     case 0x031C: S.pt_smooth = v & 1; return;
     case 0x043C: S.pt_size = v; return;
     case 0x029C: S.fog_mode = v; return;
+    case 0x02A0: S.fog_gen = v; return; /* v0.18.89: SET_FOG_GEN_MODE */
     case 0x02A4: S.fog_en = v & 1; return;
     case 0x02A8: S.fog_color = v; return;
     case 0x032C: S.st_en = v & 1; return;
