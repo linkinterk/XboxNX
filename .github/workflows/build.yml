@@ -131,6 +131,10 @@ jobs:
       - name: Compilar
         run: |
           if [ -f /opt/nvk/portlibs/switch/lib/libvulkan.a ]; then
+            # v0.18.93: también la de siempre (mesa de devkitPro, sin Vulkan) por si la nueva falla
+            make -j"$(nproc)"
+            mv XboxNX.nro XboxNX_sin_vulkan.nro
+            make clean
             make -j"$(nproc)" NVK_SDK=/opt/nvk/portlibs/switch
           else
             echo "::warning::sin el SDK de NVK: se compila sin Vulkan"
@@ -156,6 +160,7 @@ jobs:
           files: |
             XboxNX.nro
             XboxNX.elf
+            XboxNX_sin_vulkan.nro
           body: |
             Instalar: copia XboxNX.nro a sd:/switch/ y tu ISO de Xbox a sd:/xbox/.
             Abrelo desde el Homebrew Menu manteniendo R sobre un juego.
