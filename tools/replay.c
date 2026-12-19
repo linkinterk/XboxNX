@@ -227,6 +227,7 @@ int main(int argc, char **argv)
                 g->draws, g->fallbacks, g->vs_draws, g->vs_progs, g->vs_bad, st->vs_untranslated);
         fprintf(stderr, "caché de shaders: %u leídos, %u guardados · constantes subidas %u vec4 · con índices %u\n", g->vs_cached, g->vs_saved, g->vs_const_vec, g->indexed);
         if (g->mt) {
+            fprintf(stderr, "juntados %u en %u llamadas\n", g->merged, g->merge_calls);
             fprintf(stderr, "hilo GPU: %u dibujos por la cola, %u perdidos, %.1f ms ocupado, juego: %.1f ms copiando, %.1f ms esperando lugar, %u esperas (%.1f ms), cola máx %.1f MB\n",
                     g->mt_draws, g->mt_lost, g->ns_busy / 1e6, g->ns_enq / 1e6, g->ns_qwait / 1e6, g->syncs, g->ns_sync / 1e6,
                     g->q_max / 1048576.0);

@@ -921,8 +921,15 @@ static void impl_exit(void)
     teardown();
 }
 
+/* v0.18.90: juntar dibujos (XBOXNX_SIN_JUNTAR=1 o sin_juntar.txt lo apaga) */
+static bool g_merge_on = true;
+void gpu_set_merge(bool on) { g_merge_on = on; }
+
 bool gpu_init(void *nwin)
 {
+    if (getenv("XBOXNX_SIN_JUNTAR") && *getenv("XBOXNX_SIN_JUNTAR")) {
+        g_merge_on = false; /* v0.18.90 */
+    }
     if (G.ready) {
         return true;
     }
@@ -3914,6 +3921,7 @@ typedef struct CDraw {
     uint32_t o_verts, o_in, o_pk, o_idx, o_src; /* desde el principio de la orden (0: no hay) */
     bool consts_new;                           /* las constantes vienen (si no: las de la orden anterior) */
     uint16_t c_first, c_n;                     /* v0.18.77: solo las que cambiaron (vec4 desde c_first) */
+    bool merge; /* v0.18.90: mismo estado que el dibujo de la orden anterior (el hilo los puede juntar) */
 #ifndef __SWITCH__
     uint64_t c_hash; /* pruebas (XBOXNX_DBG_C): el hash de las 192, para ver que el hilo tiene las mismas */
 #endif
@@ -3961,6 +3969,9 @@ static struct {
     /* el principal: las constantes de la última orden (para no copiarlas si no cambiaron) */
     float last_c[192 * 4];
     bool last_c_ok;
+    /* v0.18.90: el principal: la orden anterior fue un dibujo, y su estado */
+    bool prev_draw;
+    GpuDraw prev;
     /* el hilo: las constantes vigentes */
     float cur_c[192 * 4];
     /* vertex shaders pedidos (se compilan cuando el hilo no tiene otra cosa) */
@@ -4036,6 +4047,7 @@ static inline uint32_t q_al(size_t n) { return (uint32_t)((n + 15) & ~(size_t)15
 /* Una orden sin más datos que su estructura. */
 static void q_simple(uint32_t type, const void *body, uint32_t n)
 {
+    Q.prev_draw = false; /* v0.18.90: entre dos dibujos hubo otra orden */
     uint32_t len = q_al(sizeof(QHdr) + n);
     uint8_t *p = q_reserve(len);
     QHdr *h = (QHdr *)(void *)p;
@@ -4084,6 +4096,218 @@ static void q_compile_one(void)
     }
     g_link_budget = keep;
     free(src);
+}
+
+/* v0.18.90: ¿los tramos de datos de la orden quedan dentro de ella? */
+static bool cdraw_ok(const QHdr *h, const CDraw *c)
+{
+    const GpuDraw *d = &c->d;
+    unsigned k = (unsigned)__builtin_popcount(d->vs_mask);
+    k = k ? k : 1;
+    uint64_t ends[5] = {
+        c->o_verts ? c->o_verts + (uint64_t)d->nverts * GPU_VERT_FLOATS * 4 : 0,
+        c->o_in ? c->o_in + (uint64_t)d->nverts * 64 * 4 : 0,
+        c->o_pk ? c->o_pk + (uint64_t)d->vs_pk_n * k * 16 : 0,
+        c->o_idx ? c->o_idx + (uint64_t)d->vs_nidx * 4 : 0,
+        c->consts_new ? sizeof(QHdr) + q_al(sizeof(CDraw)) + (uint64_t)c->c_n * 16 : 0,
+    };
+    for (int i = 0; i < 5; i++) {
+        if (ends[i] > h->len) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* v0.18.90: los triángulos del dibujo (prim, n índices: idx o 0..n-1) como
+ * lista, sumando base; el mismo orden y sentido que daría GL (tiras: los
+ * impares al revés; abanicos y polígonos desde el primero). */
+static size_t tris_emit(uint32_t *o, unsigned prim, const uint32_t *idx, unsigned n, uint32_t base)
+{
+#define IX(i) ((idx ? idx[i] : (uint32_t)(i)) + base)
+    size_t k = 0;
+    if (idx && (prim == 8 || prim == 9)) {
+        prim = 5; /* nv2a_sw ya los pasó a triángulos */
+    }
+    switch (prim) {
+    case 5:
+        for (unsigned i = 0; i + 2 < n; i += 3) {
+            o[k++] = IX(i), o[k++] = IX(i + 1), o[k++] = IX(i + 2);
+        }
+        break;
+    case 6:
+        for (unsigned i = 0; i + 2 < n; i++) {
+            if (i & 1) {
+                o[k++] = IX(i + 1), o[k++] = IX(i), o[k++] = IX(i + 2);
+            } else {
+                o[k++] = IX(i), o[k++] = IX(i + 1), o[k++] = IX(i + 2);
+            }
+        }
+        break;
+    case 7:
+    case 10:
+        for (unsigned i = 1; i + 1 < n; i++) {
+            o[k++] = IX(0), o[k++] = IX(i), o[k++] = IX(i + 1);
+        }
+        break;
+    case 8:
+        for (unsigned i = 0; i + 3 < n; i += 4) {
+            o[k++] = IX(i), o[k++] = IX(i + 1), o[k++] = IX(i + 2);
+            o[k++] = IX(i), o[k++] = IX(i + 2), o[k++] = IX(i + 3);
+        }
+        break;
+    case 9:
+        for (unsigned i = 0; i + 3 < n; i += 2) {
+            o[k++] = IX(i), o[k++] = IX(i + 1), o[k++] = IX(i + 3);
+            o[k++] = IX(i), o[k++] = IX(i + 3), o[k++] = IX(i + 2);
+        }
+        break;
+    default:
+        break;
+    }
+#undef IX
+    return k;
+}
+
+static float *g_mv;
+static size_t g_mv_cap;
+static uint32_t *g_mi;
+static size_t g_mi_cap;
+#define MERGE_MAX 512
+#define MERGE_VERTS (1u << 16)
+
+static bool m_grow(void **p, size_t *cap, size_t need, size_t el)
+{
+    if (need <= *cap) {
+        return true;
+    }
+    size_t nc = *cap ? *cap : 4096;
+    while (nc < need) {
+        nc *= 2;
+    }
+    void *q = realloc(*p, nc * el);
+    if (!q) {
+        return false;
+    }
+    *p = q;
+    *cap = nc;
+    return true;
+}
+
+static const float *cd_ptr(const QHdr *h, uint32_t off) { return off ? (const float *)(const void *)((const uint8_t *)h + off) : NULL; }
+
+/* v0.18.90: la orden de dibujo en h y las siguientes marcadas "merge" (ya
+ * en la cola) en una sola llamada a GL. Devuelve los bytes de cola que usó
+ * (0: no había con quién juntarla; se hace sola como siempre). */
+static uint64_t q_try_merge(uint64_t h, uint64_t t)
+{
+    const QHdr *h0 = (const QHdr *)(const void *)(Q.buf + (h & (Q_SIZE - 1)));
+    CDraw c0;
+    memcpy(&c0, (const uint8_t *)h0 + sizeof(QHdr), sizeof(c0));
+    const GpuDraw *d0 = &c0.d;
+    if (!g_merge_on || !(c0.o_pk || c0.o_in) || d0->prim < 5 || d0->prim > 10 || !d0->vs_consts ||
+        !cdraw_ok(h0, &c0)) {
+        return 0;
+    }
+    const bool pk = c0.o_pk != 0;
+    unsigned k = (unsigned)__builtin_popcount(d0->vs_mask);
+    k = k ? k : 1;
+    /* hasta dónde: órdenes de dibujo seguidas, enteras y marcadas */
+    uint64_t p = h + h0->len;
+    unsigned cnt = 1;
+    size_t tv = pk ? d0->vs_pk_n : d0->nverts;
+    while (cnt < MERGE_MAX && p < t) {
+        uint32_t off = (uint32_t)(p & (Q_SIZE - 1));
+        if (off + sizeof(QHdr) + sizeof(CDraw) > Q_SIZE) {
+            break;
+        }
+        const QHdr *hx = (const QHdr *)(const void *)(Q.buf + off);
+        if (hx->type != C_DRAW || hx->len < sizeof(QHdr) + sizeof(CDraw) || (hx->len & 15) || hx->len > t - p ||
+            off + hx->len > Q_SIZE) {
+            break;
+        }
+        CDraw cx;
+        memcpy(&cx, (const uint8_t *)hx + sizeof(QHdr), sizeof(cx));
+        if (!cx.merge || cx.consts_new || (cx.o_pk != 0) != pk || !cdraw_ok(hx, &cx)) {
+            break;
+        }
+        size_t nv = pk ? cx.d.vs_pk_n : cx.d.nverts;
+        if (tv + nv > MERGE_VERTS) {
+            break;
+        }
+        tv += nv;
+        p += hx->len;
+        cnt++;
+    }
+    if (cnt < 2) {
+        return 0;
+    }
+    /* los vértices (empaquetados: solo los atributos de vs_mask) y los
+     * triángulos de cada uno, uno detrás de otro */
+    if (!m_grow((void **)&g_mv, &g_mv_cap, tv * k * 4, sizeof(float)) ||
+        !m_grow((void **)&g_mi, &g_mi_cap, tv * 3 + 64, sizeof(uint32_t))) {
+        return 0;
+    }
+    size_t nvo = 0, nio = 0;
+    uint64_t q = h;
+    for (unsigned j = 0; j < cnt; j++) {
+        const QHdr *hx = (const QHdr *)(const void *)(Q.buf + (q & (Q_SIZE - 1)));
+        CDraw cx;
+        memcpy(&cx, (const uint8_t *)hx + sizeof(QHdr), sizeof(cx));
+        const GpuDraw *dx = &cx.d;
+        size_t nv;
+        if (pk) {
+            nv = dx->vs_pk_n;
+            memcpy(g_mv + nvo * k * 4, cd_ptr(hx, cx.o_pk), nv * k * 16);
+        } else {
+            nv = dx->nverts;
+            const float *in = cd_ptr(hx, cx.o_in);
+            float *o = g_mv + nvo * k * 4;
+            for (size_t v = 0; v < nv; v++, in += 64) {
+                for (unsigned a = 0; a < 16; a++) {
+                    if (dx->vs_mask & (1u << a)) {
+                        memcpy(o, in + a * 4, 16);
+                        o += 4;
+                    }
+                }
+            }
+        }
+        const uint32_t *ix = cx.o_idx ? (const uint32_t *)(const void *)((const uint8_t *)hx + cx.o_idx) : NULL;
+        unsigned ni = ix ? dx->vs_nidx : dx->nverts;
+        if (!ix && ni > nv) {
+            ni = (unsigned)nv;
+        }
+        if (!m_grow((void **)&g_mi, &g_mi_cap, nio + (size_t)ni * 3 + 64, sizeof(uint32_t))) {
+            return 0;
+        }
+        nio += tris_emit(g_mi + nio, dx->prim, ix, ni, (uint32_t)nvo);
+        nvo += nv;
+        q += hx->len;
+    }
+    /* las constantes (solo la primera puede traer nuevas) */
+    if (c0.consts_new && c0.c_first < 192 && c0.c_n <= 192 - c0.c_first) {
+        memcpy(Q.cur_c + (size_t)c0.c_first * 4, (const uint8_t *)h0 + sizeof(QHdr) + q_al(sizeof(CDraw)),
+               (size_t)c0.c_n * 16);
+    }
+    GpuDraw m = *d0;
+    m.prim = 5;
+    m.verts = NULL;
+    m.vs_in = NULL;
+    m.vs_pk = g_mv;
+    m.vs_pk_n = (unsigned)nvo;
+    m.nverts = (unsigned)nvo;
+    m.vs_idx = g_mi;
+    m.vs_nidx = (unsigned)nio;
+    m.vs_src = NULL;
+    m.vs_consts = Q.cur_c;
+    if (nio) {
+        if (!impl_draw(&m)) {
+            G.st.mt_lost += cnt;
+        }
+    }
+    G.st.merged += cnt - 1;
+    G.st.merge_calls++;
+    return p - h;
 }
 
 static void q_exec(const QHdr *h)
@@ -4268,9 +4492,28 @@ static void q_loop(void)
         Q.bad_tries = 0;
         t_busy = now_ns();
         g_zone_gpu = Z_NONE;
-        q_exec(hd);
+#ifndef __SWITCH__
+        {
+            /* pruebas en la PC: esperar un poco a la orden siguiente, para que
+             * haya con quién juntar aunque el hilo vaya al día */
+            static int espera = -1;
+            if (espera < 0) {
+                espera = getenv("XBOXNX_JUNTAR_PRUEBA") != NULL;
+            }
+            for (int i = 0; espera && hd->type == C_DRAW && i < 200 && h + hd->len >= t; i++) {
+                struct timespec ts = {0, 20000};
+                nanosleep(&ts, NULL);
+                t = __atomic_load_n(&Q.tail, __ATOMIC_ACQUIRE);
+            }
+        }
+#endif
+        uint64_t used = hd->type == C_DRAW ? q_try_merge(h, t) : 0; /* v0.18.90 */
+        if (!used) {
+            q_exec(hd);
+            used = hd->len;
+        }
         G.st.ns_busy += now_ns() - t_busy;
-        __atomic_store_n(&Q.head, h + hd->len, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&Q.head, h + used, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&Q.prod_wait, __ATOMIC_SEQ_CST)) {
             qm_lock(&Q.m);
             qc_signal(&Q.space);
@@ -4464,6 +4707,24 @@ bool gpu_draw(const GpuDraw *d)
     c.consts_new = cnew;
     c.c_first = (uint16_t)c_first;
     c.c_n = (uint16_t)(cnew ? c_last - c_first + 1 : 0);
+    {
+        /* v0.18.90: dibujos seguidos con el mismo estado (destino, estado,
+         * texturas, programa y constantes) se pueden juntar en el hilo en
+         * una sola llamada a GL (Halo 2 manda ~1000 por cuadro, la mitad o
+         * más iguales al anterior: letras, partículas, pedazos del nivel) */
+        size_t a = offsetof(GpuDraw, color_pa), b = offsetof(GpuDraw, vs_in);
+        /* las pruebas de visibilidad se suman: dos dibujos con prueba cuentan
+         * lo mismo juntos (Halo 2 las deja encendidas todo el tiempo) */
+        bool mk = (d->vs_pk || d->vs_in) && d->vs_consts && d->prim >= 5 && d->prim <= 10;
+        c.merge = mk && g_merge_on && Q.prev_draw && !cnew && d->vs_mask == Q.prev.vs_mask && d->vs_key == Q.prev.vs_key &&
+                  d->query == Q.prev.query &&
+                  (d->vs_pk != NULL) == (Q.prev.vs_pk != NULL) &&
+                  !memcmp((const uint8_t *)d + a, (const uint8_t *)&Q.prev + a, b - a);
+        if (mk) {
+            memcpy(&Q.prev, d, sizeof(Q.prev)); /* solo se miran el estado y estas marcas */
+        }
+        Q.prev_draw = mk;
+    }
 #ifndef __SWITCH__
     {
         static int dbg = -1;
@@ -4713,6 +4974,7 @@ void gpu_exit(void)
 
 static GpuStats g_nost;
 bool gpu_init(void *nwin) { (void)nwin; return false; }
+void gpu_set_merge(bool on) { (void)on; }
 bool gpu_ready(void) { return false; }
 void gpu_enable(bool on) { (void)on; }
 bool gpu_enabled(void) { return false; }

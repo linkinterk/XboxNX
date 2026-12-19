@@ -109,6 +109,8 @@ void gpu_enable(bool on);
 bool gpu_enabled(void);
 const char *gpu_info(void);
 
+/* v0.18.90: juntar en el hilo de la GPU dibujos seguidos con el mismo estado. */
+void gpu_set_merge(bool on);
 /* Dibujar; false: no se pudo (lo hace el software). */
 bool gpu_draw(const GpuDraw *d);
 /* Borrar el rectángulo [x0,x1)x[y0,y1) de la superficie de color (mask: bits
@@ -158,6 +160,7 @@ typedef struct GpuStats {
     /* etapa 5: la GPU en su hilo */
     bool mt;
     unsigned mt_draws, mt_lost, syncs;
+    unsigned merged, merge_calls; /* v0.18.90: dibujos juntados con el anterior / llamadas que juntaron */
     uint64_t ns_busy;  /* el hilo de la GPU ejecutando órdenes */
     uint64_t ns_enq;   /* el juego copiando dibujos a la cola */
     uint64_t ns_qwait; /* el juego esperando lugar en la cola (la GPU no da abasto) */
