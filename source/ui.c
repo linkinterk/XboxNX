@@ -15,6 +15,7 @@
 #include "gfx.h"
 #include "hw.h"
 #include "gpu.h"
+#include "vkprobe.h"
 #include "clocks.h"
 #include "sound.h"
 #include "apu/apu.h"
@@ -988,6 +989,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
     if (f) {
         if (!started) {
             fprintf(f, "XboxNX v%s · resumen (cada ~30 s: promedios de esos 30 s)\n", s->version ? s->version : "?");
+            fprintf(f, "GPU: %s · Vulkan: %s\n", gpu_info(), vk_probe_info()); /* v0.18.93 */
         }
         started = true;
         struct tm *tm = localtime(&now);

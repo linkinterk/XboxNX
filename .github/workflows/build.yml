@@ -118,8 +118,25 @@ jobs:
       - uses: actions/checkout@v4
       - name: OpenGL para la Switch (mesa/nouveau, etapa 4c)
         run: dkp-pacman -S --noconfirm --needed switch-mesa switch-libdrm_nouveau || dkp-pacman -Sy --noconfirm --needed switch-mesa switch-libdrm_nouveau || ls /opt/devkitpro/portlibs/switch/lib/libEGL.a
+      - name: Vulkan para la Switch (NVK de mesa-switch, el SDK que usa h2nx)
+        continue-on-error: true
+        run: |
+          set -e
+          URL=https://github.com/DevCrashDay/OpenTrickyNX/releases/download/nvk-sdk/mesa-switch-nvk-sdk.zip
+          mkdir -p /opt/nvk && cd /opt/nvk
+          curl -fsSL -o sdk.zip "$URL" || wget -q -O sdk.zip "$URL"
+          unzip -q -o sdk.zip || cmake -E tar xf sdk.zip || python3 -m zipfile -e sdk.zip .
+          ls -la portlibs/switch/lib/libvulkan.a portlibs/switch/lib/libEGL.a
+          cat portlibs/switch/MESA_REVISION
       - name: Compilar
-        run: make -j"$(nproc)"
+        run: |
+          if [ -f /opt/nvk/portlibs/switch/lib/libvulkan.a ]; then
+            make -j"$(nproc)" NVK_SDK=/opt/nvk/portlibs/switch
+          else
+            echo "::warning::sin el SDK de NVK: se compila sin Vulkan"
+            make -j"$(nproc)"
+          fi
+          ls -la XboxNX.nro
       - uses: actions/upload-artifact@v4
         with:
           name: XboxNX

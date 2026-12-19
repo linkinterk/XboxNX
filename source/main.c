@@ -27,6 +27,7 @@
 #include "sound.h"
 #include "sampler.h"
 #include "gpu.h"
+#include "vkprobe.h"
 #include "hw.h"
 #include "ui.h"
 #include "usb/usb.h"
@@ -35,7 +36,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.18.92"
+#define APP_VER   "0.18.93"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -680,6 +681,17 @@ int main(int argc, char **argv)
             setenv("CPU_SIN_FASTMEM", "1", 1);
         }
     }
+#ifdef XBOXNX_VULKAN
+    {
+        /* v0.18.93: el OpenGL de mesa sobre Vulkan (zink sobre NVK), para
+         * probar si va más rápido que el de nouveau: crear gl_zink.txt */
+        struct stat sz;
+        if (stat("sdmc:/switch/XboxNX/gl_zink.txt", &sz) == 0) {
+            setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
+            setenv("GALLIUM_DRIVER", "zink", 1);
+        }
+    }
+#endif
     bool probar = gpu_check_previous(forzar);
     if (probar) {
         g_gpu_log = fopen(GPU_LOG, "w");
@@ -703,6 +715,33 @@ int main(int argc, char **argv)
             }
         }
         gpu_log_line(gpu_info());
+    }
+    {
+        /* v0.18.93: ¿el driver Vulkan (NVK) funciona en esta Switch? Si la vez
+         * anterior se cerró aquí, no se vuelve a probar (sin_vulkan.txt
+         * también lo salta) */
+        static const char *mark = "sdmc:/switch/XboxNX/vulkan_probando.txt";
+        struct stat sv;
+        if (stat("sdmc:/switch/XboxNX/sin_vulkan.txt", &sv) == 0) {
+            vk_probe_skip("no probado (sin_vulkan.txt)");
+        } else if (stat(mark, &sv) == 0) {
+            vk_probe_skip("no probado: la vez anterior la app se cerró probándolo (borra vulkan_probando.txt para volver a probar)");
+        } else {
+            FILE *mf = fopen(mark, "w");
+            if (mf) {
+                fclose(mf);
+            }
+            if (probar) {
+                gpu_log_line("Vulkan: probando...");
+            }
+            vk_probe();
+            remove(mark);
+        }
+        if (probar) {
+            char vl[224];
+            snprintf(vl, sizeof(vl), "Vulkan: %s", vk_probe_info());
+            gpu_log_line(vl);
+        }
     }
     gfx_target(g_shadow, UI_W, UI_H, UI_W);
 

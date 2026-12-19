@@ -40,7 +40,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	XboxNX
 APP_TITLE	:=	XboxNX
 APP_AUTHOR	:=	Jairo (basado en hakuX)
-APP_VERSION	:=	0.18.92
+APP_VERSION	:=	0.18.93
 BUILD		:=	build
 SOURCES		:=	source source/apu source/apu/vp source/apu/dsp source/vsh source/usb
 DATA		:=	data
@@ -70,6 +70,14 @@ LIBS	:= -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lm
 # include and lib
 #---------------------------------------------------------------------------------
 LIBDIRS	:= $(PORTLIBS) $(LIBNX)
+
+# v0.18.93: con NVK_SDK (el SDK de mesa-switch con NVK, su portlibs/switch: el
+# mismo que usa h2nx) se enlaza su mesa: OpenGL más nuevo (26.x) y Vulkan
+ifneq ($(strip $(NVK_SDK)),)
+LIBDIRS	:= $(NVK_SDK) $(PORTLIBS) $(LIBNX)
+LIBS	:= -Wl,--start-group -lEGL -lglapi -lvulkan -lexpat -lzstd -lz -Wl,--end-group -lstdc++ -lnx -lm
+CFLAGS	+= -DXBOXNX_VULKAN
+endif
 
 
 #---------------------------------------------------------------------------------
