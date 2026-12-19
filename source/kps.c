@@ -374,6 +374,14 @@ static uint64_t wait_begin(KCall *c, const uint32_t *objs, unsigned n, bool all,
             c->resched = true; /* esperar 0: ceder */
             return ST_SUCCESS;
         }
+        /* v0.18.94: mirar un objeto sin esperar (plazo 0) y no estaba: que
+         * corra otro hilo listo. Un hilo que pregunta en un bucle (la intro de
+         * Halo 2: NtWaitForSingleObjectEx / NtReleaseMutant sin parar, a 5
+         * FPS) si no se comía su turno entero sin que el dueño avanzara */
+        k->waits_zero++;
+        if (t && !k->in_dpc && !k->in_isr) {
+            c->resched = true;
+        }
         return ST_TIMEOUT;
     }
     if (!t || k->in_dpc) {

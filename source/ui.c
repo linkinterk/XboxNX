@@ -1022,6 +1022,39 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 g_ns_draw / 1e6, g_ns_call / 1e6, g_ns_vbuf / 1e6, g_ups, g_upb / 1048576.0, g_ns_tex / 1e6,
                 (unsigned long long)g_mips, g_progs, g_pre, g_ns_link / 1e6, g_ns_read / 1e6, g_ns_rwait / 1e6, g_ns_rcopy / 1e6,
                 g_fxb, g_fxc, g_draws ? 100.0 * (double)g_fxd / g_draws : 0.0, gprof, gprof[0] ? "\n" : "");
+        {
+            /* v0.18.94: las funciones del kernel más llamadas en estos 30 s
+             * (la intro iba a 5 FPS con el juego en el kernel ~40%) */
+            static uint32_t prev[K_ORDINAL_MAX];
+            const Runner *rr = s->run;
+            if (rr) {
+                unsigned best[8] = {0};
+                uint32_t bn[8] = {0};
+                for (unsigned o = 1; o < K_ORDINAL_MAX; o++) {
+                    uint32_t d = rr->counts[o] - prev[o];
+                    prev[o] = rr->counts[o];
+                    for (int j = 0; j < 8; j++) {
+                        if (d > bn[j]) {
+                            memmove(&best[j + 1], &best[j], (size_t)(7 - j) * sizeof(best[0]));
+                            memmove(&bn[j + 1], &bn[j], (size_t)(7 - j) * sizeof(bn[0]));
+                            best[j] = o, bn[j] = d;
+                            break;
+                        }
+                    }
+                }
+                if (bn[0]) {
+                    fprintf(f, "kernel en estos 30 s:");
+                    for (int j = 0; j < 8 && bn[j]; j++) {
+                        const KExport *ke = kernel_export(best[j]);
+                        fprintf(f, " %s×%u", ke ? ke->name : "?", bn[j]);
+                    }
+                    static unsigned pwz;
+                    unsigned wz = rr->k ? rr->k->waits_zero : 0;
+                    fprintf(f, " · esperas de plazo 0 sin cumplir %u\n", wz - pwz);
+                    pwz = wz;
+                }
+            }
+        }
         fclose(f);
     }
     fps_sum = spd_sum = 0, n = 0, fps_min = 1e9;

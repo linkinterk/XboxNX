@@ -213,6 +213,7 @@ typedef struct Kernel {
     unsigned files_open, reads, writes;
     char last_io[72];            /* la última lectura o escritura (para la pantalla) */
     unsigned apcs_queued, apcs_run, apc_lost;
+    unsigned waits_zero; /* v0.18.94: esperas con plazo 0 que no se cumplieron (y cedieron el turno) */
     unsigned open_fails;         /* aperturas de archivos que fallaron */
     char last_fail[72];          /* la última que falló, con su código */
     uint64_t bytes_read;
