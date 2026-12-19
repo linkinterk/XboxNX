@@ -148,9 +148,28 @@ int main(int argc, char **argv)
     }
 #endif
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &rt0);
+    static const bool bulk = true; /* v0.18.92: los tramos de índices y vértices en línea de una vez, como hw.c */
+    static uint32_t *bw;
+    if (!bw) {
+        bw = malloc(n * 4 + 4);
+    }
     for (size_t i = 0; i < n; i++) {
         uint32_t m = rec[i].m, v = rec[i].v;
         g_base = rec[i].base;
+        if (bulk && !getenv("SIN_TRAMOS") && (m == 0x1800 || m == 0x1818) && i + 1 < n && rec[i + 1].m == m) {
+            size_t j = i;
+            unsigned k = 0;
+            while (j < n && rec[j].m == m) {
+                bw[k++] = rec[j++].v;
+            }
+            if (m == 0x1800) {
+                sw_array_elements16(bw, k);
+            } else {
+                sw_inline_words(bw, k);
+            }
+            i = j - 1;
+            continue;
+        }
         switch (m) {
         case 0x0194: color_base = rec[i].base; break;
         case 0x1D90: clear_value = v; break;

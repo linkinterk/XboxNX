@@ -48,6 +48,9 @@ typedef struct SwStats {
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma);
 /* Un método de Kelvin con su valor. */
 void sw_method(uint32_t m, uint32_t v);
+/* v0.18.92: un tramo de ARRAY_ELEMENT16 o de INLINE_ARRAY de una vez. */
+void sw_array_elements16(const uint32_t *w, unsigned n);
+void sw_inline_words(const uint32_t *w, unsigned n);
 const SwStats *sw_stats(void);
 /* El estado de Kelvin, para la captura de un cuadro (tools/replay.c). */
 #include <stddef.h>

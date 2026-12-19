@@ -1069,6 +1069,34 @@ static void pb_run_(Kernel *k)
             g_hw.stall = PB_ERROR;
             break;
         }
+        if (g_hw.left > 1 && g_hw.noninc && put > get && g_hw.obj_class[g_hw.subch] == 0x97 &&
+            (g_hw.method == NV097_ARRAY_ELEMENT16 || g_hw.method == NV097_INLINE_ARRAY) && g_cap.state != 2 &&
+            g_hw.st.after_n >= 8) {
+            /* v0.18.92: los índices (ARRAY_ELEMENT16) y vértices en línea
+             * (INLINE_ARRAY) de un paquete, de una vez: en Halo 2 son ~85% de
+             * las palabras del push buffer (118 000 de 138 000 en un cuadro),
+             * y cada una pasaba por pb_method, draw_method y sw_method */
+            uint32_t pa = (base + get) & (VM_RAM_SIZE - 1);
+            uint32_t n = g_hw.left;
+            uint32_t room = (VM_RAM_SIZE - pa) / 4, upto = (put - get) / 4, lim = (limit - get) / 4 + 1;
+            n = n < room ? n : room;
+            n = n < upto ? n : upto;
+            n = n < lim ? n : lim;
+            if (n > 1) {
+                if (g_hw.method == NV097_ARRAY_ELEMENT16) {
+                    g_hw.cur.vertices += 2 * n;
+                    sw_array_elements16(w, n);
+                } else {
+                    g_hw.inline_words += n;
+                    sw_inline_words(w, n);
+                }
+                get += 4 * n;
+                g_hw.left -= n;
+                g_hw.st.pb_words += n;
+                budget += n - 1;
+                continue;
+            }
+        }
         if (g_hw.left) { /* datos del paquete */
             int r = pb_method(k, g_hw.subch, g_hw.method, *w);
             if (r == PB_FLIP) {

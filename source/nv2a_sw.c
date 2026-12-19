@@ -370,6 +370,56 @@ static void array_vertex(uint32_t i)
     g_idx[g_nidx++] = i;
 }
 
+/* v0.18.92: un tramo de ARRAY_ELEMENT16 (dos índices por palabra) o de
+ * INLINE_ARRAY de una vez (lo mismo que sw_method con cada palabra). */
+void sw_array_elements16(const uint32_t *w, unsigned n)
+{
+    if (!S.ram || g_skip) {
+        return;
+    }
+    ZONE_SET(Z_METH);
+    if (!S.nin && g_nidx + 2u * n <= g_idx_cap) {
+        uint32_t *o = g_idx + g_nidx;
+        for (unsigned i = 0; i < n; i++) {
+            uint32_t v = w[i];
+            o[2 * i] = v & 0xFFFF;
+            o[2 * i + 1] = v >> 16;
+        }
+        g_nidx += 2 * n;
+    } else {
+        for (unsigned i = 0; i < n; i++) {
+            array_vertex(w[i] & 0xFFFF);
+            array_vertex(w[i] >> 16);
+        }
+    }
+    ZONE_END();
+}
+
+void sw_inline_words(const uint32_t *w, unsigned n)
+{
+    if (!S.ram) {
+        return;
+    }
+    if (S.ninl + n > S.inl_cap) {
+        unsigned nc = S.inl_cap ? S.inl_cap : 4096;
+        while (nc < S.ninl + n && nc < (1u << 22)) {
+            nc *= 2;
+        }
+        if (nc > S.inl_cap) {
+            void *p = realloc(S.inl, nc * 4u);
+            if (p) {
+                S.inl = p;
+                S.inl_cap = nc;
+            }
+        }
+        if (S.ninl + n > S.inl_cap) {
+            n = S.inl_cap > S.ninl ? S.inl_cap - S.ninl : 0;
+        }
+    }
+    memcpy(S.inl + S.ninl, w, (size_t)n * 4);
+    S.ninl += n;
+}
+
 static void array_vertex_fetch(uint32_t i)
 {
     float(*v)[4] = next_vertex();
