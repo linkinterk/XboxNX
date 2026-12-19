@@ -17,7 +17,7 @@ static bool kernel_fast(Cpu *c, unsigned ord);
 /* Pila del hilo de arranque */
 #define MAIN_STACK_SIZE  (256u * 1024u)
 #define QUANTUM          2000000u   /* instrucciones por turno (~2 ms virtuales) */
-#define KCALL_COST_INSTR 600u       /* v0.18.95: lo que cuesta una llamada al kernel, en instrucciones */
+#define KCALL_COST_INSTR 1500u      /* v0.18.95: lo que cuesta una llamada al kernel, en instrucciones (v0.18.96: 600 -> 1500, ~2 us del Xbox) */
 
 unsigned runner_log_len(const Runner *r)
 {

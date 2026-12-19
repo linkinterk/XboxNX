@@ -1453,7 +1453,12 @@ static void fx_key(const GpuDraw *d, const GLint *tmode, const GLint *tcube, FsK
     w1 |= (uint32_t)(d->spec ? (d->spec_a1 ? 2 : 1) : 0) << 7;
     w1 |= (uint32_t)(d->prim == 1 && d->psprite) << 9;
     w1 |= fogw << 10 | fogabs << 12;
-    w1 |= (uint32_t)(d->fog && d->fog_gen == 0) << 13; /* v0.18.89 */
+    /* v0.18.96: la niebla de la alfa del especular (FOG_GEN_MODE) es solo
+     * para la función fija; con vertex program (todo lo que se dibuja aquí)
+     * el factor es oFog, como en xemu. Con la v0.18.89 los dibujos de Halo 2
+     * tomaban la alfa del especular: la pantalla de inicio se veía verde (el
+     * color de la niebla) y partes del nivel se desvanecían */
+    /* (el bit 13 de la clave queda sin usar) */
     k->n = 0;
     k->w[k->n++] = w0;
     k->w[k->n++] = w1;
@@ -3464,9 +3469,7 @@ static bool gpu_draw_(const GpuDraw *d)
             uint32_t fm = d->fog_mode;
             fp4[3] = fm == 0x800 || fm == 0x802 ? 2.0f : fm == 0x801 || fm == 0x803 ? 3.0f : 1.0f;
             fp4[2] = fm == 0x802 || fm == 0x803 || fm == 0x804 ? 1.0f : 0.0f;
-            if (d->fog_gen == 0) {
-                fp4[2] += 2.0f; /* v0.18.89: niebla de la alfa del especular */
-            }
+            /* v0.18.96: sin la niebla de la alfa del especular (ver fx_key) */
         }
         if (sc_u(F, 17, fp4, sizeof(fp4))) pu4fv(fp, F->u_fogp, 1, fp4);
         uint32_t fcs[2] = {d->fc0, d->fc1};
