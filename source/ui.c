@@ -963,9 +963,10 @@ static void resumen_tick(const UiState *s, double fps, double spd)
     p_fxb = gs->fsx_built, p_fxc = gs->fsx_cached, p_fxd = gs->fsx_draws;
     char gprof[480];
     gpu_prof_text(gprof, sizeof(gprof));
-    static unsigned p_progs;
+    static unsigned p_progs, p_pre;
     static uint64_t p_nsdraw, p_nsvbuf, p_nslink, p_nsread;
-    unsigned g_progs = RDELTA(gs->vs_progs, p_progs);
+    unsigned g_progs = RDELTA(gs->vs_progs, p_progs), g_pre = RDELTA(gs->vs_pre, p_pre); /* v0.18.91 */
+    p_pre = gs->vs_pre;
     uint64_t g_ns_draw = RDELTA(gs->ns_draw, p_nsdraw), g_ns_vbuf = RDELTA(gs->ns_vbuf, p_nsvbuf),
              g_ns_link = RDELTA(gs->ns_link, p_nslink), g_ns_read = RDELTA(gs->ns_read + gs->ns_rp, p_nsread);
     p_progs = gs->vs_progs, p_nsdraw = gs->ns_draw, p_nsvbuf = gs->ns_vbuf, p_nslink = gs->ns_link,
@@ -1002,7 +1003,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                    "saltados %llu (voces %.0f%%) · caché de lecturas: %.0f MB de la RAM y %.0f MB de la SD (%.0f MB guardados) · "
                    "esperas acortadas %llu (por la hora %llu) · lecturas en segundo plano %llu · "
                    "push buffer: %s · cuadros sin dibujar %u de %u · GPU: %u dibujos (+%u juntados, %.0f ms en total, %.0f en GL, %.0f vértices), %u texturas subidas (%.0f MB, %.0f ms), %llu mipmaps, "
-                   "%u programas nuevos (%.0f ms compilando), leer cuadros %.0f ms (esperando a la GPU %.0f, copiando %.0f), "
+                   "%u programas nuevos (%u de los guardados, %.0f ms compilando), leer cuadros %.0f ms (esperando a la GPU %.0f, copiando %.0f), "
                    "shaders a la medida %u nuevos y %u de la SD (%.0f%% de los dibujos)\n%s%s",
                 ts, n ? fps_sum / n : 0.0, fps_min < 1e8 ? fps_min : 0.0, n ? 100.0 * spd_sum / n : 0.0,
                 (s->prof[PROF_CPU] + 5) / 10, (s->prof[PROF_KERNEL] + 5) / 10, (s->prof[PROF_APU] + 5) / 10,
@@ -1017,7 +1018,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 100.0 * (double)avp / (dt * 1e9), rch / 1048576.0, rcm / 1048576.0, rc_ram / 1048576.0,
                 (unsigned long long)idle, (unsigned long long)spin, (unsigned long long)ard, pfs, g_skip, g_flips, g_draws, g_merged,
                 g_ns_draw / 1e6, g_ns_call / 1e6, g_ns_vbuf / 1e6, g_ups, g_upb / 1048576.0, g_ns_tex / 1e6,
-                (unsigned long long)g_mips, g_progs, g_ns_link / 1e6, g_ns_read / 1e6, g_ns_rwait / 1e6, g_ns_rcopy / 1e6,
+                (unsigned long long)g_mips, g_progs, g_pre, g_ns_link / 1e6, g_ns_read / 1e6, g_ns_rwait / 1e6, g_ns_rcopy / 1e6,
                 g_fxb, g_fxc, g_draws ? 100.0 * (double)g_fxd / g_draws : 0.0, gprof, gprof[0] ? "\n" : "");
         fclose(f);
     }

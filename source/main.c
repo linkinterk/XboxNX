@@ -35,7 +35,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.18.90"
+#define APP_VER   "0.18.91"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -668,6 +668,9 @@ int main(int argc, char **argv)
         }
         /* v0.18.88: sin la memoria plana (fastmem): crear sin_fastmem.txt
          * (también la apaga jit_simple.txt) */
+        if (stat("sdmc:/switch/XboxNX/sin_precompilar.txt", &sj) == 0) {
+            gpu_set_precompile(false); /* v0.18.91: sin compilar los programas guardados por adelantado */
+        }
         if (stat("sdmc:/switch/XboxNX/sin_juntar.txt", &sj) == 0) {
             gpu_set_merge(false); /* v0.18.90: sin juntar dibujos en el hilo de la GPU */
         }

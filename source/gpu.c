@@ -1951,6 +1951,9 @@ static void pre_save(uint64_t key, const char *src)
     }
 }
 
+static bool g_pre_on = true; /* v0.18.91: sin_precompilar.txt lo apaga */
+void gpu_set_precompile(bool on) { g_pre_on = on; }
+
 static void pre_scan(void)
 {
     PRE.scanned = true;
@@ -3775,7 +3778,11 @@ static bool impl_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0,
 
 static void impl_end_frame(void)
 {
-    if (G.on) {
+    /* v0.18.91: con el hilo de la GPU, los programas guardados de otras veces
+     * se compilan solo cuando el hilo no tiene órdenes (q_loop), no uno por
+     * cuadro: con cientos guardados, la segunda vez la intro iba a 4-5 FPS
+     * (cada uno tarda ~80 ms en la Switch y el juego esperaba a la GPU) */
+    if (G.on && !G.st.mt) {
         int zone = g_zone;
         g_zone = Z_GL_PROG;
         pre_step();
@@ -4443,7 +4450,7 @@ static void q_loop(void)
         return;
     }
     __atomic_store_n(&Q.ready, true, __ATOMIC_RELEASE);
-    uint64_t t_busy = 0;
+    uint64_t t_busy = 0, idle_since = 0;
     for (;;) {
         uint64_t h = Q.head;
         uint64_t t = __atomic_load_n(&Q.tail, __ATOMIC_ACQUIRE);
@@ -4456,6 +4463,24 @@ static void q_loop(void)
                 q_compile_one();
                 G.st.ns_busy += now_ns() - t0;
                 continue;
+            }
+            {
+                /* v0.18.91: y si lleva un rato sin órdenes (pantallas de carga,
+                 * menús quietos: no entre cuadro y cuadro del juego), uno de
+                 * los guardados de otras veces, a lo sumo uno cada 250 ms */
+                static uint64_t last_pre;
+                uint64_t t0 = now_ns();
+                if (!idle_since) {
+                    idle_since = t0;
+                }
+                if (G.on && g_pre_on && (!PRE.scanned || PRE.at < PRE.n) && t0 - idle_since > 40000000ull &&
+                    t0 - last_pre > 250000000ull) {
+                    last_pre = t0;
+                    G.link_ns = 0; /* que pre_step no lo deje para el cuadro siguiente */
+                    pre_step();
+                    G.st.ns_busy += now_ns() - t0;
+                    continue;
+                }
             }
             impl_readback_poll(); /* el cuadro que la GPU terminó, a la RAM (para la pantalla) */
             g_zone_gpu = -1; /* sin trabajo (para el muestreo) */
@@ -4490,6 +4515,7 @@ static void q_loop(void)
             continue;
         }
         Q.bad_tries = 0;
+        idle_since = 0; /* v0.18.91 */
         t_busy = now_ns();
         g_zone_gpu = Z_NONE;
 #ifndef __SWITCH__
@@ -4975,6 +5001,7 @@ void gpu_exit(void)
 static GpuStats g_nost;
 bool gpu_init(void *nwin) { (void)nwin; return false; }
 void gpu_set_merge(bool on) { (void)on; }
+void gpu_set_precompile(bool on) { (void)on; }
 bool gpu_ready(void) { return false; }
 void gpu_enable(bool on) { (void)on; }
 bool gpu_enabled(void) { return false; }

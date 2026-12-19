@@ -111,6 +111,8 @@ const char *gpu_info(void);
 
 /* v0.18.90: juntar en el hilo de la GPU dibujos seguidos con el mismo estado. */
 void gpu_set_merge(bool on);
+/* v0.18.91: compilar los programas guardados de otras veces cuando el hilo de la GPU no tiene nada que hacer. */
+void gpu_set_precompile(bool on);
 /* Dibujar; false: no se pudo (lo hace el software). */
 bool gpu_draw(const GpuDraw *d);
 /* Borrar el rectángulo [x0,x1)x[y0,y1) de la superficie de color (mask: bits

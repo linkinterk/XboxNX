@@ -102,6 +102,12 @@ int main(int argc, char **argv)
                 gpu_end_frame();
             }
             gpu_flush_all(); /* con el hilo: esperar a que los compile */
+            if (getenv("GPU_MT")) { /* v0.18.91: con el hilo los compila cuando no tiene órdenes (uno cada 250 ms) */
+                struct timespec ts = {0, 300000000};
+                for (int i = atoi(getenv("PRE")); i > 0; i--) {
+                    nanosleep(&ts, NULL);
+                }
+            }
         }
         if (!getenv("PRESUPUESTO")) { /* un solo cuadro: todos los programas ya, para comparar la imagen */
             gpu_set_link_budget(~0ull);
