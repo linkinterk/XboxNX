@@ -1,5 +1,6 @@
 /* XboxNX — etapa 4c: el dibujo del NV2A con OpenGL (ver gpu.h). */
 #include "gpu.h"
+#include "gpu_vk.h"
 #include <stdio.h>
 
 #ifndef XBOXNX_NO_GL /* las pruebas en la PC compilan sin GL: ver el final */
@@ -520,6 +521,9 @@ static struct {
 
 const GpuStats *gpu_stats(void) { return &G.st; }
 bool gpu_ready(void) { return G.ready; }
+/* XboxNX_vulkan.nro con vulkan_render.txt: el dibujo lo hace gpu_vk.c (vkr) */
+static bool g_vk;
+static bool g_pre_on;
 static void impl_enable(bool on) { G.on = on && G.ready; }
 bool gpu_enabled(void) { return G.on; }
 const char *gpu_info(void) { return G.info; }
@@ -527,6 +531,9 @@ void gpu_set_info(const char *t) { snprintf(G.info, sizeof(G.info), "%s", t); }
 
 static void impl_set_ram(uint8_t *ram, uint32_t size)
 {
+#if defined(XBOXNX_VULKAN)
+    gvk_set_ram(ram, size);
+#endif
     G.ram = ram;
     G.ram_size = size;
 }
@@ -912,6 +919,9 @@ static void teardown(void)
 /* Al salir de la app: soltar el contexto y la memoria del driver. */
 static void impl_exit(void)
 {
+    if (g_vk) {
+        return;
+    }
     if (G.dpy == EGL_NO_DISPLAY) {
         return;
     }
@@ -933,6 +943,24 @@ bool gpu_init(void *nwin)
     if (G.ready) {
         return true;
     }
+#if defined(XBOXNX_VULKAN)
+    if (gvk_wanted()) {
+        PASO("Vulkan (vkr)");
+        G.dpy = EGL_NO_DISPLAY;
+        G.ctx = EGL_NO_CONTEXT;
+        G.win = EGL_NO_SURFACE;
+        if (gvk_init(&G.st)) {
+            g_vk = true;
+            g_merge_on = false;
+            g_pre_on = false;
+            G.ready = true;
+            G.on = true;
+            snprintf(G.info, sizeof(G.info), "Vulkan (vkr de h2nx)");
+            return true;
+        }
+        PASO("Vulkan falló: OpenGL");
+    }
+#endif
     G.dpy = EGL_NO_DISPLAY;
     G.ctx = EGL_NO_CONTEXT;
     G.win = EGL_NO_SURFACE;
@@ -1956,7 +1984,7 @@ static void pre_save(uint64_t key, const char *src)
     }
 }
 
-static bool g_pre_on = true; /* v0.18.91: sin_precompilar.txt lo apaga */
+static bool g_pre_on = true; /* v0.18.91: sin_precompilar.txt lo apaga (declarado arriba) */
 void gpu_set_precompile(bool on) { g_pre_on = on; }
 
 static void pre_scan(void)
@@ -2029,6 +2057,10 @@ static void pre_step(void)
 
 static int impl_vs_state(uint64_t key)
 {
+    if (g_vk) {
+        (void)key;
+        return 2; /* etapa 1 de Vulkan: la CPU transforma */
+    }
     if (!G.on) {
         return 2;
     }
@@ -2038,6 +2070,10 @@ static int impl_vs_state(uint64_t key)
 
 static bool impl_vs_prepare(uint64_t key, const char *src)
 {
+    if (g_vk) {
+        (void)key, (void)src;
+        return false;
+    }
     if (!G.on) {
         return false;
     }
@@ -2476,6 +2512,9 @@ static void rb_finish_(bool wait)
 /* Lo que la GPU ya terminó, a la RAM, sin esperar (antes de mostrar la pantalla). */
 static void impl_readback_poll(void)
 {
+    if (g_vk) {
+        return;
+    }
     if (G.ready) {
         rb_finish(false);
     }
@@ -2870,6 +2909,12 @@ static void flush_range(uint32_t pa, uint32_t len)
 
 static void impl_flush_surface(uint32_t pa)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        gvk_flush_surface(pa);
+        return;
+    }
+#endif
     if (!G.ready) {
         return;
     }
@@ -2884,6 +2929,12 @@ static void impl_flush_surface(uint32_t pa)
 
 static void impl_flush_surface_async(uint32_t pa)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        gvk_flush_surface_async(pa);
+        return;
+    }
+#endif
     if (!G.ready) {
         return;
     }
@@ -2898,6 +2949,9 @@ static void impl_flush_surface_async(uint32_t pa)
 
 static void impl_flush_all(void)
 {
+    if (g_vk) {
+        return;
+    }
     if (!G.ready) {
         return;
     }
@@ -2913,6 +2967,10 @@ static void impl_flush_all(void)
 
 static void impl_invalidate(uint32_t pa, uint32_t len)
 {
+    if (g_vk) {
+        (void)pa, (void)len;
+        return;
+    }
     if (!G.ready) {
         return;
     }
@@ -3170,6 +3228,11 @@ static unsigned g_qn;
 
 static bool impl_draw(const GpuDraw *d)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        return G.on && gvk_draw(d);
+    }
+#endif
     ZONE_SET(Z_GL_STATE);
     uint64_t t0 = now_ns();
     bool q = d->query && G.on && g_qn < MAX_Q;
@@ -3193,6 +3256,11 @@ static bool impl_draw(const GpuDraw *d)
 
 static uint32_t impl_query_collect(void)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        return gvk_query_collect();
+    }
+#endif
     if (!G.ready) {
         return 0;
     }
@@ -3668,6 +3736,11 @@ static void clear_rect(int x0, int y0, int x1, int y1)
 
 static bool impl_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1, int y1, uint32_t argb, unsigned mask)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        return G.on && gvk_clear_color(pa, pitch, h, x0, y0, x1, y1, argb, mask);
+    }
+#endif
     if (!G.on || !G.ram || pitch < 4 || h <= 0) {
         return false;
     }
@@ -3713,6 +3786,11 @@ static bool impl_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0,
 static bool impl_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
                     unsigned flags)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        return G.on && gvk_clear_zeta(pa, zpitch, h, x0, y0, x1, y1, value, zfmt, flags);
+    }
+#endif
     if (!G.on || !(flags & 3)) {
         return false;
     }
@@ -3781,6 +3859,12 @@ static bool impl_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0,
 
 static void impl_end_frame(void)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        gvk_end_frame();
+        return;
+    }
+#endif
     /* v0.18.91: con el hilo de la GPU, los programas guardados de otras veces
      * se compilan solo cuando el hilo no tiene órdenes (q_loop), no uno por
      * cuadro: con cientos guardados, la segunda vez la intro iba a 4-5 FPS
@@ -3799,6 +3883,12 @@ static void impl_end_frame(void)
 
 static void impl_reset(void)
 {
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        gvk_reset();
+        return;
+    }
+#endif
     if (!G.ready) {
         return;
     }
@@ -3837,6 +3927,10 @@ static void impl_reset(void)
 
 static bool impl_present_ui(const uint32_t *rgba, int w, int h)
 {
+    if (g_vk) {
+        (void)rgba, (void)w, (void)h;
+        return false; /* la app se ve por el framebuffer */
+    }
     if (!G.ready || G.win == EGL_NO_SURFACE) {
         return false;
     }
@@ -4447,7 +4541,7 @@ static void q_exec(const QHdr *h)
 static void q_loop(void)
 {
     t_gpu_thread = true;
-    if (!eglMakeCurrent(G.dpy, G.win, G.win, G.ctx)) {
+    if (!g_vk && !eglMakeCurrent(G.dpy, G.win, G.win, G.ctx)) {
         Q.failed = true;
         __atomic_store_n(&Q.ready, true, __ATOMIC_RELEASE);
         return;

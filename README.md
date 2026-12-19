@@ -72,3 +72,15 @@ GPL-3.0-or-later (ver `COPYING`). Basado en
 a su vez toma partes de xemu. Texto con stb_truetype (dominio público / MIT).
 El ícono es original. No incluye software de Microsoft: necesitas tus
 propias imágenes de disco.
+
+## v0.19.0 — Vulkan (etapa 1)
+
+`XboxNX_vulkan.nro` puede dibujar con Vulkan en vez de OpenGL: crear
+`sdmc:/switch/XboxNX/vulkan_render.txt`. Usa el núcleo Vulkan de h2nx
+(`source/vk/vkr.c`, de SSX3NX y h2nx, GPL-3.0; ver `source/vk/PROVENANCE.md`)
+con un adaptador propio (`source/gpu_vk.c`) que recibe los mismos dibujos que
+el de OpenGL. En esta etapa los vértices los sigue transformando la CPU, el
+cuadro que se muestra se lee a la RAM y la pantalla es el framebuffer de
+siempre; las superficies que no se muestran (sombras, reflejos) quedan en la
+GPU y se usan directo como textura. Sin el archivo, todo sigue como antes
+(OpenGL). La caché de pipelines va en `sdmc:/switch/XboxNX/vk_pipeline.cache`.
