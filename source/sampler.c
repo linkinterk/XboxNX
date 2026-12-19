@@ -15,6 +15,7 @@
 
 #include "prof.h"
 #include "gpu.h"
+#include "hw.h"
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -29,6 +30,7 @@ typedef struct {
 
 static Slot g_h[HSIZE];
 static uint32_t g_total, g_out[PROF_N + 1], g_zh[Z_N];
+static uint32_t g_pz[Z_N], g_pn, g_pbusy; /* v0.18.95: el hilo del push buffer */
 static uint32_t g_gz[Z_N + 1], g_gn; /* el hilo de la GPU: por zona, [Z_N] sin trabajo */
 static const volatile uint32_t *g_cur;
 static Vm *g_vm;
@@ -225,6 +227,15 @@ static void report(FILE *f, unsigned secs)
         }
         fprintf(f, "\n");
     }
+    if (g_pn) {
+        fprintf(f, "Hilo del push buffer (núcleo 1): ocupado %.1f%%; por pasos:", 100.0 * g_pbusy / g_pn);
+        for (int z = 0; z < Z_N; z++) {
+            if (g_pz[z]) {
+                fprintf(f, " %s %.1f%%", zone_name(z), 100.0 * g_pz[z] / g_pn);
+            }
+        }
+        fprintf(f, "\n");
+    }
     if (g_out[PROF_GPU]) {
         fprintf(f, "GPU por pasos:");
         for (int z = 0; z < Z_N; z++) {
@@ -286,6 +297,14 @@ static void thr(void *arg)
             }
         }
         g_total++;
+        if (hw_pfifo_on()) { /* v0.18.95: qué hace el hilo del push buffer */
+            g_pn++;
+            if (hw_pfifo_busy()) {
+                int z = g_zone;
+                g_pz[z >= 0 && z < Z_N ? z : 0]++;
+                g_pbusy++;
+            }
+        }
         int gz = gpu_thread_zone();
         if (gz >= -1) {
             g_gz[gz >= 0 && gz < Z_N ? gz : Z_N]++;
@@ -307,6 +326,8 @@ static void thr(void *arg)
             memset(g_h, 0, sizeof(g_h));
             memset(g_out, 0, sizeof(g_out));
             memset(g_zh, 0, sizeof(g_zh));
+            memset(g_pz, 0, sizeof(g_pz));
+            g_pn = g_pbusy = 0;
             memset(g_gz, 0, sizeof(g_gz));
             g_gn = 0;
             g_total = 0;

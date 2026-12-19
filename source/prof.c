@@ -99,6 +99,6 @@ const char *zone_name(int z)
                                  "estado GL", "subir vértices", "dibujar (GL)", "texturas", "visibilidad",
                                  "vértices CPU", "píxeles CPU", "leer cuadro", "borrar", "flip",
                                  "GL destino", "GL texturas", "GL uniforms", "GL programa",
-                                 "pedido del juego", "RAM cambiada"};
+                                 "pedido del juego", "RAM cambiada", "copiar a la cola"};
     return z >= 0 && z < Z_N ? n[z] : "?";
 }

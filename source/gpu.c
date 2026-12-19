@@ -4660,6 +4660,8 @@ bool gpu_draw(const GpuDraw *d)
         return false;
     }
     uint64_t t0 = now_ns();
+    int zone_enq = g_zone; /* v0.18.95: en el perfil del push buffer, "copiar a la cola" */
+    g_zone = Z_ENQ;
     unsigned k = (unsigned)__builtin_popcount(d->vs_mask);
     if (!k) {
         k = 1;
@@ -4719,6 +4721,7 @@ bool gpu_draw(const GpuDraw *d)
         q_call(c_draw, &a);
         Q.last_c_ok = false;
         G.st.ns_enq += now_ns() - t0;
+        g_zone = zone_enq;
         return a.ok;
     }
     uint32_t len = q_al(off);
@@ -4775,6 +4778,7 @@ bool gpu_draw(const GpuDraw *d)
     q_commit(len);
     G.st.ns_enq += now_ns() - t0;
     G.st.mt_draws++;
+    g_zone = zone_enq;
     return true;
 }
 

@@ -17,6 +17,7 @@ static bool kernel_fast(Cpu *c, unsigned ord);
 /* Pila del hilo de arranque */
 #define MAIN_STACK_SIZE  (256u * 1024u)
 #define QUANTUM          2000000u   /* instrucciones por turno (~2 ms virtuales) */
+#define KCALL_COST_INSTR 600u       /* v0.18.95: lo que cuesta una llamada al kernel, en instrucciones */
 
 unsigned runner_log_len(const Runner *r)
 {
@@ -353,6 +354,18 @@ static void kernel_call(Runner *r)
     }
     if (ord < K_ORDINAL_MAX) {
         r->counts[ord]++;
+    }
+    {
+        /* v0.18.95: una llamada al kernel cuesta en el Xbox como unas 600
+         * instrucciones (entrar al kernel, el despachador, volver); aquí no
+         * contaba casi nada del tiempo del juego ni del turno del hilo. La
+         * intro de Halo 2 pregunta en un bucle (NtWaitForSingleObjectEx +
+         * NtReleaseMutant, ~280 000 veces por segundo, sin esperar nunca):
+         * cada vuelta costaba ~2 us de la Switch y casi 0 del Xbox, así que
+         * el tiempo del juego casi no avanzaba (5 FPS) */
+        unsigned cost = KCALL_COST_INSTR;
+        k->now_ns += (uint64_t)cost * (k->ns_per_instr ? k->ns_per_instr : 1);
+        r->quantum_left = r->quantum_left > cost ? r->quantum_left - cost : 0;
     }
     if (ord < K_ORDINAL_MAX && !r->seen[ord]) {
         r->seen[ord] = 1;
