@@ -1227,7 +1227,7 @@ void ui_direct_tick(const UiState *s, double *fps, double *speed)
 #define MENU_W 1000
 #define MENU_H 600
 #define MENU_TAB_W 220
-#define MENU_ROW_H 46
+#define MENU_ROW_H 45
 static const char *const k_menu_tabs[UI_MENU_TABS] = {"General", "Controles", "Pantalla", "Audio", "Red", "Sistema"};
 
 bool ui_menu_at(const UiState *s, int x, int y, int *tab, int *row)
@@ -1281,9 +1281,9 @@ static void draw_menu(const UiState *s)
         }
     }
     if (s->menu_note[0]) {
-        gfx_text_fit(x + 18, MENU_Y + MENU_H - 84, 15, w - 36, C_ON_VAR, s->menu_note);
+        gfx_text_fit(x + 18, MENU_Y + MENU_H - 56, 14, w - 36, C_ON_VAR, s->menu_note);
     }
-    gfx_text_fit(MENU_X + 38, MENU_Y + MENU_H - 40, 17, MENU_W - 76, C_ON_VAR,
+    gfx_text_fit(MENU_X + 38, MENU_Y + MENU_H - 32, 16, MENU_W - 76, C_ON_VAR,
                  "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: seguir jugando");
 }
 

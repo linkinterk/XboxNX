@@ -148,7 +148,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: XboxNX
-          path: XboxNX.nro
+          path: |
+            XboxNX.nro
+            XboxNX_vulkan.nro
       - name: Leer la versión del Makefile
         if: github.ref == 'refs/heads/main'
         id: ver

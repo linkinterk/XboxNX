@@ -84,3 +84,28 @@ cuadro que se muestra se lee a la RAM y la pantalla es el framebuffer de
 siempre; las superficies que no se muestran (sombras, reflejos) quedan en la
 GPU y se usan directo como textura. Sin el archivo, todo sigue como antes
 (OpenGL). La caché de pipelines va en `sdmc:/switch/XboxNX/vk_pipeline.cache`.
+
+## v0.20.0 — pantalla directa, menú y EEPROM propia
+
+**Vulkan, etapa 2** (`XboxNX_vulkan.nro`). Con `vulkan_render.txt` y
+`vulkan_directo.txt` en `sdmc:/switch/XboxNX/`, mientras se juega el cuadro va
+directo a la pantalla con el swapchain de vkr y nadie espera a que se copie a
+la RAM (la copia se hace un cuadro después). La resolución interna se elige en
+el menú: 1x (de serie), 2x o 3x. Sin esos archivos todo queda como antes. Si el
+swapchain falla, vuelve solo a la forma de la etapa 1. La saturación no se
+aplica en la pantalla directa; brillo, contraste y gamma sí.
+
+**Menú sobre el juego**: − y + juntos. Pone el juego en pausa y reúne los
+ajustes en General, Controles, Pantalla, Audio, Red y Sistema. Lo que todavía
+no existe (red, vibración, cambiar botones) dice "pendiente".
+
+**EEPROM de la consola**: `sdmc:/switch/XboxNX/eeprom_consola.bin`, 256 bytes
+tal como salen de la consola. Se descifra en memoria, se comprueba y nunca se
+escribe; lo que guarda el juego va a `eeprom_usuario.bin`. Los volcados (−)
+incluyen la RAM, y ahí el juego puede tener la clave del disco: con una EEPROM
+propia, no los publiques.
+
+**Compatibilidad**: al salir, `resumen.txt` dice el Title ID y hasta dónde
+llegó el juego, además de las funciones del kernel que le faltaron.
+
+Pruebas: `tests/mkeeprom.py` con `kernel_test`, y `tests/vk_direct_test.c` (a mano).

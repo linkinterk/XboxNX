@@ -79,7 +79,7 @@ static volatile unsigned s_want_scale = 1, s_win_w = 1280, s_win_h = 720;
 static volatile int s_fill;
 static bool s_direct_on;      /* vulkan_directo.txt al abrir la app */
 static int s_pend = -1;       /* el cuadro mandado que falta copiar a la RAM */
-static uint32_t s_pend_pa;
+static uint32_t s_pend_pa, s_pend_pitch;
 static unsigned a_scale, a_w, a_h; /* lo que ya tiene vkr */
 
 /* el contador de FPS: main.c lo dibuja, el hilo de la GPU lo sube */
@@ -144,10 +144,10 @@ static bool vk_option(const char *file, const char *env)
 
 bool gvk_wanted(void) { return vk_option("vulkan_render.txt", "XBOXNX_VULKAN_RENDER"); }
 
-static void to_ram(uint32_t pa, const uint8_t *px)
+static void to_ram(uint32_t pa, uint32_t pitch, const uint8_t *px)
 {
     uint32_t w = vkr_width(V), h = vkr_height(V);
-    uint32_t pitch = s_pitch ? s_pitch : w * 4;
+    pitch = pitch ? pitch : w * 4;
     uint32_t rw = w < s_w ? w : s_w, rh = h < s_h ? h : s_h;
     if (rw * 4 > pitch) {
         rw = pitch / 4;
@@ -171,7 +171,7 @@ static void collect(void)
     s_pend = -1;
     const uint8_t *px = vkr_frame_pixels(V, slot);
     if (px && g_ram) {
-        to_ram(s_pend_pa, px);
+        to_ram(s_pend_pa, s_pend_pitch, px);
         g_st->flushes++;
     }
     vkr_frame_release(V, slot);
@@ -728,7 +728,7 @@ static void read_main(uint32_t pa)
         return;
     }
     g_st->flushes++;
-    to_ram(pa, s_pix);
+    to_ram(pa, s_pitch, s_pix);
 }
 
 /* El cuadro terminado, a la ventana; el anterior, a la RAM. */
@@ -742,6 +742,7 @@ static void show_main(uint32_t pa)
     }
     s_pend = slot;
     s_pend_pa = pa;
+    s_pend_pitch = s_pitch;
     if (!vkr_presenting(V)) {
         return;
     }
