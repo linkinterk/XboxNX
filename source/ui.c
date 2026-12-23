@@ -990,6 +990,8 @@ static void resumen_tick(const UiState *s, double fps, double spd)
         if (!started) {
             fprintf(f, "XboxNX v%s · resumen (cada ~30 s: promedios de esos 30 s)\n", s->version ? s->version : "?");
             fprintf(f, "GPU: %s · Vulkan: %s\n", gpu_info(), vk_probe_info()); /* v0.18.93 */
+            fprintf(f, "EEPROM: %s\n", kernel_eeprom_info());                  /* v0.20.0 */
+            fprintf(f, "Pantalla directa: %s\n", gpu_direct_live() ? "sí" : gpu_direct_ready() ? "lista, todavía no" : "no");
         }
         started = true;
         struct tm *tm = localtime(&now);
@@ -1107,6 +1109,18 @@ void ui_resumen_exit(Runner *r)
     if (r->end[0]) {
         fprintf(f, "Al salir · el juego terminó: %s\n", r->end);
     }
+    if (r->k && r->k->vm && r->k->xbe_base) { /* v0.20.0: qué juego era y hasta dónde llegó */
+        uint32_t cert = vm_rd32(r->k->vm, r->k->xbe_base + 0x118);
+        const HwStats *h = hw_stats();
+        const char *hasta = h->flips >= 300   ? "dibujó más de 300 cuadros"
+                            : h->flips        ? "dibujó unos pocos cuadros"
+                            : h->av_modes     ? "puso el modo de video, sin terminar ningún cuadro"
+                            : r->ncalls > 100 ? "arrancó, sin video"
+                                              : "casi no arrancó";
+        fprintf(f, "Al salir · compatibilidad: Title ID %08X · %s · %u cuadros, %llu dibujos, %.1f s del juego\n",
+                cert ? (unsigned)vm_rd32(r->k->vm, cert + 8) : 0u, hasta, h->flips, (unsigned long long)h->total_draws,
+                r->k->now_ns / 1e9);
+    }
     if (r->k && r->k->vm) { /* v0.18.88 */
         const Vm *vm = r->k->vm;
         if (vm->flat) {
@@ -1198,6 +1212,79 @@ void ui_resumen_exit(Runner *r)
             sw->no_target_n[2], sw->no_target_n[3], (unsigned)sw->no_target_swz_fmt, sw->no_target_n[4],
             sw->no_target_n[5], sw->no_target_n[6]);
     fclose(f);
+}
+
+void ui_direct_tick(const UiState *s, double *fps, double *speed)
+{
+    game_rate(s->run, fps, speed);
+    resumen_tick(s, *fps, *speed);
+}
+
+/* ---- v0.20.0: el menú encima del juego ---- */
+
+#define MENU_X 140
+#define MENU_Y 60
+#define MENU_W 1000
+#define MENU_H 600
+#define MENU_TAB_W 220
+#define MENU_ROW_H 46
+static const char *const k_menu_tabs[UI_MENU_TABS] = {"General", "Controles", "Pantalla", "Audio", "Red", "Sistema"};
+
+bool ui_menu_at(const UiState *s, int x, int y, int *tab, int *row)
+{
+    *tab = *row = -1;
+    if (x < MENU_X || x >= MENU_X + MENU_W || y < MENU_Y || y >= MENU_Y + MENU_H) {
+        return false;
+    }
+    int ry = y - (MENU_Y + 84);
+    if (x < MENU_X + MENU_TAB_W) {
+        int t = ry / 56;
+        *tab = ry >= 0 && t < UI_MENU_TABS ? t : -1;
+    } else {
+        int r = ry / MENU_ROW_H;
+        *row = ry >= 0 && r < s->menu_n ? r : -1;
+    }
+    return true;
+}
+
+static void draw_menu(const UiState *s)
+{
+    gfx_rect(0, 0, UI_W, UI_H, WITH_ALPHA(HEX(0x000000), 150));
+    gfx_rrect(MENU_X, MENU_Y, MENU_W, MENU_H, 24, C_BG);
+    gfx_rrect_outline(MENU_X, MENU_Y, MENU_W, MENU_H, 24, 2, C_OUTLINE);
+    app_logo(MENU_X + 24, MENU_Y + 20, 44);
+    gfx_text(MENU_X + 82, MENU_Y + 18, 26, C_ON, "Menú");
+    gfx_text_fit(MENU_X + 82, MENU_Y + 48, 16, 700, C_ON_VAR, "El juego está en pausa");
+    for (int t = 0; t < UI_MENU_TABS; t++) {
+        int y = MENU_Y + 84 + t * 56;
+        if (t == s->menu_tab) {
+            gfx_rrect(MENU_X + 16, y, MENU_TAB_W - 32, 48, 24, C_GREEN_BG);
+        }
+        gfx_text(MENU_X + 38, y + 12, 21, t == s->menu_tab ? C_GREEN : C_ON, k_menu_tabs[t]);
+    }
+    int x = MENU_X + MENU_TAB_W, w = MENU_W - MENU_TAB_W - 24;
+    for (int i = 0; i < s->menu_n && i < UI_MENU_ROWS; i++) {
+        const UiMenuRow *r = &s->menu_rows[i];
+        int y = MENU_Y + 84 + i * MENU_ROW_H;
+        bool sel = i == s->menu_row;
+        if (sel) {
+            gfx_rrect(x, y, w, MENU_ROW_H - 4, 12, C_SURF_TOP);
+            gfx_rrect_outline(x, y, w, MENU_ROW_H - 4, 12, 2, r->on ? C_GREEN : C_OUTLINE);
+        }
+        gfx_text_fit(x + 18, y + 10, 19, r->value[0] ? 300 : w - 36, r->on ? C_ON : C_ON_VAR, r->label);
+        if (r->value[0]) {
+            char v[96];
+            bool arrows = sel && r->on && !r->action;
+            snprintf(v, sizeof(v), "%s%s%s", arrows ? "<  " : "", r->value, arrows ? "  >" : "");
+            int tw = gfx_text_width(18, v), max = w - 350;
+            gfx_text_fit(tw > max ? x + 332 : x + w - 18 - tw, y + 11, 18, max, r->on ? C_GREEN : C_ON_VAR, v);
+        }
+    }
+    if (s->menu_note[0]) {
+        gfx_text_fit(x + 18, MENU_Y + MENU_H - 84, 15, w - 36, C_ON_VAR, s->menu_note);
+    }
+    gfx_text_fit(MENU_X + 38, MENU_Y + MENU_H - 40, 17, MENU_W - 76, C_ON_VAR,
+                 "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: seguir jugando");
 }
 
 static void draw_xbox_screen(const UiState *s)
@@ -1474,6 +1561,9 @@ static void draw_run(const UiState *s)
 {
     if (s->run_screen) {
         draw_xbox_screen(s);
+        if (s->menu) {
+            draw_menu(s);
+        }
         return;
     }
     const UiCard *c = &s->cards[s->sel];

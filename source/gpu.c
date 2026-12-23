@@ -5086,6 +5086,34 @@ bool gpu_present_ui(const uint32_t *rgba, int w, int h)
     return a.ok;
 }
 
+bool gpu_vulkan(void) { return g_vk; }
+#if defined(XBOXNX_VULKAN)
+static void c_direct(void *a) { gvk_direct(*(bool *)a); }
+bool gpu_direct_ready(void) { return g_vk && gvk_direct_ready(); }
+bool gpu_direct_failed(void) { return g_vk && gvk_direct_failed(); }
+bool gpu_direct_live(void) { return g_vk && gvk_direct_live(); }
+void gpu_direct(bool on)
+{
+    if (!g_vk) {
+        return;
+    }
+    if (!Q.on) {
+        gvk_direct(on);
+        return;
+    }
+    q_call(c_direct, &on);
+}
+void gpu_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h) { gvk_display(scale, fill, win_w, win_h); }
+void gpu_overlay(const uint32_t *rgba) { gvk_overlay(rgba); }
+#else
+bool gpu_direct_ready(void) { return false; }
+bool gpu_direct_failed(void) { return false; }
+bool gpu_direct_live(void) { return false; }
+void gpu_direct(bool on) { (void)on; }
+void gpu_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h) { (void)scale, (void)fill, (void)win_w, (void)win_h; }
+void gpu_overlay(const uint32_t *rgba) { (void)rgba; }
+#endif
+
 static void c_exit(void *a) { (void)a; impl_exit(); }
 void gpu_exit(void)
 {
@@ -5100,6 +5128,13 @@ void gpu_exit(void)
 #else /* XBOXNX_NO_GL: sin GPU, todo por software */
 
 static GpuStats g_nost;
+bool gpu_vulkan(void) { return false; }
+bool gpu_direct_ready(void) { return false; }
+bool gpu_direct_failed(void) { return false; }
+bool gpu_direct_live(void) { return false; }
+void gpu_direct(bool on) { (void)on; }
+void gpu_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h) { (void)scale, (void)fill, (void)win_w, (void)win_h; }
+void gpu_overlay(const uint32_t *rgba) { (void)rgba; }
 bool gpu_init(void *nwin) { (void)nwin; return false; }
 void gpu_set_merge(bool on) { (void)on; }
 void gpu_set_precompile(bool on) { (void)on; }

@@ -209,6 +209,22 @@ bool gpu_thread_start(void);
 /* Para el muestreo: qué hace el hilo de la GPU (-2 no hay hilo, -1 espera órdenes, si no la zona de prof.h). */
 int gpu_thread_zone(void);
 
+/* v0.20.0: con Vulkan (XboxNX_vulkan.nro, vulkan_render.txt y
+ * vulkan_directo.txt), el juego directo en la ventana. ready: se puede;
+ * direct(true) después de cerrar el framebuffer de la app, direct(false)
+ * antes de abrirlo (espera al hilo de la GPU); failed: hay que abrirlo ya. */
+#define GPU_OV_W 640
+#define GPU_OV_H 80
+bool gpu_vulkan(void);
+bool gpu_direct_ready(void);
+bool gpu_direct_failed(void);
+bool gpu_direct_live(void); /* ya salió algún cuadro así */
+void gpu_direct(bool on);
+/* La escala interna (1 a 3), estirar a toda la pantalla y el tamaño de la ventana. */
+void gpu_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h);
+/* El recuadro de arriba a la izquierda (GPU_OV_W x GPU_OV_H, RGBA con alfa), o NULL. */
+void gpu_overlay(const uint32_t *rgba);
+
 /* Olvidar todas las superficies y texturas (otra ejecución, o la RAM cambió por otro lado). */
 void gpu_reset(void);
 /* La RAM del Xbox (para subir y bajar superficies). */

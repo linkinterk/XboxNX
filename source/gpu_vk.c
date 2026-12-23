@@ -12,10 +12,19 @@
  *   - el Z se comparte por la dirección del zeta.
  * Solo con XBOXNX_VULKAN (XboxNX_vulkan.nro) y si existe
  * sdmc:/switch/XboxNX/vulkan_render.txt.
+ *
+ * Etapa 2 (v0.20.0), con vulkan_directo.txt: mientras se juega, el cuadro va
+ * directo a la ventana con el swapchain de vkr. La ventana es de uno a la vez:
+ * main.c cierra su framebuffer, gvk_direct(true), y al volver al menú o al
+ * registro gvk_direct(false) y lo abre otra vez. El cuadro igual se copia a
+ * la RAM (el juego lo puede usar como textura y la app lo muestra detrás del
+ * menú), pero uno después, cuando la GPU ya lo terminó: nadie lo espera.
+ * Con la escala 2x se dibuja al doble y a la RAM va reducido.
  */
 #if defined(XBOXNX_VULKAN)
 
 #include "gpu_vk.h"
+#include "gfx.h"
 #include "vk/vkr.h"
 
 #include <math.h>
@@ -61,21 +70,151 @@ static void note_front(uint32_t pa)
     fprintf(stderr, "[VK] superficie de pantalla %08X\n", pa);
 }
 
-bool gvk_wanted(void)
+/* ------------------------------------------------- la pantalla directa */
+
+static volatile int s_allow;  /* main.c soltó la ventana */
+static volatile int s_lost;   /* vkr no pudo con ella: main.c la abre otra vez */
+static volatile int s_live;   /* ya salió algún cuadro directo */
+static volatile unsigned s_want_scale = 1, s_win_w = 1280, s_win_h = 720;
+static volatile int s_fill;
+static bool s_direct_on;      /* vulkan_directo.txt al abrir la app */
+static int s_pend = -1;       /* el cuadro mandado que falta copiar a la RAM */
+static uint32_t s_pend_pa;
+static unsigned a_scale, a_w, a_h; /* lo que ya tiene vkr */
+
+/* el contador de FPS: main.c lo dibuja, el hilo de la GPU lo sube */
+static uint32_t s_ov[2][GVK_OV_W * GVK_OV_H];
+static volatile unsigned s_ov_serial, s_ov_cur;
+
+int xbox_FramebufferPresentWanted(void) { return s_allow; }
+int xbox_FramebufferHandOver(void) { return s_allow; }
+void xbox_FramebufferTakeBack(void) { s_lost = 1; }
+unsigned xbox_FramebufferOverlayPixels(uint32_t *rgba, int w, int h)
 {
-    FILE *f = fopen("sdmc:/switch/XboxNX/vulkan_render.txt", "r");
+    if (rgba && w == GVK_OV_W && h == GVK_OV_H) {
+        memcpy(rgba, s_ov[s_ov_cur & 1], sizeof s_ov[0]);
+    }
+    return s_ov_serial;
+}
+unsigned xbox_FramebufferGammaTexels(uint32_t *out256)
+{
+    const uint8_t *l = gfx_adjust_lut(NULL);
+    for (unsigned i = 0; i < 256; i++) {
+        uint32_t v = l ? l[i] : i;
+        out256[i] = 0xFF000000u | v << 16 | v << 8 | v;
+    }
+    return 256;
+}
+unsigned xbox_FramebufferGammaSerial(void)
+{
+    unsigned n;
+    (void)gfx_adjust_lut(&n);
+    return n;
+}
+const uint8_t *xbox_FramebufferGammaLut(void) { return gfx_adjust_lut(NULL); }
+
+/* rgba NULL: sin contador */
+void gvk_overlay(const uint32_t *rgba)
+{
+    static unsigned n;
+    if (!rgba) {
+        s_ov_serial = 0;
+        return;
+    }
+    unsigned k = (s_ov_cur + 1) & 1;
+    memcpy(s_ov[k], rgba, sizeof s_ov[0]);
+    s_ov_cur = k;
+    if (!++n) {
+        n = 1;
+    }
+    s_ov_serial = n;
+}
+
+static bool vk_option(const char *file, const char *env)
+{
+    char p[96];
+    snprintf(p, sizeof p, "sdmc:/switch/XboxNX/%s", file);
+    FILE *f = fopen(p, "r");
     if (!f) {
-        return getenv("XBOXNX_VULKAN_RENDER") != NULL;
+        return getenv(env) != NULL;
     }
     fclose(f);
     return true;
 }
 
+bool gvk_wanted(void) { return vk_option("vulkan_render.txt", "XBOXNX_VULKAN_RENDER"); }
+
+static void to_ram(uint32_t pa, const uint8_t *px)
+{
+    uint32_t w = vkr_width(V), h = vkr_height(V);
+    uint32_t pitch = s_pitch ? s_pitch : w * 4;
+    uint32_t rw = w < s_w ? w : s_w, rh = h < s_h ? h : s_h;
+    if (rw * 4 > pitch) {
+        rw = pitch / 4;
+    }
+    if ((uint64_t)pa + (uint64_t)pitch * rh > g_ram_size) {
+        return;
+    }
+    for (uint32_t y = 0; y < rh; y++) {
+        memcpy(g_ram + pa + (size_t)y * pitch, px + (size_t)y * w * 4, (size_t)rw * 4);
+    }
+}
+
+/* El cuadro que faltaba, a la RAM, y su lugar queda libre. Hay que llamarla
+ * antes de rehacer el destino: vkr espera a que todos los lugares se suelten. */
+static void collect(void)
+{
+    if (s_pend < 0) {
+        return;
+    }
+    int slot = s_pend;
+    s_pend = -1;
+    const uint8_t *px = vkr_frame_pixels(V, slot);
+    if (px && g_ram) {
+        to_ram(s_pend_pa, px);
+        g_st->flushes++;
+    }
+    vkr_frame_release(V, slot);
+}
+
+bool gvk_direct_ready(void) { return V && s_direct_on && vkr_present_possible(V); }
+bool gvk_direct_failed(void) { return s_lost != 0; }
+bool gvk_direct_live(void) { return s_live != 0; }
+
+/* En el hilo de la GPU (gpu.c la manda por la cola). */
+void gvk_direct(bool on)
+{
+    if (!V) {
+        return;
+    }
+    if (on) {
+        s_lost = 0;
+        a_scale = 0; /* la app dejó la ventana en 1280x720 */
+        s_allow = 1;
+        return;
+    }
+    s_allow = 0;
+    collect();
+    vkr_present_release(V);
+    s_live = 0;
+}
+
+void gvk_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h)
+{
+    s_want_scale = scale < 1 ? 1 : scale > 3 ? 3 : scale;
+    s_fill = fill;
+    s_win_w = win_w;
+    s_win_h = win_h;
+}
+
+unsigned gvk_scale(void) { return s_want_scale; }
+
 bool gvk_init(GpuStats *st)
 {
     g_st = st;
-    /* sin swapchain: la pantalla de la app sigue siendo el framebuffer */
-    setenv("RECOMP_VK_PRESENT", "0", 1);
+    s_direct_on = vk_option("vulkan_directo.txt", "XBOXNX_VULKAN_DIRECTO");
+    /* sin vulkan_directo.txt no hay swapchain: la pantalla es el framebuffer de la app */
+    setenv("RECOMP_VK_PRESENT", s_direct_on ? "1" : "0", 1);
     /* la caché de pipelines, en la carpeta de XboxNX (no en la de h2nx) */
     if (!getenv("H2NX_VK_PIPECACHE")) {
         setenv("H2NX_VK_PIPECACHE", "sdmc:/switch/XboxNX/vk_pipeline.cache", 1);
@@ -105,6 +244,7 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint
         vkr_offscreen_done(V);
         if ((uint32_t)w > s_w || (uint32_t)h > s_h) {
             uint32_t nw = (uint32_t)w > s_w ? (uint32_t)w : s_w, nh = (uint32_t)h > s_h ? (uint32_t)h : s_h;
+            collect(); /* con las medidas de antes, y para que vkr no espere su lugar */
             if (!vkr_set_target(V, nw, nh, zmax)) {
                 return false;
             }
@@ -572,6 +712,7 @@ static void read_main(uint32_t pa)
     if (!w || !h) {
         return;
     }
+    collect();
     if (n > s_pix_n) {
         free(s_pix);
         s_pix = (uint8_t *)malloc(n);
@@ -580,17 +721,41 @@ static void read_main(uint32_t pa)
             return;
         }
     }
-    if (!vkr_read_back(V, s_pix)) {
+    vkr_set_hold(V, 1); /* leerlo no es mostrarlo */
+    int ok = vkr_read_back(V, s_pix);
+    vkr_set_hold(V, 0);
+    if (!ok) {
         return;
     }
     g_st->flushes++;
-    uint32_t pitch = s_pitch ? s_pitch : w * 4;
-    uint32_t rw = w < s_w ? w : s_w, rh = h < s_h ? h : s_h;
-    if ((uint64_t)pa + (uint64_t)pitch * rh > g_ram_size) {
+    to_ram(pa, s_pix);
+}
+
+/* El cuadro terminado, a la ventana; el anterior, a la RAM. */
+static void show_main(uint32_t pa)
+{
+    vkr_set_present_fill(V, s_fill);
+    int slot = vkr_flip_submit(V);
+    collect();
+    if (slot < 0) {
         return;
     }
-    for (uint32_t y = 0; y < rh; y++) {
-        memcpy(g_ram + pa + (size_t)y * pitch, s_pix + (size_t)y * w * 4, (size_t)rw * 4);
+    s_pend = slot;
+    s_pend_pa = pa;
+    if (!vkr_presenting(V)) {
+        return;
+    }
+    if (!s_live) {
+        s_live = 1;
+        fprintf(stderr, "[VK] pantalla directa\n");
+    }
+    /* entre cuadros: la escala y el tamaño de la ventana (rehace el destino) */
+    if (a_scale != s_want_scale || a_w != s_win_w || a_h != s_win_h) {
+        a_scale = s_want_scale, a_w = s_win_w, a_h = s_win_h;
+        collect();
+        if (vkr_set_display(V, a_w, a_h, (float)a_scale)) {
+            fprintf(stderr, "[VK] escala %ux, ventana %ux%u\n", a_scale, a_w, a_h);
+        }
     }
 }
 
@@ -611,7 +776,11 @@ void gvk_flush_surface_async(uint32_t pa)
         return;
     }
     if (s_w) {
-        read_main(pa);
+        if (s_allow && !s_lost) {
+            show_main(pa);
+        } else {
+            read_main(pa);
+        }
     }
 }
 
@@ -628,6 +797,7 @@ uint32_t gvk_query_collect(void)
 void gvk_reset(void)
 {
     if (V) {
+        collect();
         vkr_tex_purge(V);
     }
     memset(s_memo, 0, sizeof s_memo);

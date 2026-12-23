@@ -299,6 +299,8 @@ static uint8_t g_adj_lut[256];
 static bool g_adj_lut_on;
 static int g_adj_sat = 256; /* 256 = sin cambio */
 
+static volatile unsigned g_adj_serial = 1;
+
 void gfx_set_adjust(int brillo, int contraste, int saturacion, int gamma)
 {
     g_adj_lut_on = brillo != 0 || contraste != 100 || gamma != 100;
@@ -312,6 +314,17 @@ void gfx_set_adjust(int brillo, int contraste, int saturacion, int gamma)
         int o = (int)(v * 255.0 + 0.5);
         g_adj_lut[i] = (uint8_t)(o < 0 ? 0 : o > 255 ? 255 : o);
     }
+    g_adj_serial++;
+}
+
+/* v0.20.0: la tabla de brillo, contraste y gamma (NULL si no cambia nada);
+ * serial cambia cada vez que cambia la tabla. */
+const uint8_t *gfx_adjust_lut(unsigned *serial)
+{
+    if (serial) {
+        *serial = g_adj_serial;
+    }
+    return g_adj_lut_on ? g_adj_lut : NULL;
 }
 
 bool gfx_adjust_on(void) { return g_adj_lut_on || g_adj_sat != 256; }

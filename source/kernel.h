@@ -346,6 +346,9 @@ uint32_t kernel_data_va(const Kernel *k, const char *name);
  * pantalla ancha (16:9): los juegos que lo admiten, como Halo 2, dibujan
  * anamórfico. */
 void kernel_set_console(unsigned language, unsigned region, bool wide); /* wide: el juego en 16:9 */
+/* v0.20.0: de dónde salió la EEPROM (sin datos de la consola), y descifrar una real (256 bytes). */
+const char *kernel_eeprom_info(void);
+const char *kernel_eeprom_decrypt(uint8_t *e);
 const char *kernel_language_name(unsigned language);
 const char *kernel_region_name(unsigned region);
 

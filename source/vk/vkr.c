@@ -6461,6 +6461,7 @@ void vkr_tube_shot(VkrContext *c, const char *path, uint32_t W, uint32_t H)
 
 /* ── Switch: the swapchain (see VkrContext.present) ─────────────────── */
 #if defined(__SWITCH__)
+extern int xbox_FramebufferPresentWanted(void);                 /* XboxNX: gpu_vk.c */
 extern int xbox_FramebufferHandOver(void);                      /* fb_present_nx.c */
 extern void xbox_FramebufferTakeBack(void);
 extern unsigned xbox_FramebufferOverlayPixels(uint32_t *rgba, int w, int h);
@@ -6710,6 +6711,20 @@ static void pr_stop(VkrContext *c)
     fprintf(stderr, "[VKR] presents keep failing: back to the CPU presenter (frames read back)\n");
 }
 
+/* XboxNX: the window back to the app (its menu, its log), the frames done;
+ * the next flip that is wanted takes it again. */
+static void pr_release(VkrContext *c)
+{
+    if (!c->pr_on)
+        return;
+    vkDeviceWaitIdle(c->dev);
+    pr_destroy_swap(c);
+    c->pr_on = 0;
+    c->pr_stop = 0;
+    c->pr_recreate = 0;
+    c->pr_fails = 0;
+}
+
 /* Staging in the frame's upload buffer, then into img (layout was
  * SHADER_READ_ONLY once valid, else UNDEFINED) -- outside a render pass. */
 static int pr_upload(VkrContext *c, VkImage img, int valid, const void *px, uint32_t w, uint32_t h)
@@ -6863,6 +6878,17 @@ static int pr_acquire(VkrContext *c, int slot, uint32_t *ii)
 }
 #endif /* __SWITCH__ */
 
+/* XboxNX: see pr_release; vkr_present_possible: a surface, and no failure so far */
+void vkr_present_release(VkrContext *c)
+{
+#if defined(__SWITCH__)
+    pr_release(c);
+#else
+    (void)c;
+#endif
+}
+int vkr_present_possible(const VkrContext *c) { return c->present; }
+
 int vkr_flip_submit(VkrContext *c)
 {
     VkBufferImageCopy cp = {0};
@@ -6880,7 +6906,7 @@ int vkr_flip_submit(VkrContext *c)
 #if defined(__SWITCH__)
     if (c->pr_stop)
         pr_stop(c);
-    if (c->present && !c->pr_on)
+    if (c->present && !c->pr_on && xbox_FramebufferPresentWanted())     /* XboxNX: solo mientras se juega */
         pr_start(c);
 #endif
     c->mcopy_ok = 0;                     /* the next frame starts from another image */

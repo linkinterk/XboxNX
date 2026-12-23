@@ -4,5 +4,6 @@ build-test/
 *.nacp
 *.elf
 *.map
+eeprom*.bin
 *.lst
 a64/

@@ -578,9 +578,129 @@ static void eeprom_seal(void)
 
 static void eeprom_path(Kernel *k, char *p, size_t n) { snprintf(p, n, "%s/eeprom.bin", k->hdd_root); }
 
+/* ---- v0.20.0: la EEPROM de la consola del usuario ----
+ * sd:/switch/XboxNX/eeprom_consola.bin (al lado de la carpeta hdd): 256 bytes
+ * tal como salen de la consola. Solo se lee. En la consola 0x14-0x2F
+ * (relleno, clave del disco y región) va cifrado con RC4; la clave es un
+ * HMAC-SHA1 cuyo estado inicial depende de la versión de la consola, y 0x00
+ * es el HMAC de esos 28 bytes en claro. Los valores son los de xemu
+ * (hw/xbox/eeprom_generation.c) y de "The Middle Message" de xbox-linux.
+ * Ni la serie, ni las claves, ni la MAC van a ningún registro. */
+static int g_eeprom_src; /* 0 sin leer, 1 inventada, 2 la de la consola, -1 la de la consola no vale */
+static const char *g_eeprom_ver = "";
+
+static void eeprom_hmac(const uint32_t st[2][5], const uint8_t *d, size_t n, uint8_t out[20])
+{
+    uint8_t in[20];
+    NcSha1 h;
+    nc_sha1_init(&h);
+    memcpy(h.h, st[0], 20);
+    h.len = 64; /* el bloque de la clave, ya hecho */
+    nc_sha1_update(&h, d, n);
+    nc_sha1_final(&h, in);
+    nc_sha1_init(&h);
+    memcpy(h.h, st[1], 20);
+    h.len = 64;
+    nc_sha1_update(&h, in, 20);
+    nc_sha1_final(&h, out);
+}
+
+static const struct {
+    const char *name;
+    uint32_t st[2][5];
+} k_eeprom_ver[] = {
+    {"1.0", {{0x72127625, 0x336472B9, 0xBE609BEA, 0xF55E226B, 0x99958DAC}, {0x76441D41, 0x4DE82659, 0x2E8EF85E, 0xB256FACA, 0xC4FE2DE8}}},
+    {"1.1 a 1.4", {{0x39B06E79, 0xC9BD25E8, 0xDBC6B498, 0x40B4389D, 0x86BBD7ED}, {0x9B49BED3, 0x84B430FC, 0x6B8749CD, 0xEBFE5FE5, 0xD96E7393}}},
+    {"1.6", {{0x8058763A, 0xF97D4E0E, 0x865A9762, 0x8A3D920D, 0x08995B2C}, {0x01075307, 0xA2F1E037, 0x1186EEEA, 0x88DA9992, 0x168A5609}}},
+    {"de desarrollo", {{0x85F9E51A, 0xE04613D2, 0x6D86A50C, 0x77C32E3C, 0x4BD717A4}, {0x5D7A9C6B, 0xE1922BEB, 0xB82CCDBC, 0x3137AB34, 0x486B52B3}}},
+};
+
+/* Descifra e (256 bytes) en su lugar: la versión de la consola, o NULL si no
+ * es una EEPROM válida (y e queda como estaba). */
+const char *kernel_eeprom_decrypt(uint8_t *e)
+{
+    for (unsigned v = 0; v < sizeof(k_eeprom_ver) / sizeof(k_eeprom_ver[0]); v++) {
+        uint8_t key[20], sec[0x1C], chk[20];
+        NcRc4 r;
+        eeprom_hmac(k_eeprom_ver[v].st, e, 20, key);
+        memcpy(sec, e + 0x14, sizeof(sec));
+        nc_rc4_key(&r, key, sizeof(key));
+        nc_rc4_crypt(&r, sec, sizeof(sec));
+        eeprom_hmac(k_eeprom_ver[v].st, sec, sizeof(sec), chk);
+        if (memcmp(chk, e, 20) == 0) {
+            memcpy(e + 0x14, sec, sizeof(sec));
+            return k_eeprom_ver[v].name;
+        }
+    }
+    return NULL;
+}
+
+/* Una ruta al lado de la carpeta del disco duro (hdd_root sin su último nombre). */
+static void eeprom_beside(Kernel *k, const char *name, char *p, size_t n)
+{
+    snprintf(p, n, "%s", k->hdd_root);
+    char *sl = strrchr(p, '/');
+    size_t at = sl ? (size_t)(sl + 1 - p) : 0;
+    snprintf(p + at, n - at, "%s", name);
+}
+
+static bool eeprom_console_load(Kernel *k)
+{
+    char p[260];
+    uint8_t e[EEPROM_SIZE + 1];
+    eeprom_beside(k, "eeprom_consola.bin", p, sizeof(p));
+    FILE *f = fopen(p, "rb");
+    if (!f) {
+        return false;
+    }
+    size_t got = fread(e, 1, sizeof(e), f);
+    fclose(f);
+    const char *v = got == EEPROM_SIZE ? kernel_eeprom_decrypt(e) : NULL;
+    if (!v) {
+        g_eeprom_src = -1;
+        return false;
+    }
+    memcpy(g_eeprom, e, EEPROM_SIZE);
+    /* lo que el juego guardó otras veces (solo la sección de usuario) */
+    eeprom_beside(k, "eeprom_usuario.bin", p, sizeof(p));
+    f = fopen(p, "rb");
+    if (f) {
+        if (fread(e, 1, 0x61, f) == 0x60) {
+            memcpy(g_eeprom + 0x60, e, 0x60);
+        }
+        fclose(f);
+    }
+    g_eeprom_src = 2;
+    g_eeprom_ver = v;
+    return true;
+}
+
+/* Para la pantalla y resumen.txt: de dónde salió, sin datos de la consola. */
+const char *kernel_eeprom_info(void)
+{
+    static char t[96];
+    switch (g_eeprom_src) {
+    case 2: snprintf(t, sizeof(t), "la de tu consola (versión %s)", g_eeprom_ver); break;
+    case -1: snprintf(t, sizeof(t), "eeprom_consola.bin no es válida: se usa una inventada"); break;
+    case 1: snprintf(t, sizeof(t), "inventada"); break;
+    default: snprintf(t, sizeof(t), "se lee al arrancar un juego"); break;
+    }
+    return t;
+}
+
 static void eeprom_store(Kernel *k)
 {
     char p[260];
+    if (g_eeprom_src == 2) {
+        /* la de la consola no se escribe ni se copia: solo la sección de usuario */
+        eeprom_beside(k, "eeprom_usuario.bin", p, sizeof(p));
+        FILE *u = fopen(p, "wb");
+        if (u) {
+            fwrite(g_eeprom + 0x60, 1, 0x60, u);
+            fclose(u);
+        }
+        return;
+    }
     eeprom_path(k, p, sizeof(p));
     FILE *f = fopen(p, "wb");
     if (f) {
@@ -607,11 +727,18 @@ static uint8_t *eeprom(Kernel *k)
         return g_eeprom;
     }
     char p[260];
-    eeprom_path(k, p, sizeof(p));
-    FILE *f = fopen(p, "rb");
-    bool have = f && fread(g_eeprom, 1, sizeof(g_eeprom), f) == sizeof(g_eeprom);
-    if (f) {
-        fclose(f);
+    g_eeprom_src = 0;
+    bool have = eeprom_console_load(k);
+    if (!have) {
+        eeprom_path(k, p, sizeof(p));
+        FILE *f = fopen(p, "rb");
+        have = f && fread(g_eeprom, 1, sizeof(g_eeprom), f) == sizeof(g_eeprom);
+        if (f) {
+            fclose(f);
+        }
+        if (g_eeprom_src == 0) {
+            g_eeprom_src = 1;
+        }
     }
     if (!have) {
         /* una consola nueva: inglés, estéreo, sin control parental, una

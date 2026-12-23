@@ -36,10 +36,4 @@ void xbox_switch_host_priority(int priority)
 #endif
 void xbox_nx_thread_name(const char *name) { (void)name; }
 void xbox_nx_game_first(int on) { (void)on; }
-/* sin swapchain en XboxNX: la pantalla es el framebuffer de la app */
-int xbox_FramebufferHandOver(void) { return 0; }
-void xbox_FramebufferTakeBack(void) {}
-unsigned xbox_FramebufferOverlayPixels(uint32_t *rgba, int w, int h) { (void)rgba, (void)w, (void)h; return 0; }
-unsigned xbox_FramebufferGammaTexels(uint32_t *out256) { (void)out256; return 0; }
-unsigned xbox_FramebufferGammaSerial(void) { return 0; }
-const uint8_t *xbox_FramebufferGammaLut(void) { return 0; }
+/* v0.20.0: la ventana, el brillo y el contador de FPS del swapchain: gpu_vk.c */

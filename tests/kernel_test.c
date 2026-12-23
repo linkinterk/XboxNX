@@ -1036,6 +1036,53 @@ static void block_tests(void)
     CHECK(memcmp(regs[0], regs[2], sizeof(regs[0])) == 0);
 }
 
+/* v0.20.0: una EEPROM inventada y cifrada como la de una consola (la
+ * hace tests/mkeeprom.py, con su propio SHA-1 y RC4) */
+static void eeprom_tests(void)
+{
+    uint8_t e[257], orig[256], in[12];
+    FILE *f = fopen("build-test/eeprom_consola.bin", "rb");
+    if (!f) {
+        printf("  sin build-test/eeprom_consola.bin (tests/mkeeprom.py)\n");
+        return;
+    }
+    CHECK(fread(e, 1, sizeof(e), f) == 256);
+    fclose(f);
+    memcpy(orig, e, 256);
+    CHECK(e[0x2C] != 1 || e[0x2D] != 0); /* cifrada */
+    const char *v = kernel_eeprom_decrypt(e);
+    CHECK(v && !strcmp(v, "1.1 a 1.4"));
+    for (int i = 0; i < 16; i++) {
+        CHECK(e[0x1C + i] == (uint8_t)(0xA0 + i)); /* la clave inventada */
+    }
+    CHECK(e[0x2C] == 1 && e[0x2D] == 0);
+    orig[0x20] ^= 1; /* un byte dañado: no vale, y no se toca */
+    memcpy(e, orig, 256);
+    CHECK(kernel_eeprom_decrypt(e) == NULL && memcmp(e, orig, 256) == 0);
+    orig[0x20] ^= 1;
+    /* y a través del kernel: la serie de ese archivo; el archivo no cambia y
+     * eeprom.bin no recibe nada de la consola */
+    remove("build-test/hdd/eeprom.bin");
+    remove("build-test/eeprom_usuario.bin");
+    kernel_set_console(5, 0, false);
+    uint32_t q[5] = {0x100, 0, SCRATCH + 0x700, 12, 0};
+    CHECK(calln("ExQueryNonVolatileSetting", 5, q) == ST_SUCCESS);
+    vm_read(&vm, SCRATCH + 0x700, in, 12);
+    CHECK(!memcmp(in, "123456789012", 12));
+    CHECK(strstr(kernel_eeprom_info(), "tu consola") != NULL && strstr(kernel_eeprom_info(), "1234") == NULL);
+    f = fopen("build-test/eeprom_consola.bin", "rb");
+    CHECK(f && fread(e, 1, 256, f) == 256 && !memcmp(e, orig, 256));
+    fclose(f);
+    f = fopen("build-test/hdd/eeprom.bin", "rb");
+    CHECK(f == NULL);
+    f = fopen("build-test/eeprom_usuario.bin", "rb");
+    CHECK(f && fread(e, 1, 256, f) == 0x60);
+    fclose(f);
+    remove("build-test/eeprom_usuario.bin");
+    remove("build-test/eeprom_consola.bin");
+    kernel_set_console(5, 0, false);
+}
+
 static void sys_tests(void)
 {
     vm_free(&vm);
@@ -1044,6 +1091,7 @@ static void sys_tests(void)
     CHECK(kernel_init(&k, &vm));
     CHECK(vm_alloc_at(&vm, SCRATCH, 0x2000));
     kio_set_media(&k, NULL, "build-test/hdd");
+    eeprom_tests();
     remove("build-test/hdd/eeprom.bin"); /* una consola nueva en cada prueba */
 
     /* RtlInitAnsiString y la comparación sin mayúsculas */

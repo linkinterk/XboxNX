@@ -30,6 +30,15 @@ typedef struct UiCard {
 
 typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES } UiScreen;
 
+/* v0.20.0: el menú encima del juego (main.c llena las filas). */
+#define UI_MENU_TABS 6
+#define UI_MENU_ROWS 10
+typedef struct UiMenuRow {
+    char label[48], value[72];
+    bool on;     /* se puede cambiar o apretar */
+    bool action; /* A la ejecuta (si no, ←/→ la cambian) */
+} UiMenuRow;
+
 typedef struct UiState {
     UiScreen screen;
     const char *version;
@@ -61,6 +70,10 @@ typedef struct UiState {
     bool run_diag;           /* v0.18.68: los datos encima del juego (tocar la imagen) */
     bool wide;               /* v0.18.84: la imagen estirada a 16:9 (toda la pantalla) */
     char console[96];        /* v0.18.84: idioma, región y pantalla (en la biblioteca) */
+    bool menu;               /* v0.20.0: el menú encima del juego (el juego espera) */
+    int menu_tab, menu_row, menu_n;
+    UiMenuRow menu_rows[UI_MENU_ROWS];
+    char menu_note[120];
     char toast[160];         /* un aviso en el registro (el volcado) */
     char last_crash[240];    /* el cierre de la vez anterior (cierre.txt) */
     /* pruebas */
@@ -73,6 +86,11 @@ typedef struct UiState {
 #define UI_PAGES 4
 
 void ui_draw(const UiState *s);
+/* v0.20.0: con el juego directo en la ventana (Vulkan) esta pantalla no se
+ * dibuja: solo se miden los FPS y se escribe resumen.txt. */
+void ui_direct_tick(const UiState *s, double *fps, double *speed);
+/* La pestaña o la fila del menú que hay en (x, y): -1 si no hay; true si está dentro del menú. */
+bool ui_menu_at(const UiState *s, int x, int y, int *tab, int *row);
 bool ui_run_touch(UiState *s, int tx, int ty); /* jugando: true si el toque es para salir */
 void ui_resumen_exit(Runner *r); /* al salir: las instrucciones lentas, a resumen.txt */
 /* Filas visibles por página de la pantalla de detalle (para el scroll). */

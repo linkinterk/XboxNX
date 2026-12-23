@@ -203,6 +203,8 @@ void vkr_set_present_fill(VkrContext *c, int on);
  * whether frames go to the screen through a swapchain (vkr_set_display does nothing before); a test's picture of it. */
 void vkr_set_tube(VkrContext *c, int on);
 int  vkr_presenting(const VkrContext *c);
+void vkr_present_release(VkrContext *c);                /* XboxNX: the window back to the app */
+int  vkr_present_possible(const VkrContext *c);         /* XboxNX */
 int  vkr_warm_progress(VkrContext *c, uint32_t *done, uint32_t *total);   /* h2nx: see vkr.c */
 int  vkr_pcache_write_whole(VkrContext *c);   /* h2nx: the shader cache tool, see vkr.c */
 void vkr_tube_shot(VkrContext *c, const char *path, uint32_t W, uint32_t H);

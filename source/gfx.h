@@ -38,6 +38,7 @@ void gfx_image_opaque(const XImage *img, int x, int y, int w, int h);
  * de la imagen del juego en gfx_image_opaque. */
 void gfx_set_adjust(int brillo, int contraste, int saturacion, int gamma);
 bool gfx_adjust_on(void);
+const uint8_t *gfx_adjust_lut(unsigned *serial);
 
 /* Fuente TrueType (en la Switch, la fuente del sistema). */
 bool gfx_font_init(const uint8_t *ttf, size_t len);

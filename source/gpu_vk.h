@@ -4,6 +4,9 @@
 
 #include "gpu.h"
 
+#define GVK_OV_W GPU_OV_W
+#define GVK_OV_H GPU_OV_H
+
 #if defined(XBOXNX_VULKAN)
 bool gvk_wanted(void);
 bool gvk_init(GpuStats *st);
@@ -17,6 +20,14 @@ void gvk_flush_surface_async(uint32_t pa);
 void gvk_end_frame(void);
 uint32_t gvk_query_collect(void);
 void gvk_reset(void);
+/* etapa 2: la pantalla directa (ver gpu_vk.c) */
+bool gvk_direct_ready(void);
+bool gvk_direct_failed(void);
+bool gvk_direct_live(void);
+void gvk_direct(bool on);
+void gvk_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h);
+unsigned gvk_scale(void);
+void gvk_overlay(const uint32_t *rgba);
 #endif
 
 #endif

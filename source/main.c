@@ -42,6 +42,7 @@
 
 static uint32_t g_shadow[UI_W * UI_H];
 static Framebuffer g_fb;
+static bool g_fb_open; /* v0.20.0: con el juego directo en la ventana está cerrado */
 
 /* ---- registro del arranque del GPU (sd:/switch/XboxNX/gpu.txt) ---- */
 #define GPU_LOG "sdmc:/switch/XboxNX/gpu.txt"
@@ -146,6 +147,8 @@ static bool g_pfifo_want = true; /* v0.18.79: el push buffer en su hilo (ajustes
 static unsigned g_lang = 5, g_region;
 static bool g_wide;
 /* v0.18.89 (de la 0.18.86.4): la imagen del juego */
+static unsigned g_scale = 1; /* v0.20.0: escala interna con Vulkan */
+static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
 static int g_brillo, g_contraste = 100, g_saturacion = 100, g_gamma = 100;
 
 static void imagen_aplicar(void) { gfx_set_adjust(g_brillo, g_contraste, g_saturacion, g_gamma); }
@@ -165,6 +168,7 @@ static void ajustes_guardar(void)
     if (f) {
         fprintf(f, "ajustes=3\nreloj=%u\ncuadros=%u\nnucleo_push=%d\nidioma=%u\nregion=%u\nancha=%d\n", g_nspi,
                 hw_frameskip(), g_pfifo_want ? 1 : 0, g_lang, g_region, g_wide ? 1 : 0);
+        fprintf(f, "escala=%u\nfps=%d\n", g_scale, g_fps_on ? 1 : 0); /* v0.20.0 */
         fprintf(f, "brillo=%d\ncontraste=%d\nsaturacion=%d\ngamma=%d\n", g_brillo, g_contraste, g_saturacion, g_gamma);
         fclose(f);
     }
@@ -198,6 +202,10 @@ static void ajustes_leer(void)
             g_region = v;
         } else if (sscanf(line, "ancha=%u", &v) == 1) {
             g_wide = v != 0;
+        } else if (sscanf(line, "escala=%u", &v) == 1 && v >= 1 && v <= 3) {
+            g_scale = v;
+        } else if (sscanf(line, "fps=%u", &v) == 1) {
+            g_fps_on = v != 0;
         } else {
             int iv;
             if (sscanf(line, "brillo=%d", &iv) == 1 && iv >= -50 && iv <= 50) {
@@ -397,15 +405,17 @@ static void present_body(void)
         /* etapa 5: se dibuja directo en el búfer de libnx (antes en una copia
          * aparte y luego 3,7 MB más de memcpy por dibujo, por la caché L2 que
          * el núcleo 2 comparte con el juego) */
-        u32 stride;
-        u8 *dst = framebufferBegin(&g_fb, &stride);
+        u32 stride = 0;
+        u8 *dst = g_fb_open ? framebufferBegin(&g_fb, &stride) : NULL;
         if (dst) {
             gfx_target((uint32_t *)(void *)dst, UI_W, UI_H, (int)(stride / 4));
         } else {
             gfx_target(g_shadow, UI_W, UI_H, UI_W);
         }
         ui_draw(&g_ui);
-        framebufferEnd(&g_fb);
+        if (dst) {
+            framebufferEnd(&g_fb);
+        }
     }
     g_ui.ui_ms = (unsigned)(armTicksToNs(armGetSystemTick() - t0) / 1000000);
     if (g_gpu_log && ++g_gpu_frames == 1) { /* ya se mostró el menú: todo bien */
@@ -483,11 +493,149 @@ static void ui_thread_stop(void)
     g_ui_thr_ok = false;
 }
 
+/* ---- v0.20.0: el juego directo en la ventana (Vulkan etapa 2) ----
+ * La ventana es de uno a la vez: el framebuffer de la app o el swapchain. */
+static bool g_direct;
+
+static void fb_open(void)
+{
+    if (g_fb_open) {
+        return;
+    }
+    Result rc = framebufferCreate(&g_fb, nwindowGetDefault(), UI_W, UI_H, PIXEL_FORMAT_RGBA_8888, 2);
+    if (R_SUCCEEDED(rc)) {
+        framebufferMakeLinear(&g_fb);
+        g_fb_open = true;
+    } else {
+        fprintf(stderr, "[pantalla] framebufferCreate: %08X\n", (unsigned)rc);
+    }
+}
+
+static void fb_close(void)
+{
+    if (g_fb_open) {
+        framebufferClose(&g_fb);
+        g_fb_open = false;
+    }
+}
+
+static bool direct_want(void)
+{
+    static unsigned fl0;
+    static u64 t0;
+    if (!(g_ui.screen == UI_RUN && g_ui.run_screen && !g_ui.menu && !g_ui.run_diag && g_run.state == RUN_ACTIVE &&
+          gpu_enabled() && gpu_direct_ready() && !gpu_direct_failed())) {
+        t0 = 0;
+        return false;
+    }
+    if (g_direct) {
+        return true;
+    }
+    /* solo si el juego está terminando cuadros con la GPU */
+    unsigned fl = hw_stats()->flips;
+    if (!t0 || fl < fl0) {
+        t0 = armGetSystemTick(), fl0 = fl;
+        return false;
+    }
+    return fl >= fl0 + 2;
+}
+
+static void direct_off(void)
+{
+    if (!g_direct) {
+        return;
+    }
+    hw_pfifo_hold(true);
+    gpu_direct(false);
+    hw_pfifo_hold(false);
+    g_direct = false;
+    if (!gpu_direct_live()) { /* si la GPU no la soltó, no se puede abrir */
+        fb_open();
+    }
+}
+
+static void direct_display(void)
+{
+    bool dock = appletGetOperationMode() == AppletOperationMode_Console;
+    gpu_display(g_scale, g_ui.wide, dock ? 1920 : 1280, dock ? 1080 : 720);
+}
+
+/* El contador de FPS del modo directo: una imagen chica, una vez por segundo. */
+static void direct_overlay(double fps, double spd)
+{
+    static uint32_t px[GPU_OV_W * GPU_OV_H];
+    static u64 last;
+    static bool shown;
+    u64 now = armGetSystemTick();
+    if (!g_fps_on) {
+        if (shown) {
+            gpu_overlay(NULL);
+            shown = false;
+        }
+        return;
+    }
+    if (shown && armTicksToNs(now - last) < 1000000000ull) {
+        return;
+    }
+    last = now;
+    shown = true;
+    char t[64];
+    snprintf(t, sizeof(t), "%.1f FPS · juego al %.0f%%", fps, spd * 100.0);
+    gfx_target(px, GPU_OV_W, GPU_OV_H, GPU_OV_W);
+    gfx_clear(HEX(0x000000));
+    int w = gfx_text_width(20, t) + 24;
+    gfx_text(22, 14, 20, HEX(0xFFFFFF), t);
+    for (int y = 0; y < GPU_OV_H; y++) {
+        for (int x = 0; x < GPU_OV_W; x++) {
+            uint32_t *p = &px[y * GPU_OV_W + x];
+            bool in = x >= 10 && x < 10 + w && y >= 8 && y < 42;
+            unsigned v = *p & 0xFF;
+            *p = !in ? 0 : (*p & 0x00FFFFFFu) | (v > 150 ? v : 150u) << 24;
+        }
+    }
+    gfx_target(g_shadow, UI_W, UI_H, UI_W);
+    gpu_overlay(px);
+}
+
+/* true: el juego está directo en la ventana y no hay nada que dibujar */
+static bool direct_update(void)
+{
+    bool want = direct_want();
+    if (g_direct && !want) {
+        direct_off();
+    } else if (!g_direct && want) {
+        ui_wait_idle();
+        direct_display();
+        fb_close();
+        hw_pfifo_hold(true);
+        gpu_direct(true);
+        hw_pfifo_hold(false);
+        g_direct = true;
+    }
+    if (!g_direct) {
+        return false;
+    }
+    static u64 last;
+    u64 now = armGetSystemTick();
+    if (armTicksToNs(now - last) >= 200000000ull) {
+        last = now;
+        double fps, spd;
+        prof_take(g_ui.prof);
+        direct_display(); /* por si se puso o se sacó de la base */
+        ui_direct_tick(&g_ui, &fps, &spd);
+        direct_overlay(fps, spd);
+    }
+    return true;
+}
+
 static void present(void)
 {
+    if (direct_update()) {
+        return;
+    }
     static unsigned last_flips;
     static u64 last_t;
-    bool async = g_ui_thr_ok && g_ui.screen == UI_RUN && g_ui.run_screen;
+    bool async = g_ui_thr_ok && g_ui.screen == UI_RUN && g_ui.run_screen && !g_ui.menu;
     if (async && g_ui_busy) {
         return; /* todavía dibuja el anterior: el juego sigue */
     }
@@ -639,6 +787,227 @@ static void pad_to_xbox(PadState *pad, u64 h, NcPadState *ps)
     ps->ry = (int16_t)r.y;
 }
 
+/* ---- v0.20.0: el menú encima del juego (− y + juntos) ---- */
+
+static bool opt_file(const char *name) /* ¿existe sd:/switch/XboxNX/<name>? */
+{
+    char p[96];
+    struct stat st;
+    snprintf(p, sizeof(p), DIR_APP "%s", name);
+    return stat(p, &st) == 0;
+}
+
+static void opt_file_set(const char *name, bool on)
+{
+    char p[96];
+    snprintf(p, sizeof(p), DIR_APP "%s", name);
+    if (on) {
+        FILE *f = fopen(p, "w");
+        if (f) {
+            fclose(f);
+        }
+    } else {
+        remove(p);
+    }
+}
+
+static UiMenuRow *menu_add(const char *label, bool on, bool action)
+{
+    static UiMenuRow lost;
+    UiMenuRow *r = g_ui.menu_n < UI_MENU_ROWS ? &g_ui.menu_rows[g_ui.menu_n++] : &lost;
+    snprintf(r->label, sizeof(r->label), "%s", label);
+    r->value[0] = 0;
+    r->on = on;
+    r->action = action;
+    return r;
+}
+
+#define MENU_VAL(r, ...) snprintf((r)->value, sizeof((r)->value), __VA_ARGS__)
+
+static void menu_close(void) { g_ui.menu = false; }
+
+static int menu_step(int v, int d, int step, int lo, int hi)
+{
+    v += d * step;
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* Arma las filas de la pestaña; con act != 0 además cambia la elegida
+ * (act: -1 ←, 1 →, 2 A). Una sola función: la fila y lo que hace, juntas. */
+static void menu_build(int act)
+{
+    int sel = g_ui.menu_row, d = act == -1 ? -1 : 1;
+    bool save = false;
+    UiMenuRow *r;
+#define HIT (act && sel == g_ui.menu_n - 1)
+#define TOGGLE(var) do { if (HIT) { (var) = !(var); save = true; } } while (0)
+    g_ui.menu_n = 0;
+    g_ui.menu_note[0] = 0;
+    switch (g_ui.menu_tab) {
+    case 0: /* General */
+        menu_add("Seguir jugando", true, true);
+        if (HIT && act == 2) menu_close();
+        r = menu_add("Velocidad del reloj", true, false);
+        if (HIT) {
+            g_nspi = d > 0 ? (g_nspi >= 8 ? 1 : g_nspi * 2) : (g_nspi <= 1 ? 8 : g_nspi / 2);
+            g_kernel.ns_per_instr = g_nspi;
+            save = true;
+        }
+        MENU_VAL(r, "%u ns por instrucción", g_nspi);
+        r = menu_add("Traductor (JIT)", true, false);
+        if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
+        MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
+        menu_add("Ver el registro del emulador", true, true);
+        if (HIT && act == 2) {
+            menu_close();
+            g_ui.run_screen = false;
+        }
+        menu_add("Detener el juego", true, true);
+        if (HIT && act == 2) {
+            g_run.state = RUN_CPU_STOP;
+            snprintf(g_run.end, sizeof(g_run.end), "Detenido por ti");
+            menu_close();
+            g_ui.run_screen = false;
+        }
+        break;
+    case 1: { /* Controles */
+        static const char *const m[][2] = {{"A del Xbox", "B"}, {"B del Xbox", "A"}, {"X del Xbox", "Y"}, {"Y del Xbox", "X"},
+                                           {"Negro y blanco", "R y L"}, {"Gatillos", "ZL y ZR"}, {"Start y Back", "+ y -"},
+                                           {"Este menú", "- y + juntos"}};
+        for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+            MENU_VAL(menu_add(m[i][0], false, false), "%s", m[i][1]);
+        }
+        MENU_VAL(menu_add("Cambiar los botones", false, false), "pendiente");
+        MENU_VAL(menu_add("Vibración", false, false), "pendiente");
+        break;
+    }
+    case 2: { /* Pantalla */
+        bool vk = gpu_vulkan(), dr = gpu_direct_ready() && !gpu_direct_failed();
+        r = menu_add("Resolución interna", dr, false);
+        if (HIT && dr) g_scale = (unsigned)menu_step((int)g_scale, d, 1, 1, 3), save = true;
+        MENU_VAL(r, dr ? "%ux" : "necesita la pantalla directa", g_scale);
+#ifdef XBOXNX_VULKAN
+        bool fv = opt_file("vulkan_render.txt"), fd = opt_file("vulkan_directo.txt");
+        r = menu_add("Dibujar con Vulkan", true, false);
+        if (HIT) opt_file_set("vulkan_render.txt", fv = !fv);
+        MENU_VAL(r, "%s%s", fv ? "sí" : "no", fv != vk ? " (al reabrir XboxNX)" : "");
+        r = menu_add("Pantalla directa", fv, false);
+        if (HIT && fv) opt_file_set("vulkan_directo.txt", fd = !fd);
+        MENU_VAL(r, "%s%s", fd ? "sí" : "no", fd != dr && fv ? " (al reabrir XboxNX)" : "");
+#else
+        (void)vk;
+        MENU_VAL(menu_add("Vulkan", false, false), "solo en XboxNX_vulkan.nro");
+#endif
+        r = menu_add("Formato", true, false);
+        TOGGLE(g_wide);
+        MENU_VAL(r, "%s", g_wide ? "16:9" : "4:3");
+        r = menu_add("Saltar cuadros", true, false);
+        if (HIT) hw_set_frameskip((unsigned)menu_step((int)hw_frameskip(), d, 1, 1, 6)), save = true;
+        if (hw_frameskip() <= 1) MENU_VAL(r, "no"); else MENU_VAL(r, "hasta %u seguidos", hw_frameskip() - 1);
+        r = menu_add("Contador de FPS", dr, false);
+        if (dr) TOGGLE(g_fps_on);
+        MENU_VAL(r, "%s", g_fps_on ? "sí" : "no");
+        r = menu_add("Brillo", true, false);
+        if (HIT) g_brillo = menu_step(g_brillo, d, 5, -50, 50), save = true;
+        MENU_VAL(r, "%+d", g_brillo);
+        r = menu_add("Contraste", true, false);
+        if (HIT) g_contraste = menu_step(g_contraste, d, 10, 50, 200), save = true;
+        MENU_VAL(r, "%d%%", g_contraste);
+        r = menu_add("Saturación", true, false);
+        if (HIT) g_saturacion = menu_step(g_saturacion, d, 10, 0, 200), save = true;
+        MENU_VAL(r, "%d%%%s", g_saturacion, dr ? " (no en pantalla directa)" : "");
+        r = menu_add("Gamma", true, false);
+        if (HIT) g_gamma = menu_step(g_gamma, d, 10, 50, 200), save = true;
+        MENU_VAL(r, "%d%%", g_gamma);
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s",
+                 "El formato que ve el juego cambia al arrancarlo otra vez. 2x y 3x se ven mejor pero pueden bajar los FPS.");
+        break;
+    }
+    case 3: /* Audio */
+        r = menu_add("Sonido", true, false);
+        if (HIT) sound_set_on(!sound_on());
+        MENU_VAL(r, "%s", sound_on() ? "encendido" : "apagado");
+        MENU_VAL(menu_add("Volumen", false, false), "con los botones de la Switch");
+        break;
+    case 4: /* Red */
+        MENU_VAL(menu_add("Tarjeta de red del Xbox", false, false), "pendiente");
+        MENU_VAL(menu_add("System Link", false, false), "pendiente");
+        MENU_VAL(menu_add("Insignia (en línea)", false, false), "pendiente");
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "XboxNX todavía no emula la red del Xbox.");
+        break;
+    default: /* Sistema */
+        r = menu_add("Idioma", true, false);
+        if (HIT) g_lang = d > 0 ? (g_lang >= 9 ? 1 : g_lang + 1) : (g_lang <= 1 ? 9 : g_lang - 1), save = true;
+        MENU_VAL(r, "%s", kernel_language_name(g_lang));
+        r = menu_add("Región", true, false);
+        if (HIT) {
+            static const unsigned o[4] = {0, 1, 2, 4};
+            int i = 0;
+            while (i < 3 && o[i] != g_region) i++;
+            g_region = o[(i + 4 + d) & 3];
+            save = true;
+        }
+        MENU_VAL(r, "%s", kernel_region_name(g_region));
+        MENU_VAL(menu_add("EEPROM", false, false), "%s", kernel_eeprom_info());
+        MENU_VAL(menu_add("Gráficos", false, false), "%s", gpu_info());
+        MENU_VAL(menu_add("Versión", false, false), "%s", APP_VER);
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "El idioma y la región los lee el juego al arrancar.");
+        break;
+    }
+    if (g_ui.menu_row >= g_ui.menu_n) {
+        g_ui.menu_row = g_ui.menu_n ? g_ui.menu_n - 1 : 0;
+    }
+    if (save) {
+        imagen_aplicar();
+        g_ui.wide = g_wide;
+        ajustes_guardar();
+    }
+#undef HIT
+#undef TOGGLE
+}
+
+static void menu_tab(int t)
+{
+    g_ui.menu_tab = (t + UI_MENU_TABS) % UI_MENU_TABS;
+    g_ui.menu_row = 0;
+    menu_build(0);
+}
+
+static void menu_input(u64 k, int tx, int ty)
+{
+    int t = -1, r = -1;
+    if (tx >= 0) {
+        if (!ui_menu_at(&g_ui, tx, ty, &t, &r)) {
+            menu_close();
+            return;
+        }
+        if (t >= 0) {
+            menu_tab(t);
+            return;
+        }
+        if (r >= 0) { /* el primer toque elige; el segundo la cambia */
+            if (r == g_ui.menu_row) {
+                k |= HidNpadButton_A;
+            }
+            g_ui.menu_row = r;
+        }
+    }
+    if (k & (HidNpadButton_B | HidNpadButton_Plus)) {
+        menu_close();
+        return;
+    }
+    if (k & (HidNpadButton_L | HidNpadButton_ZL)) {
+        menu_tab(g_ui.menu_tab - 1);
+    } else if (k & (HidNpadButton_R | HidNpadButton_ZR)) {
+        menu_tab(g_ui.menu_tab + 1);
+    } else if ((k & HidNpadButton_AnyDown) && g_ui.menu_row + 1 < g_ui.menu_n) {
+        g_ui.menu_row++;
+    } else if ((k & HidNpadButton_AnyUp) && g_ui.menu_row > 0) {
+        g_ui.menu_row--;
+    }
+    menu_build((k & HidNpadButton_A) ? 2 : (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0);
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -700,8 +1069,7 @@ int main(int argc, char **argv)
     }
     /* La pantalla de la app siempre es el framebuffer (lo que ya funcionaba);
      * el GPU dibuja el juego por dentro, sin ventana, y se copia a la RAM. */
-    framebufferCreate(&g_fb, nwindowGetDefault(), UI_W, UI_H, PIXEL_FORMAT_RGBA_8888, 2);
-    framebufferMakeLinear(&g_fb);
+    fb_open();
     if (probar) {
         if (gpu_init(NULL)) {
             gpu_log_line("activa");
@@ -724,6 +1092,8 @@ int main(int argc, char **argv)
         struct stat sv;
         if (stat("sdmc:/switch/XboxNX/sin_vulkan.txt", &sv) == 0) {
             vk_probe_skip("no probado (sin_vulkan.txt)");
+        } else if (gpu_vulkan()) {
+            vk_probe_skip("en uso (dibuja el juego)"); /* v0.20.0: ya se sabe que anda */
         } else if (stat(mark, &sv) == 0) {
             vk_probe_skip("no probado: la vez anterior la app se cerró probándolo (borra vulkan_probando.txt para volver a probar)");
         } else {
@@ -918,9 +1288,32 @@ int main(int argc, char **argv)
         case UI_RUN: {
             /* En la pantalla del Xbox los botones son del juego (L3 + R3
              * juntos vuelven al registro); en el registro, del emulador. */
-            if (g_ui.run_screen) {
+            if (g_ui.menu) { /* v0.20.0: el juego espera */
+                NcPadState none = {0};
+                nc_pad_set(0, &none);
+                if (k || tx >= 0) {
+                    menu_input(k, tx, ty);
+                    dirty = true;
+                }
+                if (g_ui.menu) {
+                    if (!dirty) {
+                        svcSleepThread(10000000ull);
+                    }
+                    break;
+                }
+                k = 0;
+            } else if (g_ui.run_screen) {
                 u64 held = padGetButtons(&pad);
                 NcPadState ps = {0};
+                if ((held & HidNpadButton_Minus) && (held & HidNpadButton_Plus) && g_run.state == RUN_ACTIVE) {
+                    g_ui.menu = true;
+                    g_ui.menu_row = 0;
+                    menu_build(0);
+                    nc_pad_set(0, &ps);
+                    k = 0;
+                    dirty = true;
+                    break;
+                }
                 if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
                     (tx >= 0 && ui_run_touch(&g_ui, tx, ty))) {
                     g_ui.run_screen = false;
@@ -1123,6 +1516,8 @@ int main(int argc, char **argv)
 
     /* etapa 5: los hilos que leen la RAM del Xbox terminan antes de liberarla
      * (si no, al salir con + uno de ellos leía memoria ya liberada: error) */
+    crash_step("devolver la ventana");
+    direct_off(); /* v0.20.0 */
     crash_step("parar la pantalla");
     ui_thread_stop();
     crash_step("parar el muestreo");
@@ -1159,7 +1554,7 @@ int main(int argc, char **argv)
         ui_card_free(&g_cards[i]);
     }
     crash_step("cerrar la pantalla");
-    framebufferClose(&g_fb);
+    fb_close();
     plExit();
     sampler_mark_clean(g_end_copy); /* la caja negra: esta vez salió bien (la SD sigue montada hasta después de main) */
     crash_step("después de main (libnx/Mesa al terminar)");
