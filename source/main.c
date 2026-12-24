@@ -1418,11 +1418,8 @@ int main(int argc, char **argv)
                 }
                 cap_held = cap_now;
                 if (cap_now) {
-                    nc_pad_set(0, &ps);
-                    k = 0;
-                    break;
-                }
-                if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
+                    /* el juego no los ve */
+                } else if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
                     (tx >= 0 && ui_run_touch(&g_ui, tx, ty))) {
                     g_ui.run_screen = false;
                     dirty = true;
