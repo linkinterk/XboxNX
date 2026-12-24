@@ -16,27 +16,42 @@
 static const struct {
     uint32_t va, pop;
     uint8_t was[6];
-} g_vigia[3] = {
+} g_vigia[4] = {
     {0xB8540u, 4, {0x8B, 0x0D, 0x00, 0x03, 0x4E, 0x00}},  /* object_delete(obj): mov ecx, [objects] */
     {0xB83B0u, 8, {0x8B, 0x0D, 0x00, 0x03, 0x4E, 0x00}},  /* borrar ya (obj, 1): igual */
     {0xB8460u, 8, {0x53, 0x55, 0x8B, 0x6C, 0x24, 0x0C}},  /* soltar su memoria (obj, 1): push ebx; push ebp; mov ebp, [esp+12] */
+    {0x137FE0u, 0, {0xB8, 0x48, 0x40, 0x00, 0x00, 0xE8}}, /* v0.22.8: cada paso del juego: mov eax, 0x4048 */
 };
 static unsigned g_vigia_lines, g_vigia_n;
 static uint32_t g_vigia_tick;
+/* v0.22.8: el tranvía de Cairo Station (01a) no lo borra ningún guion, así que
+ * no se borra nunca (la v0.22.3 solo lo cuidaba con velocidad distinta de 0: si
+ * lo borraban justo antes de arrancar, se iba igual). Y una caja negra: qué le
+ * pasa paso a paso, en vagon.txt. */
+#define H2_TRAM_TAG 0xE47B0306u
+static struct {
+    uint32_t h, hd, fl, zone, last_tick;
+    float pos, vel, xyz[3];
+    unsigned lines;
+} g_vagon;
+static struct { uint32_t tick, h, ret; uint8_t how, type; } g_vagon_del[16];
+static unsigned g_vagon_ndel;
 
 static bool vigia_install(Vm *vm)
 {
     g_vigia_lines = g_vigia_n = 0;
     g_vigia_tick = 0;
-    for (unsigned i = 0; i < 3; i++) {
+    g_vagon_ndel = 0;
+    memset(&g_vagon, 0, sizeof g_vagon);
+    for (unsigned i = 0; i < 4; i++) {
         uint8_t b[6];
         if (!vm_read(vm, g_vigia[i].va, b, 6) || memcmp(b, g_vigia[i].was, 6)) {
             return false;
         }
     }
-    for (unsigned i = 0; i < 3; i++) {
+    for (unsigned i = 0; i < 4; i++) {
         uint8_t b[6] = {0xCD, 0x3F, (uint8_t)(VIGIA_ORD + i), (uint8_t)((VIGIA_ORD + i) >> 8), 0x90, 0x90};
-        vm_write(vm, g_vigia[i].va, b, 6);
+        vm_write(vm, g_vigia[i].va, b, i == 3 ? 5 : 6);
     }
     return true;
 }
@@ -59,13 +74,109 @@ static FILE *vigia_file(void)
 #endif
 }
 
+static void vagon_line(const char *what)
+{
+    if (g_vagon.lines >= 400) {
+        return;
+    }
+#ifdef __SWITCH__
+    FILE *f = fopen("sdmc:/switch/XboxNX/vagon.txt", g_vagon.lines ? "a" : "w");
+#else
+    const char *n = getenv("XBOXNX_VAGON");
+    FILE *f = n ? fopen(n, g_vagon.lines ? "a" : "w") : NULL;
+#endif
+    if (f) {
+        fprintf(f, "paso %u %s: objeto %08X cabecera %08X marcas %08X zona %08X en %.2f %.2f %.2f · posición %.5f velocidad %.5f\n",
+                (unsigned)g_vagon.last_tick, what, (unsigned)g_vagon.h, (unsigned)g_vagon.hd, (unsigned)g_vagon.fl,
+                (unsigned)g_vagon.zone, (double)g_vagon.xyz[0], (double)g_vagon.xyz[1], (double)g_vagon.xyz[2],
+                (double)g_vagon.pos, (double)g_vagon.vel);
+        fclose(f);
+    }
+    g_vagon.lines++;
+}
+
+/* Al empezar cada paso del juego. */
+static void vagon_tick(const Vm *vm)
+{
+    uint32_t objs = vm_rd32(vm, H2_OBJECTS), tm = vm_rd32(vm, H2_TIME);
+    if (!objs || !tm) {
+        return;
+    }
+    uint32_t tab = vm_rd32(vm, objs + 0x44), tick = vm_rd32(vm, tm + 8);
+    if (!vm_host(vm, tab)) {
+        return;
+    }
+    if (!g_vagon.h) {
+        if (tick % 30u) {
+            return;
+        }
+        for (uint32_t k = 0; k < 0x800u; k++) {
+            uint32_t hd = vm_rd32(vm, tab + k * 12), p = vm_rd32(vm, tab + k * 12 + 8);
+            if ((hd & 0xFFFFu) && (hd >> 24) == 7u && vm_host(vm, p) && vm_rd32(vm, p) == H2_TRAM_TAG &&
+                vigia_f(vm, p + 0x3C) == 2.25f) {
+                g_vagon.h = hd << 16 | k;
+                break;
+            }
+        }
+        if (!g_vagon.h) {
+            return;
+        }
+        g_vagon.hd = 0;
+    }
+    uint32_t e = tab + (g_vagon.h & 0xFFFFu) * 12u, hd = vm_rd32(vm, e), p = vm_rd32(vm, e + 8);
+    uint32_t before = g_vagon.last_tick;
+    g_vagon.last_tick = tick;
+    if ((hd & 0xFFFFu) != g_vagon.h >> 16 || !vm_host(vm, p)) {
+        vagon_line("YA NO ESTÁ");
+#ifdef __SWITCH__
+        FILE *f = fopen("sdmc:/switch/XboxNX/vagon.txt", "a");
+#else
+        FILE *f = getenv("XBOXNX_VAGON") ? fopen(getenv("XBOXNX_VAGON"), "a") : NULL;
+#endif
+        if (f) {
+            fprintf(f, " su lugar tiene ahora %08X; últimos borrados del juego:", (unsigned)hd);
+            for (unsigned k = g_vagon_ndel > 16 ? g_vagon_ndel - 16 : 0; k < g_vagon_ndel; k++) {
+                fprintf(f, " %u:%08X/%u/%u de %X", (unsigned)g_vagon_del[k & 15].tick, (unsigned)g_vagon_del[k & 15].h,
+                        g_vagon_del[k & 15].type, g_vagon_del[k & 15].how, (unsigned)g_vagon_del[k & 15].ret);
+            }
+            fprintf(f, "\n");
+            fclose(f);
+        }
+        g_vagon.h = 0;
+        return;
+    }
+    float pos = vigia_f(vm, p + 0x140), vel = vigia_f(vm, p + 0x144);
+    uint32_t fl = vm_rd32(vm, p + 4), zone = vm_rd32(vm, p + 0x28);
+    bool first = !g_vagon.hd, back = tick + 1 < before;
+    bool ev = first || back || hd != g_vagon.hd || fl != g_vagon.fl || (vel != 0.0f) != (g_vagon.vel != 0.0f) ||
+              zone != g_vagon.zone || (vel != 0.0f && tick % 60u == 0);
+    g_vagon.hd = hd, g_vagon.fl = fl, g_vagon.zone = zone, g_vagon.pos = pos, g_vagon.vel = vel;
+    for (unsigned k = 0; k < 3; k++) {
+        g_vagon.xyz[k] = vigia_f(vm, p + 0x30 + k * 4);
+    }
+    if (ev) {
+        vagon_line(first ? "encontrado" : back ? "volvió atrás (guardado)" : "cambió");
+    }
+}
+
 static bool vigia_call(Cpu *c, unsigned i)
 {
+    if (i == 3) {
+        vagon_tick(c->vm);
+        c->r[R_EAX] = 0x4048u;
+        c->eip = g_vigia[3].va + 5;
+        return true;
+    }
     const Vm *vm = c->vm;
     uint32_t esp = c->r[R_ESP], ret = vm_rd32(vm, esp), h = vm_rd32(vm, esp + 4);
     uint32_t e = vm_rd32(vm, vm_rd32(vm, H2_OBJECTS) + 0x44) + (h & 0xFFFFu) * 12u;
     uint32_t hd = vm_rd32(vm, e), p = vm_rd32(vm, e + 8);
     bool keep = false;
+    g_vagon_del[g_vagon_ndel & 15].tick = vm_rd32(vm, vm_rd32(vm, H2_TIME) + 8);
+    g_vagon_del[g_vagon_ndel & 15].h = h;
+    g_vagon_del[g_vagon_ndel & 15].ret = ret;
+    g_vagon_del[g_vagon_ndel & 15].how = (uint8_t)i;
+    g_vagon_del[g_vagon_ndel++ & 15].type = (uint8_t)(hd >> 24);
     if ((h & 0xFFFFu) < 0x800u && (hd & 0xFFFFu) == h >> 16 && (hd >> 24) == 7u && vm_host(vm, p)) {
         float vel = vigia_f(vm, p + 0x144), rad = vigia_f(vm, p + 0x3C);
         uint32_t tick = vm_rd32(vm, vm_rd32(vm, H2_TIME) + 8);
@@ -76,9 +187,9 @@ static bool vigia_call(Cpu *c, unsigned i)
         }
         /* el tranvía: radio 2,25; más de 20 veces en un paso es que se está
          * cerrando el nivel: que siga */
-        keep = moving && rad == 2.25f && !(hd & 0x100000u) && ++g_vigia_n <= 20;
+        keep = (moving || vm_rd32(vm, p) == H2_TRAM_TAG) && rad == 2.25f && !(hd & 0x100000u) && ++g_vigia_n <= 20;
         FILE *f;
-        if (g_vigia_lines < 60 && (moving || i == 0) && (f = vigia_file())) {
+        if (g_vigia_lines < 60 && (moving || keep || i == 0) && (f = vigia_file())) {
             fprintf(f, "%s paso %u objeto %08X tag %08X marcas %02X radio %.2f en %.2f %.2f %.2f · posición %.5f velocidad %.5f%s\n",
                     i == 0 ? "borrar" : i == 1 ? "borrar ya" : "soltar", (unsigned)tick, (unsigned)h,
                     (unsigned)vm_rd32(vm, p), (unsigned)(hd >> 16 & 0xFF), (double)rad, (double)vigia_f(vm, p + 0x30),

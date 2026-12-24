@@ -150,6 +150,10 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.8: el tranvía de Cairo Station no se borra nunca (antes, solo en marcha), y
+una caja negra (`vagon.txt`) anota qué le pasa en cada paso del juego y los
+últimos borrados si desaparece. Sigue siendo un parche.
+
 v0.22.7 (Vulkan): los informes de visibilidad se escriben apenas la gráfica
 termina el cuadro. Halo 2 lee cada uno dos cuadros después y descarta el que no
 llegó: las luces de la prueba de la mirada y los destellos no brillaban.

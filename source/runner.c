@@ -212,7 +212,7 @@ static void io_log(Runner *r, unsigned ord, const KCall *kc, uint32_t ret, uint3
  * daría la llamada normal: la del final de lo ya ejecutado. */
 static bool kernel_fast(Cpu *c, unsigned ord)
 {
-    if (ord - VIGIA_ORD < 3u) {
+    if (ord - VIGIA_ORD < 4u) {
         return vigia_call(c, ord - VIGIA_ORD);
     }
     Runner *r = (Runner *)(void *)((char *)c - offsetof(Runner, cpu));
