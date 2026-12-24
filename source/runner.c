@@ -397,6 +397,11 @@ static void kernel_call(Runner *r)
     if (ord == 49) { /* HalReturnToFirmware */
         rec->real = true;
         read_launch(r);
+        if (r->has_launch && (strstr(r->launch_path, "dash.xbe") || strstr(r->launch_path, "dashupdate"))) {
+            finish(r, RUN_SYSTEM_STOP, "El juego quiso abrir el menú del Xbox para actualizarse o por la cuenta%s (%u)", "",
+                   vm_rd32(c->vm, esp + 4));
+            return;
+        }
         finish(r, RUN_SYSTEM_STOP, "El juego pidió volver al menú del Xbox (HalReturnToFirmware%s %u)", "",
                vm_rd32(c->vm, esp + 4));
         return;

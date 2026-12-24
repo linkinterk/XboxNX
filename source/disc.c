@@ -152,6 +152,26 @@ bool xdisc_open(XDisc *d, const char *path)
     return false;
 }
 
+bool xdisc_open_file(XDisc *d, const char *path, XDiscFile *out)
+{
+    memset(d, 0, sizeof(*d));
+    memset(out, 0, sizeof(*out));
+    d->fd = -1;
+    d->f = fopen(path, "rb");
+    if (!d->f) {
+        return false;
+    }
+    setvbuf(d->f, NULL, _IONBF, 0);
+    d->fd = fileno(d->f);
+    uint64_t n = file_size(d->f);
+    if (!n || n > 0x7FFFFFFFu) {
+        xdisc_close(d);
+        return false;
+    }
+    out->size = (uint32_t)n;
+    return true;
+}
+
 void xdisc_close(XDisc *d)
 {
     if (d->f) {

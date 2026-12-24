@@ -39,6 +39,8 @@ typedef struct XDiscFile {
 /* ¿Es el trozo 2 o posterior de una imagen partida? (no va en la biblioteca) */
 bool xdisc_is_tail_part(const char *name);
 bool xdisc_open(XDisc *d, const char *path);
+/* v0.20.3: un archivo suelto, leído como si fuera un disco con solo eso */
+bool xdisc_open_file(XDisc *d, const char *path, XDiscFile *out);
 void xdisc_close(XDisc *d);
 
 /* Busca "default.xbe" o "media\\x.bin" (cualquier barra, sin distinguir

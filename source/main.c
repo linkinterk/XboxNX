@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.2"
+#define APP_VER   "0.20.3"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -301,6 +301,13 @@ static void load_into_memory(void)
          * consola cambian la firma de las partidas, y las tuyas no se tocan */
         bool live = net_mode() == NET_LIVE && kernel_live_ready(HDD_ROOT);
         kio_set_media(&g_kernel, &g_game.disc, live ? HDD_ROOT "_live" : HDD_ROOT);
+        /* v0.20.3: Insignia pide el juego actualizado (Halo 2: 1.5); sin
+         * conexión sigue el del disco */
+        char upd[360];
+        game_use_update(&g_game, NULL);
+        if (live && kernel_title_update(HDD_ROOT, g_game.xbe.title_id, upd, sizeof(upd))) {
+            game_use_update(&g_game, upd);
+        }
         if (loader_load(&g_vm, &g_kernel, &g_game, &g_load)) {
             net_set_log("sdmc:/switch/XboxNX/red.txt");
             net_attach(&g_kernel);

@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.3
+
+- Insignia pide Halo 2 actualizado a la versión 1.5. Con la red en modo Insignia, XboxNX usa el ejecutable 1.5 que ya trae tu copia de h2nx (`switch/h2nx/game/default.xbe`): lo comprueba, lo copia a su carpeta y no cambia nada en h2nx ni en la imagen del disco. Sin Insignia se sigue usando el del disco.
+- El perfil de Halo 2 de h2nx se copia aunque falten las claves del juego.
+- Si un juego abre el menú del Xbox para actualizarse, ahora se dice en pantalla.
+- `red.txt` anota la versión del juego.
+
 ## 0.20.2
 
 - Insignia: la dirección de sus servidores se le pregunta a su DNS cada vez que arranca un juego, en vez de darla por sabida.

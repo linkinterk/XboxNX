@@ -28,6 +28,7 @@
 #include "kernel.h"
 #include "hw.h"
 #include "xc_crypto.h"
+#include "sha1.h"
 
 #define ST_BUFFER_OVERFLOW 0x80000005u
 #define ST_ACCESS_DENIED   0xC0000022u
@@ -1048,7 +1049,7 @@ static size_t keys_walk(const char *dir, int depth, unsigned *left, uint8_t *b, 
     return got;
 }
 
-static char g_live[128] = "se mira al arrancar un juego";
+static char g_live[200] = "se mira al arrancar un juego";
 static bool g_live_on;
 const char *kernel_live_info(void) { return g_live; }
 
@@ -1064,6 +1065,63 @@ bool kernel_live_ready(const char *hdd_root)
         snprintf(g_live, sizeof(g_live), "falta la EEPROM de tu consola");
     }
     return ok;
+}
+
+/* v0.20.3: Insignia pide la última actualización de cada juego. En el Xbox la
+ * baja el menú en línea (xonlinedash.xbe). La de Halo 2 (1.5) ya está en la
+ * tarjeta de quien tiene h2nx: su juego es ese ejecutable. Se copia una vez,
+ * comprobado byte a byte (SHA-256); en h2nx solo se lee. */
+static const struct { uint32_t title, size; uint8_t sha[32]; } k_upd[] = {
+#ifdef UPD_PRUEBA /* tests/live_test.c */
+    {0x4D530064u, 70000, {0x66, 0xBD, 0xFB, 0xD3, 0x32, 0xA0, 0x17, 0x5B, 0xED, 0x5B, 0xA9, 0x6B, 0xFE, 0xA8, 0xFE, 0x0F, 0x30, 0x3A, 0x33, 0x25, 0xDC, 0xCB, 0x2A, 0x6E, 0xEC, 0xDB, 0xA1, 0x29, 0x3C, 0x16, 0x0D, 0xBE}},
+#endif
+    {0x4D530064u, 4919296, {0x21, 0xB2, 0x07, 0xE7, 0xEF, 0xDA, 0xCA, 0xF6, 0x12, 0x4A, 0x08, 0x22, 0x83, 0x7F, 0x8B, 0xE5,
+                            0x70, 0x76, 0x6A, 0x42, 0x50, 0x50, 0x57, 0xF7, 0xFD, 0x2D, 0x2B, 0xA8, 0xF4, 0x09, 0xC4, 0xFD}},
+};
+
+static bool upd_good(const char *p, uint32_t title)
+{
+    struct stat s;
+    uint8_t h[32];
+    if (stat(p, &s) != 0) {
+        return false;
+    }
+    for (unsigned i = 0; i < sizeof(k_upd) / sizeof(k_upd[0]); i++) {
+        if (k_upd[i].title == title && s.st_size == (off_t)k_upd[i].size && sha256_file(p, h) && !memcmp(h, k_upd[i].sha, 32)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool kernel_title_update(const char *hdd_root, uint32_t title, char *out, size_t cap)
+{
+    static Kernel t; /* solo por hdd_root */
+    char nm[40], h2[300], from[340], tmp[340];
+    snprintf(t.hdd_root, sizeof(t.hdd_root), "%s", hdd_root);
+    snprintf(nm, sizeof(nm), "actualizacion_%08X.xbe", (unsigned)title);
+    eeprom_beside(&t, nm, out, cap);
+    if (upd_good(out, title)) {
+        return true;
+    }
+    if (!h2nx_dir(&t, h2, sizeof(h2))) {
+        return false;
+    }
+    snprintf(from, sizeof(from), "%s/game/default.xbe", h2);
+    snprintf(tmp, sizeof(tmp), "%.300s.tmp", out);
+    uint64_t left = 16u << 20;
+    if (!upd_good(from, title)) {
+        return false;
+    }
+    if (copy_file(from, tmp, &left) && upd_good(tmp, title)) {
+        remove(out);
+        if (rename(tmp, out) == 0) {
+            return true;
+        }
+    }
+    remove(tmp);
+    snprintf(out, cap, "%s", from); /* sin espacio para la copia: desde allá */
+    return true;
 }
 
 static bool eeprom_console_load(Kernel *k)
@@ -1265,9 +1323,11 @@ bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6])
     free(raw);
     free(in);
     bool id = g_eeprom_src == 2;
-    int prof = id && keys ? import_profiles(k, title) : 0;
-    snprintf(g_live, sizeof(g_live), "EEPROM %s · claves %s · cuenta %s%s", id ? "bien" : "falta", keys ? "bien" : "faltan",
-             acct ? "bien" : "falta", prof > 0 ? " · perfil copiado" : prof < 0 ? " · perfil sin copiar" : "");
+    /* sin claves aquí ni en h2nx, los dos firman con ceros: el perfil vale igual */
+    int prof = id ? import_profiles(k, title) : 0;
+    snprintf(g_live, sizeof(g_live), "EEPROM %s · claves %s · cuenta %s%s · juego versión %X", id ? "bien" : "falta", keys ? "bien" : "faltan",
+             acct ? "bien" : "falta", prof > 0 ? " · perfil copiado" : prof < 0 ? " · perfil sin copiar" : "",
+             cert ? (unsigned)vm_rd32(k->vm, cert + 0xAC) : 0u);
     return id;
 }
 
@@ -1444,13 +1504,14 @@ static uint64_t XeLoadSection(KCall *c)
     }
     fill(k, va, vsize, 0);
     uint32_t n = rsize < vsize ? rsize : vsize;
-    if (!k->disc) {
+    const XDisc *src = k->xbe_src ? k->xbe_src : k->disc;
+    if (!src) {
         return ST_DATA_ERROR;
     }
     XDiscFile xf = {k->xbe_sector, k->xbe_size, 0};
     for (uint32_t done = 0; done < n;) {
         uint32_t chunk = n - done < sizeof(g_buf) ? n - done : (uint32_t)sizeof(g_buf);
-        if (!xdisc_read(k->disc, &xf, raw + done, g_buf, chunk) || !vm_write(k->vm, va + done, g_buf, chunk)) {
+        if (!xdisc_read(src, &xf, raw + done, g_buf, chunk) || !vm_write(k->vm, va + done, g_buf, chunk)) {
             return ST_DATA_ERROR;
         }
         done += chunk;

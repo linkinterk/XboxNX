@@ -75,6 +75,73 @@ static void load_icon(Game *g)
     }
 }
 
+/* Las cabeceras de un XBE. */
+static int read_xbe(const XDisc *d, const XDiscFile *xf, XbeInfo *x, char *err, size_t cap)
+{
+    /* Primero 4 KiB para saber el tamaño de las cabeceras. */
+    uint8_t first[0x1000];
+    uint32_t len = xf->size < sizeof(first) ? xf->size : (uint32_t)sizeof(first);
+    if (!xdisc_read(d, xf, 0, first, len)) {
+        snprintf(err, cap, "No se pudo leer default.xbe");
+        return XBE_ERR_SHORT;
+    }
+    uint32_t hsize = len >= 0x10C ? (uint32_t)first[0x108] | ((uint32_t)first[0x109] << 8) |
+                                        ((uint32_t)first[0x10A] << 16) | ((uint32_t)first[0x10B] << 24)
+                                  : 0;
+    if (hsize < len || hsize > 16u * 1024 * 1024 || hsize > xf->size) {
+        hsize = len;
+    }
+    uint8_t *hdr = malloc(hsize ? hsize : 1);
+    if (!hdr) {
+        snprintf(err, cap, "Sin memoria");
+        return XBE_ERR_SHORT;
+    }
+    if (!xdisc_read(d, xf, 0, hdr, hsize)) {
+        free(hdr);
+        snprintf(err, cap, "No se pudieron leer las cabeceras del XBE");
+        return XBE_ERR_SHORT;
+    }
+    int rc = xbe_parse(hdr, hsize, x);
+    free(hdr);
+    if (rc != XBE_OK) {
+        snprintf(err, cap, "XBE invalido: %s", xbe_error(rc));
+    }
+    return rc;
+}
+
+const XDisc *game_xbe_src(const Game *g) { return g->upd ? &g->upd_file : &g->disc; }
+
+bool game_use_update(Game *g, const char *path)
+{
+    if (g->upd) {
+        xdisc_close(&g->upd_file);
+        g->xbe_file = g->base_file;
+        g->xbe = g->base_xbe;
+        g->upd = false;
+    }
+    if (!path || g->xbe_rc != XBE_OK) {
+        return !path;
+    }
+    static XbeInfo x;
+    XDisc d;
+    XDiscFile f;
+    char err[128];
+    if (!xdisc_open_file(&d, path, &f)) {
+        return false;
+    }
+    if (read_xbe(&d, &f, &x, err, sizeof(err)) != XBE_OK || x.title_id != g->xbe.title_id) {
+        xdisc_close(&d);
+        return false;
+    }
+    g->base_file = g->xbe_file;
+    g->base_xbe = g->xbe;
+    g->upd_file = d;
+    g->xbe_file = f;
+    g->xbe = x;
+    g->upd = true;
+    return true;
+}
+
 bool game_open(Game *g, const char *path)
 {
     memset(g, 0, sizeof(*g));
@@ -94,33 +161,8 @@ bool game_open(Game *g, const char *path)
     }
     g->xbe_found = true;
 
-    /* Primero 4 KiB para saber el tamaño de las cabeceras. */
-    uint8_t first[0x1000];
-    uint32_t len = g->xbe_file.size < sizeof(first) ? g->xbe_file.size : (uint32_t)sizeof(first);
-    if (!xdisc_read(&g->disc, &g->xbe_file, 0, first, len)) {
-        strcpy(g->error, "No se pudo leer default.xbe");
-        return false;
-    }
-    uint32_t hsize = len >= 0x10C ? (uint32_t)first[0x108] | ((uint32_t)first[0x109] << 8) |
-                                        ((uint32_t)first[0x10A] << 16) | ((uint32_t)first[0x10B] << 24)
-                                  : 0;
-    if (hsize < len || hsize > 16u * 1024 * 1024 || hsize > g->xbe_file.size) {
-        hsize = len;
-    }
-    uint8_t *hdr = malloc(hsize);
-    if (!hdr) {
-        strcpy(g->error, "Sin memoria");
-        return false;
-    }
-    if (!xdisc_read(&g->disc, &g->xbe_file, 0, hdr, hsize)) {
-        free(hdr);
-        strcpy(g->error, "No se pudieron leer las cabeceras del XBE");
-        return false;
-    }
-    g->xbe_rc = xbe_parse(hdr, hsize, &g->xbe);
-    free(hdr);
+    g->xbe_rc = read_xbe(&g->disc, &g->xbe_file, &g->xbe, g->error, sizeof(g->error));
     if (g->xbe_rc != XBE_OK) {
-        snprintf(g->error, sizeof(g->error), "XBE invalido: %s", xbe_error(g->xbe_rc));
         return false;
     }
     count_thunks(g);
@@ -131,6 +173,10 @@ bool game_open(Game *g, const char *path)
 void game_close(Game *g)
 {
     ximage_free(&g->icon);
+    if (g->upd) {
+        xdisc_close(&g->upd_file);
+        g->upd = false;
+    }
     xdisc_close(&g->disc);
 }
 

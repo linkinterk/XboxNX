@@ -117,6 +117,34 @@ int main(int argc, char **argv)
            r.sections_loaded, r.sections_total, r.sha_ok, r.sha_bad, r.nimports, r.n_impl, r.n_data, r.n_todo,
            r.ram_used_kb);
     vm_free(&vm);
+    if (!bad) {
+        /* v0.20.3: el ejecutable de una actualización, con D: en el disco */
+        static uint8_t x[1u << 20];
+        uint32_t n = g.xbe_file.size, v0 = g.xbe.version;
+        CHECK(n <= sizeof(x) && xdisc_read(&g.disc, &g.xbe_file, 0, x, n));
+        uint32_t cert = *(uint32_t *)(void *)(x + 0x118) - g.xbe.base, raw = g.xbe.sections[2].raw_off;
+        x[cert + 0xAC] = 0x03, x[cert + 0xAD] = 0x08;
+        x[raw] = 0x5C;
+        const char *up = "build-test/upd.xbe";
+        FILE *f = fopen(up, "wb");
+        CHECK(f && fwrite(x, 1, n, f) == n && fclose(f) == 0);
+        CHECK(game_use_update(&g, up) && g.xbe.version == 0x803 && game_xbe_src(&g) != &g.disc);
+        CHECK(game_use_update(&g, up) && g.base_xbe.version == v0); /* dos veces: la base sigue siendo la del disco */
+        CHECK(vm_init(&vm) && kernel_init(&k, &vm));
+        kio_set_media(&k, &g.disc, "build-test/hdd");
+        CHECK(loader_load(&vm, &k, &g, &r) && r.sha_ok == 2);
+        CHECK(vm_rd32(&vm, vm_rd32(&vm, 0x10118) + 0xAC) == 0x803);
+        KCall c = {.k = &k, .vm = &vm};
+        c.a[0] = 0x10000 + 0x400 + 2 * 56;
+        CHECK(k.impl[327] && k.impl[327](&c) == 0); /* XeLoadSection: también del archivo */
+        CHECK(*vm_host(&vm, g.xbe.sections[2].va) == 0x5C);
+        vm_free(&vm);
+        x[cert + 8] ^= 1; /* otro juego: no */
+        f = fopen(up, "wb");
+        CHECK(f && fwrite(x, 1, n, f) == n && fclose(f) == 0);
+        CHECK(!game_use_update(&g, up) && !g.upd && g.xbe.version == v0 && game_xbe_src(&g) == &g.disc);
+        CHECK(!game_use_update(&g, "build-test/no-hay.xbe") && game_use_update(&g, NULL));
+    }
     game_close(&g);
     printf(g_fail ? "%d fallos\n" : "todo bien\n", g_fail);
     return g_fail ? 1 : 0;

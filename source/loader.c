@@ -58,7 +58,7 @@ bool loader_load(Vm *vm, Kernel *k, const Game *g, LoadReport *r)
 
     /* cabeceras en la base */
     uint8_t *hdr = malloc(hdr_size);
-    if (!hdr || !vm_alloc_at(vm, base, hdr_size) || !xdisc_read(&g->disc, &g->xbe_file, 0, hdr, hdr_size) ||
+    if (!hdr || !vm_alloc_at(vm, base, hdr_size) || !xdisc_read(game_xbe_src(g), &g->xbe_file, 0, hdr, hdr_size) ||
         !vm_write(vm, base, hdr, hdr_size)) {
         free(hdr);
         fail(r, "No se pudieron cargar las cabeceras", NULL);
@@ -90,7 +90,7 @@ bool loader_load(Vm *vm, Kernel *k, const Game *g, LoadReport *r)
             return false;
         }
         uint8_t *data = s->raw_size ? malloc(s->raw_size) : NULL;
-        if (s->raw_size && (!data || !xdisc_read(&g->disc, &g->xbe_file, s->raw_off, data, s->raw_size))) {
+        if (s->raw_size && (!data || !xdisc_read(game_xbe_src(g), &g->xbe_file, s->raw_off, data, s->raw_size))) {
             free(data);
             free(hdr);
             r->sec_state[i] = SEC_FAILED;
@@ -171,6 +171,7 @@ bool loader_load(Vm *vm, Kernel *k, const Game *g, LoadReport *r)
     k->xbe_base = base;
     k->xbe_sector = g->xbe_file.sector;
     k->xbe_size = g->xbe_file.size;
+    k->xbe_src = game_xbe_src(g);
     kernel_title_loaded(k, "\\Device\\CdRom0\\default.xbe");
     vm_read(vm, x->entry, r->entry_bytes, sizeof(r->entry_bytes));
     r->ram_used_kb = vm->pages_used * (VM_PAGE / 1024);
