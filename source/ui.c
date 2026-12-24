@@ -991,6 +991,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             fprintf(f, "XboxNX v%s · resumen (cada ~30 s: promedios de esos 30 s)\n", s->version ? s->version : "?");
             fprintf(f, "GPU: %s · Vulkan: %s\n", gpu_info(), vk_probe_info()); /* v0.18.93 */
             fprintf(f, "EEPROM: %s\n", kernel_eeprom_info());                  /* v0.20.0 */
+            fprintf(f, "Relojes: %s\n", clocks_info()); /* v0.22.9 */
             fprintf(f, "Pantalla directa: %s\n", gpu_direct_live() ? "sí" : gpu_direct_ready() ? "lista, todavía no" : "no");
         }
         started = true;
@@ -1061,6 +1062,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             static unsigned p_ru, p_rk;
             unsigned ru = RDELTA(sw_pk_reused(), p_ru), rk = RDELTA(gs->vk_reused, p_rk);
             p_ru = sw_pk_reused(), p_rk = gs->vk_reused;
+            fprintf(f, "Relojes: %s\n", clocks_info()); /* v0.22.9 */
             fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);

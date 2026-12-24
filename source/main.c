@@ -36,7 +36,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.22.8"
+#define APP_VER   "0.22.9"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1243,6 +1243,7 @@ int main(int argc, char **argv)
     bool dirty = true;
 
     while (appletMainLoop()) {
+        clocks_hold(); /* v0.22.9 */
         padUpdate(&pad);
         u64 k = padGetButtonsDown(&pad);
         bool playing = g_ui.screen == UI_RUN && g_ui.run_screen;

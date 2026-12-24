@@ -175,6 +175,17 @@ int main(int argc, char **argv)
             i = j - 1;
             continue;
         }
+        if (bulk && !getenv("SIN_TRAMOS") && ((m >= 0x0260 && m < 0x0300) || (m >= 0x0A20 && m < 0x0C00) || (m >= 0x1720 && m < 0x1760))) {
+            /* v0.22.9: los paquetes de estado y constantes, como hw.c */
+            unsigned k = 0;
+            while (k < 32 && i + k < n && rec[i + k].m == m + 4 * k && (rec[i + k].m >> 8) == (m >> 8)) {
+                bw[k] = rec[i + k].v;
+                k++;
+            }
+            sw_method_run(m, bw, k);
+            i += k - 1;
+            continue;
+        }
         switch (m) {
         case 0x0194: color_base = rec[i].base; break;
         case 0x1D90: clear_value = v; break;

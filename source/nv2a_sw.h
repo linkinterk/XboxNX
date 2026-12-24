@@ -47,6 +47,7 @@ typedef struct SwStats {
 
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma);
 /* Un método de Kelvin con su valor. */
+void sw_method_run(uint32_t m, const uint32_t *w, unsigned n); /* v0.22.9 */
 void sw_method(uint32_t m, uint32_t v);
 /* v0.18.92: un tramo de ARRAY_ELEMENT16 o de INLINE_ARRAY de una vez. */
 void sw_array_elements16(const uint32_t *w, unsigned n);

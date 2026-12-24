@@ -150,6 +150,11 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.9 (velocidad): los relojes de la Switch se vigilan cada segundo (antes se
+pedían solo al abrir, y al suspender o cambiar de modo el sistema los bajaba) y
+salen en resumen.txt; los paquetes de estado y de constantes del push buffer van
+de una vez en lugar de palabra por palabra.
+
 v0.22.8: el tranvía de Cairo Station no se borra nunca (antes, solo en marcha), y
 una caja negra (`vagon.txt`) anota qué le pasa en cada paso del juego y los
 últimos borrados si desaparece. Sigue siendo un parche.

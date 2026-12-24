@@ -1564,6 +1564,48 @@ static void hw_tests(void)
         hw_mmio(&k, NV + 0x400100u, 4, true, &v);       /* PGRAPH_INTR: atendida */
         CHECK(hw_stats()->pb_stall == 0);
         k.irq_kick = 0;
+        { /* v0.22.9: los paquetes de estado van enteros: tiene que quedar lo
+           * mismo que palabra por palabra (un paquete por cada una) */
+            static const uint16_t rg[][2] = {{0x0260, 0x0300}, {0x0300, 0x0400}, {0x0A20, 0x0A30}, {0x0A60, 0x0AE0}, {0x0B00, 0x0B80},
+                                             {0x0B80, 0x0C00}, {0x0B80, 0x0C00}, {0x0B80, 0x0C00}, {0x1720, 0x1760}, {0x1E20, 0x1E60}};
+            size_t ss = sw_state_size();
+            uint8_t *s0 = malloc(ss), *sa = malloc(ss), *sb = malloc(ss);
+            uint32_t *q = (uint32_t *)(void *)(vm.ram + 0x100000), *q2 = (uint32_t *)(void *)(vm.ram + 0x140000), na = 0, nb = 0, rnd = 12345;
+            for (int i = 0; i < 3000; i++) {
+#define RND() (rnd = rnd * 1103515245u + 12345u, rnd >> 8)
+                unsigned g = RND() % 10, len = (rg[g][1] - rg[g][0]) / 4u;
+                unsigned at = RND() % len, cnt = 1 + RND() % (len - at);
+                if (i % 7 == 0) { /* el lugar de las constantes o del programa */
+                    uint32_t where = RND() % 200, mm = i % 2 ? 0x1EA4 : 0x1E9C;
+                    q[na++] = (1u << 18) | mm, q[na++] = where;
+                    q2[nb++] = (1u << 18) | mm, q2[nb++] = where;
+                }
+                q[na++] = cnt << 18 | (rg[g][0] + at * 4);
+                for (unsigned c = 0; c < cnt; c++) {
+                    uint32_t val = RND();
+                    q[na++] = val;
+                    q2[nb++] = (1u << 18) | (rg[g][0] + (at + c) * 4);
+                    q2[nb++] = val;
+                }
+            }
+            CHECK(na < 0x10000 * 3 && nb < 0x100000);
+            hw_pfifo_hold(true), hw_pfifo_hold(false);
+            sw_state_get(s0);
+            for (int t = 0; t < 2; t++) {
+                sw_state_set(s0);
+                v = t ? 0x140000 : 0x100000;
+                hw_mmio(&k, NV + 0x800040u, 4, true, &v);
+                hw_mmio(&k, NV + 0x800044u, 4, true, &v);
+                v += 4 * (t ? nb : na);
+                hw_mmio(&k, NV + 0x800040u, 4, true, &v);
+                hw_pfifo_hold(true), hw_pfifo_hold(false);
+                sw_state_get(t ? sb : sa);
+            }
+            CHECK(!memcmp(sa, sb, ss) && memcmp(sa, s0, ss));
+            sw_state_set(s0);
+            printf("  paquetes de estado enteros: %u palabras, igual que de a una\n", na);
+            free(s0), free(sa), free(sb);
+        }
     }
 }
 

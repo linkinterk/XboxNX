@@ -2482,6 +2482,34 @@ static void set_attr(unsigned a, unsigned comp, float v, bool emit)
 
 static void sw_method_(uint32_t m, uint32_t v);
 
+/* v0.22.9: n palabras seguidas de un paquete (método m, m + 4...), de una vez.
+ * Las constantes de los vertex programs son un tercio de lo que no son
+ * índices: directo a su lugar. */
+void sw_method_run(uint32_t m, const uint32_t *w, unsigned n)
+{
+    if (!S.ram) {
+        return;
+    }
+    ZONE_SET(Z_METH);
+    unsigned i = 0;
+    if (m >= 0x0B80 && m + 4 * n <= 0x0C00) {
+        while (i < n && S.cword) {
+            sw_method_(m + 4 * i, w[i]);
+            i++;
+        }
+        unsigned k = (n - i) / 4;
+        if (k && S.cload + k <= 192) {
+            memcpy(&S.consts[S.cload * 4], w + i, (size_t)k * 16);
+            S.cload += k;
+            i += k * 4;
+        }
+    }
+    for (; i < n; i++) {
+        sw_method_(m + 4 * i, w[i]);
+    }
+    ZONE_END();
+}
+
 void sw_method(uint32_t m, uint32_t v)
 {
     ZONE_SET(Z_METH);

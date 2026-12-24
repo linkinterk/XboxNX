@@ -1033,6 +1033,21 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
     return PB_GO;
 }
 
+/* v0.22.9: métodos de Kelvin que aquí no le importan a nadie más que a
+ * sw_method (estado del dibujo, combiners, programas y constantes, direcciones
+ * de los vértices): un paquete entero de ellos va de una vez. */
+static bool pb_plain(uint32_t m, uint32_t n)
+{
+    static const uint16_t r[][2] = {{0x0260, 0x0400}, {0x09C0, 0x09CC}, {0x0A20, 0x0C00}, {0x1720, 0x1760}, {0x1E20, 0x1E60}};
+    uint32_t e = m + 4 * n;
+    for (unsigned i = 0; i < sizeof r / sizeof r[0]; i++) {
+        if (m >= r[i][0] && e <= r[i][1]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Recorre el push buffer de GET a PUT (o hasta tener que esperar). */
 static void pb_run_(Kernel *k);
 
@@ -1101,6 +1116,18 @@ static void pb_run_(Kernel *k)
                 budget += n - 1;
                 continue;
             }
+        }
+        if (g_hw.left && !g_hw.noninc && put > get && g_hw.obj_class[g_hw.subch] == 0x97 && g_cap.state != 2 &&
+            g_hw.st.after_n >= 8 && (put - get) / 4 >= g_hw.left && get + 4 * g_hw.left <= limit &&
+            ((base + get) & (VM_RAM_SIZE - 1)) + 4 * g_hw.left <= VM_RAM_SIZE && pb_plain(g_hw.method, g_hw.left)) {
+            uint32_t n = g_hw.left;
+            sw_method_run(g_hw.method, w, n);
+            get += 4 * n;
+            g_hw.method += 4 * n;
+            g_hw.left = 0;
+            g_hw.st.pb_words += n;
+            budget += n - 1;
+            continue;
         }
         if (g_hw.left) { /* datos del paquete */
             int r = pb_method(k, g_hw.subch, g_hw.method, *w);

@@ -9,6 +9,8 @@
 /* Sube CPU a 1785 MHz, memoria a 1600 MHz y GPU a lo de los juegos. */
 void clocks_raise(void);
 /* Los deja como estaban al abrir la app. */
+/* v0.22.9: mirarlos y volverlos a subir si el sistema los bajó (a lo sumo una vez por segundo). */
+void clocks_hold(void);
 void clocks_restore(void);
 /* "CPU 1785 MHz · memoria 1600 MHz · GPU 460 MHz" (para la pantalla) */
 const char *clocks_info(void);

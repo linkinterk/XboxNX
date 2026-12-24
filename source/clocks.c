@@ -13,6 +13,7 @@
 #include "clocks.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -42,7 +43,7 @@ static bool is_mariko(void)
 
 static u32 g_orig[3];   /* cpu, memoria, gpu (0: no se pudo leer) */
 static bool g_raised;
-static char g_info[96] = "relojes: sin cambiar";
+static char g_info[160] = "relojes: sin cambiar";
 
 static const PcvModuleId k_mod[3] = {PcvModuleId_CpuBus, PcvModuleId_EMC, PcvModuleId_GPU};
 
@@ -97,6 +98,62 @@ void clocks_raise(void)
     clkrstExit();
 }
 
+/* v0.22.9: el sistema pone otra vez los suyos al suspender, al entrar o salir de
+ * la base o si otra cosa los cambia, y antes solo se pedían al abrir: el juego
+ * seguía a 1020 MHz (casi la mitad) sin que se notara. Se miran cada segundo.
+ * Si algo los baja a cada rato (un perfil de sys-clk), se dejan como quiere. */
+void clocks_hold(void)
+{
+    static u64 last;
+    static unsigned lows[3], total, seen_low;
+    static bool give_up[3];
+    u64 now = armTicksToNs(armGetSystemTick());
+    if (!g_raised || now - last < 1000000000ull) {
+        return;
+    }
+    last = now;
+    if (R_FAILED(clkrstInitialize())) {
+        return;
+    }
+    static int mariko = -1;
+    if (mariko < 0) {
+        mariko = is_mariko();
+    }
+    bool dock = appletGetOperationMode() == AppletOperationMode_Console;
+    u32 gpu = mariko ? (dock ? GPU_MARIKO_DOCK_HZ : GPU_MARIKO_HAND_HZ) : (dock ? GPU_DOCK_HZ : GPU_HAND_HZ);
+    const u32 want[3] = {mariko ? CPU_MARIKO_HZ : CPU_HZ, MEM_HZ, gpu};
+    u32 hz[3];
+    for (int i = 0; i < 3; i++) {
+        hz[i] = get_hz(k_mod[i]);
+        if (!hz[i] || hz[i] + 20000000u >= want[i]) { /* el sistema redondea un poco */
+            lows[i] = 0;
+            continue;
+        }
+        if (!i && (!seen_low || hz[0] / 1000000u < seen_low)) {
+            seen_low = hz[0] / 1000000u;
+        }
+        if (give_up[i]) {
+            continue;
+        }
+        if (++lows[i] > 10) {
+            give_up[i] = true;
+            continue;
+        }
+        set_hz(k_mod[i], want[i]);
+        total++;
+    }
+    snprintf(g_info, sizeof(g_info), "CPU %u MHz · memoria %u MHz · GPU %u MHz%s", (unsigned)(hz[0] / 1000000),
+             (unsigned)(hz[1] / 1000000), (unsigned)(hz[2] / 1000000), dock ? " · en la base" : "");
+    if (total) {
+        size_t o = strlen(g_info);
+        snprintf(g_info + o, sizeof(g_info) - o, " (vueltos a subir %u veces%s", total,
+                 give_up[0] || give_up[1] || give_up[2] ? ", algo los baja siempre" : "");
+        o = strlen(g_info);
+        snprintf(g_info + o, sizeof(g_info) - o, seen_low ? "; CPU vista a %u)" : ")", seen_low);
+    }
+    clkrstExit();
+}
+
 void clocks_restore(void)
 {
     if (!g_raised || R_FAILED(clkrstInitialize())) {
@@ -115,6 +172,7 @@ const char *clocks_info(void) { return g_info; }
 
 void clocks_raise(void) {}
 void clocks_restore(void) {}
+void clocks_hold(void) {}
 const char *clocks_info(void) { return "relojes: PC"; }
 
 #endif
