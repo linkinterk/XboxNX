@@ -900,7 +900,7 @@ static int import_profiles(Kernel *k, uint32_t title)
     return n;
 }
 
-static char g_hint[400];
+static char g_hint[400], g_vars[200];
 static size_t keys_walk(const char *dir, int depth, unsigned *left, uint8_t *b, size_t cap);
 static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_t cap)
 {
@@ -914,6 +914,9 @@ static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_
         return 0;
     }
     size_t l;
+    if (what == LIVE_KEYS) {
+        g_vars[0] = 0;
+    }
     DIR *d = opendir(h2);
     struct dirent *e;
     while (d && !n && (e = readdir(d))) { /* las rutas de su env.txt */
@@ -926,6 +929,10 @@ static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_
         char line[400];
         while (f && !n && fgets(line, sizeof(line), f)) {
             char *v = line + strspn(line, " \t");
+            if (what == LIVE_KEYS && !strncmp(v, "RECOMP_", 7)) { /* qué opciones usa: el nombre, no el valor */
+                size_t o = strlen(g_vars);
+                snprintf(g_vars + o, sizeof(g_vars) - o, "%s%.*s", o ? ", " : "", (int)strcspn(v, "= \t\r\n"), v);
+            }
             if (strncmp(v, var[what], strlen(var[what]))) {
                 continue;
             }
@@ -956,6 +963,9 @@ static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_
         n = keys_walk(h2, 3, &left, b, cap);
         if (n) {
             g_hint[0] = 0;
+        } else if (g_vars[0]) {
+            l = strlen(g_hint);
+            snprintf(g_hint + l, sizeof(g_hint) - l, " · opciones: %s", g_vars);
         }
     }
     return n;
@@ -1002,7 +1012,6 @@ static size_t live_find(Kernel *k, int what, uint32_t title, uint8_t *b, size_t 
 /* v0.20.1: las claves con cualquier nombre: un archivo de justo 288 bytes en la
  * carpeta de h2nx (fuera de los datos del juego). Si no aparece, los nombres
  * de los archivos pequeños, para red.txt. */
-static char g_hint[400];
 const char *kernel_live_hint(void) { return g_hint; }
 
 static size_t keys_walk(const char *dir, int depth, unsigned *left, uint8_t *b, size_t cap)

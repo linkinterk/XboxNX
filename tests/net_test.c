@@ -199,6 +199,22 @@ int main(void)
     memcpy(f + 22, N.mac, 6), put32(f + 28, 0x0A112235u), memset(f + 32, 0, 6), put32(f + 38, ROUTER_IP);
     tx(f, 42);
     CHECK(rx(g, 200) == 42 && get16(g + 20) == 2 && !memcmp(g + 22, g_rmac, 6), "ARP");
+    /* la dirección que trae una respuesta del DNS: con alias delante, sin nada y cortada */
+    {
+        static const uint8_t an[] = {1, 2, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0, 2, 'a', 's', 1, 'x', 0, 0, 1, 0, 1,
+                                     0xC0, 12, 0, 5, 0, 1, 0, 0, 1, 0, 0, 4, 1, 'y', 0xC0, 15,
+                                     0xC0, 34, 0, 1, 0, 1, 0, 0, 1, 0, 0, 4, 9, 8, 7, 6};
+        CHECK(dns_answer(an, sizeof(an)) == 0x09080706u, "respuesta %08X", dns_answer(an, sizeof(an)));
+        for (int i = 0; i < (int)sizeof(an); i++) {
+            uint8_t *c = malloc((size_t)i + 1);
+            memcpy(c, an, (size_t)i);
+            CHECK(dns_answer(c, i) == 0, "cortada en %d", i);
+            free(c);
+        }
+    }
+    /* si el DNS de Insignia dio otra dirección, esa es la que recibe el juego */
+    usleep(60000); /* que la prueba del arranque termine */
+    g_live_ip[1] = 0x09080706u;
     /* los nombres de Insignia, contestados aquí, como si fuera el DNS que se preguntó */
     {
         static const uint8_t qn[] = {0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'T', 'G', 'S', 8, 'x', 'b', 'o', 'x', 'l', 'i', 'v', 'e',
@@ -209,7 +225,11 @@ int main(void)
         tx(f, ipf(f, 0x01010101u, 17, u, 8 + (int)sizeof(qn)));
         n = rx(g, 300);
         CHECK(n == 42 + (int)sizeof(qn) + 16 && get32(g + 26) == 0x01010101u && get16(g + 36) == 1256 && get16(g + 42) == 0x1234 &&
-                  get32(g + n - 4) == DNS1 && !memcmp(g + 54, qn + 12, sizeof(qn) - 12), "DNS de respaldo (%d)", n);
+                  get32(g + n - 4) == 0x09080706u && !memcmp(g + 54, qn + 12, sizeof(qn) - 12), "DNS de respaldo (%d)", n);
+        g_live_ip[1] = 0; /* no contestó: la dirección de la guía */
+        tx(f, ipf(f, 0x01010101u, 17, u, 8 + (int)sizeof(qn)));
+        n = rx(g, 300);
+        CHECK(n > 0 && get32(g + n - 4) == DNS1, "DNS sin prueba (%d)", n);
         memcpy(u + 21, "ZZZ", 3), u[9] = 0x77; /* otro nombre: a quien toque; no se inventa */
         tx(f, ipf(f, 0x01010101u, 17, u, 8 + (int)sizeof(qn)));
         n = rx(g, 1200);

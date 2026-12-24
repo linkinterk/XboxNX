@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.2
+
+- Insignia: la dirección de sus servidores se le pregunta a su DNS cada vez que arranca un juego, en vez de darla por sabida.
+- Insignia: los pedidos de entrada salen por un puerto libre, como los de la prueba de conexión (que sí recibe respuesta). Solo la puerta de Xbox Live (3074) conserva el suyo.
+- `red.txt` anota las direcciones que da el DNS, los errores al recibir y qué opciones usa h2nx (solo los nombres, nunca los valores).
+
 ## 0.20.1
 
 - Insignia: XboxNX contesta él mismo los tres nombres con los que empieza Xbox Live. Así funciona también con proveedores de Internet que bloquean el DNS de Insignia.

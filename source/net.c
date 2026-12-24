@@ -143,7 +143,7 @@ static void __attribute__((format(printf, 1, 2))) nlog(const char *fmt, ...)
     if (!N.log[0]) {
         return;
     }
-    char b[300];
+    char b[560];
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
@@ -773,7 +773,10 @@ static int udp_for(uint16_t port)
         nlog("Internet: no hay más sockets UDP (error %d)", errno);
         return -1;
     }
-    struct sockaddr_in a = addr_of(INADDR_ANY, port);
+    /* v0.20.2: solo la puerta de Xbox Live (3074) sale por su mismo puerto; los
+     * demás (preguntas al DNS y a la entrada), por uno libre, como hace la
+     * prueba del arranque, que sí recibe sus respuestas. */
+    struct sockaddr_in a = addr_of(INADDR_ANY, port == 3074 || NET_PRUEBA ? port : 0);
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0) { /* el mismo puerto; si no, cualquiera */
         a.sin_port = 0;
         if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0) {
@@ -814,12 +817,52 @@ static bool dns_name(const uint8_t *q, int n, char *o, size_t cap)
  * los servidores viejos de Microsoft. Los tres nombres con los que empieza
  * Xbox Live van todos al mismo servidor de Insignia (así lo configura su guía
  * en PiHole y dnsmasq): los contesta el enrutador, sin preguntar fuera. */
-static bool dns_known(const char *nm)
+#define NLIVE 3
+static const char *const k_live[NLIVE] = {"as.xboxlive.com", "tgs.xboxlive.com", "macs.xboxlive.com"};
+/* v0.20.2: la dirección que da hoy el DNS de Insignia (la prueba del arranque
+ * la pregunta); mientras no conteste, la de su guía */
+static uint32_t g_live_ip[NLIVE];
+
+static int dns_known(const char *nm)
 {
-    return !strcmp(nm, "as.xboxlive.com") || !strcmp(nm, "tgs.xboxlive.com") || !strcmp(nm, "macs.xboxlive.com");
+    for (int i = 0; i < NLIVE; i++) {
+        if (!strcmp(nm, k_live[i])) {
+            return i;
+        }
+    }
+    return -1;
 }
 
-static bool dns_local(uint16_t port, uint32_t asked, const uint8_t *q, int n)
+/* La primera dirección (tipo A) de una respuesta del DNS; 0 si no trae */
+static uint32_t dns_answer(const uint8_t *r, int n)
+{
+    if (n < 12) {
+        return 0;
+    }
+    int i = 12, nq = get16(r + 4), na = get16(r + 6);
+    for (int k = 0; k < nq + na; k++) {
+        while (i < n && r[i] && r[i] < 0xC0) {
+            i += r[i] + 1;
+        }
+        i += i < n && r[i] ? 2 : 1;
+        if (k < nq) {
+            i += 4;
+            continue;
+        }
+        if (i + 10 > n) {
+            return 0;
+        }
+        int t = get16(r + i), l = get16(r + i + 8);
+        i += 10;
+        if (t == 1 && l == 4 && i + 4 <= n) {
+            return get32(r + i);
+        }
+        i += l;
+    }
+    return 0;
+}
+
+static bool dns_local(uint16_t port, uint32_t asked, const uint8_t *q, int n, uint32_t ip)
 {
     int e = 12; /* solo la pregunta, sin lo que siga */
     while (e < n && q[e]) {
@@ -833,7 +876,7 @@ static bool dns_local(uint16_t port, uint32_t asked, const uint8_t *q, int n)
     uint8_t *r = b + 8, *a = r + e;
     memcpy(r, q, (size_t)e);
     put16(r + 2, 0x8180), put16(r + 4, 1), put16(r + 6, 1), put16(r + 8, 0), put16(r + 10, 0);
-    put16(a, 0xC00C), put16(a + 2, 1), put16(a + 4, 1), put32(a + 6, 300), put16(a + 10, 4), put32(a + 12, DNS1);
+    put16(a, 0xC00C), put16(a + 2, 1), put16(a + 4, 1), put32(a + 6, 300), put16(a + 10, 4), put32(a + 12, ip);
     put16(b, 53), put16(b + 2, port), put16(b + 4, 8 + (uint32_t)e + 16), put16(b + 6, 0);
     send_ip(asked, g_cip, 17, b, 8 + e + 16);
     return true;
@@ -1138,7 +1181,8 @@ static void ip_out(uint32_t src, uint32_t dst, uint8_t proto, const uint8_t *p, 
             static const char tail[] = "xboxlive.com";
             size_t l = strlen(nm), tl = sizeof(tail) - 1;
             nlog("Internet: busca %s", nm);
-            if (dns_known(nm) && dns_local(sp, dst, p + 8, len)) {
+            int kn = dns_known(nm);
+            if (kn >= 0 && dns_local(sp, dst, p + 8, len, g_live_ip[kn] ? g_live_ip[kn] : DNS1)) {
                 return;
             }
             if (dst != DNS1 && l >= tl && !strcmp(nm + l - tl, tail)) {
@@ -1172,6 +1216,10 @@ static void udp_recv(int i)
         socklen_t l = sizeof(a);
         ssize_t n = recvfrom(g_udp[i].s, b + 8, sizeof(b) - 8, 0, (struct sockaddr *)&a, &l);
         if (n < 0) {
+            static int bad;
+            if (errno != EAGAIN && errno != EWOULDBLOCK && bad++ < 5) {
+                nlog("Internet: no se pudo recibir en el puerto %u (error %d)", g_udp[i].port, errno);
+            }
             return;
         }
         uint32_t ip = ntohl(a.sin_addr.s_addr);
@@ -1258,41 +1306,82 @@ static bool router(const uint8_t *f, int len)
     return true;
 }
 
-/* v0.20.1: al arrancar con Insignia, dos preguntas propias, para saber desde
- * red.txt qué deja pasar la conexión: al DNS de Insignia y a uno público. */
-static struct { int s; uint32_t at; bool got; const char *what; } g_probe[2];
+/* Al arrancar con Insignia, preguntas propias: al DNS de Insignia, dónde
+ * están sus tres servidores (v0.20.2: con eso se contesta al juego), y a uno
+ * público, para saber desde red.txt qué deja pasar la conexión. La pública va
+ * por un socket igual al de los paquetes del juego (puerto puesto, recvfrom
+ * con un búfer grande): si contesta, ese camino recibe bien. */
+#define NPROBE (NLIVE + 1)
+#define PROBE_TRIES 5
+static struct { int s, tries; uint32_t at; } g_probe[NPROBE];
+
+static const char *probe_name(int i) { return i < NLIVE ? k_live[i] : "un DNS público"; }
+
+static void probe_ask(int i)
+{
+    uint8_t q[64] = {0x58, (uint8_t)(0x40 + i), 1, 0, 0, 1};
+    const char *nm = k_live[i < NLIVE ? i : 0];
+    int n = 12;
+    while (*nm) {
+        int l = (int)strcspn(nm, ".");
+        q[n++] = (uint8_t)l;
+        memcpy(q + n, nm, (size_t)l);
+        n += l;
+        nm += l + (nm[l] == '.');
+    }
+    q[n + 2] = q[n + 4] = 1; /* fin del nombre; tipo A, clase IN */
+    n += 5;
+    struct sockaddr_in a = addr_of(i < NLIVE ? DNS1 : 0x01010101u, 53);
+    g_probe[i].at = now_ms();
+    g_probe[i].tries++;
+    if (sendto(g_probe[i].s, q, (size_t)n, 0, (struct sockaddr *)&a, sizeof(a)) < 0 && g_probe[i].tries == 1) {
+        nlog("prueba: no se pudo preguntar por %s (error %d)", probe_name(i), errno);
+    }
+}
 
 static void probe_start(void)
 {
-    static const uint8_t q[] = {0x58, 0x4E, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2, 'a', 's', 8, 'x', 'b', 'o', 'x', 'l', 'i', 'v', 'e',
-                                3, 'c', 'o', 'm', 0, 0, 1, 0, 1};
-    static const uint32_t to[2] = {DNS1, 0x01010101u};
-    static const char *const w[2] = {"el DNS de Insignia", "un DNS público"};
-    for (int i = 0; i < 2; i++) {
-        struct sockaddr_in a = addr_of(to[i], 53);
+    for (int i = 0; i < NPROBE; i++) {
         g_probe[i].s = sock_new(SOCK_DGRAM);
-        g_probe[i].at = now_ms(), g_probe[i].got = false, g_probe[i].what = w[i];
-        if (g_probe[i].s >= 0 && sendto(g_probe[i].s, q, sizeof(q), 0, (struct sockaddr *)&a, sizeof(a)) < 0) {
-            nlog("prueba: no se pudo preguntar a %s (error %d)", w[i], errno);
+        g_probe[i].tries = 0;
+        if (g_probe[i].s < 0) {
+            continue;
         }
+        if (i == NLIVE) {
+            struct sockaddr_in a = addr_of(INADDR_ANY, 1257);
+            if (bind(g_probe[i].s, (struct sockaddr *)&a, sizeof(a)) != 0) {
+                nlog("prueba: puerto 1257 sin abrir (error %d)", errno);
+            }
+        }
+        probe_ask(i);
     }
 }
 
 static void probe_run(void)
 {
-    for (int i = 0; i < 2; i++) {
-        uint8_t b[512];
+    static uint8_t b[16384];
+    for (int i = 0; i < NPROBE; i++) {
         if (g_probe[i].s < 0) {
             continue;
         }
-        ssize_t n = recv(g_probe[i].s, b, sizeof(b), 0);
+        struct sockaddr_in a;
+        socklen_t l = sizeof(a);
+        ssize_t n = i < NLIVE ? recv(g_probe[i].s, b, 512, 0)
+                              : recvfrom(g_probe[i].s, b, sizeof(b), 0, (struct sockaddr *)&a, &l);
         uint32_t ms = now_ms() - g_probe[i].at;
         if (n >= 12) {
-            nlog("prueba: %s contesta en %u ms (código %d, %u respuestas)", g_probe[i].what, ms, b[3] & 15, get16(b + 6));
-        } else if (ms > 5000) {
-            nlog("prueba: %s no contesta", g_probe[i].what);
-        } else {
+            uint32_t ip = dns_answer(b, (int)n);
+            if (i < NLIVE) {
+                g_live_ip[i] = ip;
+            }
+            nlog("prueba: %s: contesta en %u ms, %s (código %d)", probe_name(i), ms, ip ? ipstr(ip) : "sin dirección", b[3] & 15);
+        } else if (ms < 1500) {
             continue;
+        } else if (g_probe[i].tries < PROBE_TRIES) {
+            probe_ask(i);
+            continue;
+        } else {
+            nlog("prueba: %s: no contesta", probe_name(i));
         }
         close(g_probe[i].s);
         g_probe[i].s = -1;
@@ -1312,7 +1401,10 @@ static void net_loop(void)
     }
 #endif
     link_open();
-    g_probe[0].s = g_probe[1].s = -1;
+    for (int i = 0; i < NPROBE; i++) {
+        g_probe[i].s = -1;
+    }
+    memset(g_live_ip, 0, sizeof(g_live_ip));
     if (N.live) {
         probe_start();
     }
@@ -1391,7 +1483,7 @@ static void net_loop(void)
             link_scan();
         }
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < NPROBE; i++) {
         if (g_probe[i].s >= 0) {
             close(g_probe[i].s);
             g_probe[i].s = -1;
@@ -1497,7 +1589,7 @@ void net_attach(Kernel *k)
         nlog("identidad: %s", kernel_live_info());
         const char *h = kernel_live_hint();
         if (h[0]) {
-            nlog("en h2nx: %.250s", h);
+            nlog("en h2nx: %.400s", h);
         }
     }
     N.k = k;

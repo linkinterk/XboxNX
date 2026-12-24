@@ -84,7 +84,7 @@ int main(int argc, char **argv)
     CHECK(!system("rm build-test/sd/XboxNX/claves_4D530064.bin 'build-test/sd/h2nx/h2nx env.txt' && mv build-test/sd/h2nx/save/otra/cosa.dat build-test/sd/h2nx/x.tit"), "mover");
     CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves bien") && !kernel_live_hint()[0], "claves con otro nombre");
     CHECK(!system("rm build-test/sd/XboxNX/claves_4D530064.bin && mv build-test/sd/h2nx/x.tit build-test/sd/x.tit"), "mover");
-    CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves faltan") && strstr(kernel_live_hint(), "eeprom.bin (256)"), "la pista");
+    CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves faltan") && strstr(kernel_live_hint(), "eeprom.bin (256)") && !strstr(kernel_live_hint(), "="), "la pista");
     CHECK(!system("mv build-test/sd/x.tit build-test/sd/h2nx/x.tit"), "mover");
     CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves bien"), "claves otra vez");
     /* sin h2nx todo sigue: quedó copiado, igual byte a byte */
