@@ -17,6 +17,7 @@ typedef struct ApuStats {
     uint64_t lag_ns;    /* lo atrasado que iba la última vez (tiempo del juego) */
     unsigned logs;
     bool gp_running, ep_running;
+    uint64_t queued; /* v0.22.15: órdenes que quedaron en la cola (antes esperaban el candado) */
 } ApuStats;
 
 /* La salida: cada cuadro del EP, n muestras estéreo de 16 bits a 48 kHz. */

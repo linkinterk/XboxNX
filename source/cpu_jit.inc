@@ -280,6 +280,7 @@ static const uint8_t k_hp[4] = {25, 29, 20, 22}; /* libres con la memoria plana;
 #define LFK_FCMP 32u
 /* v0.18.86: solo en NZCV (nzcv_only), de test / cmp de 8 y 16 bits */
 #define LFK_TZ 33u   /* test: solo ZF */
+#define LFK_TP 35u   /* v0.22.15, test de 8 bits para un jp / jnp: Z = paridad par */
 #define LFK_CMPN 34u /* cmp con los dos extendidos (sin signo, o con signo para jl/jge/jle/jg) */
 
 static inline void E_raw(Em *e, uint32_t ins)
@@ -1241,6 +1242,8 @@ static void nz_to_flags(Cpu *c, unsigned kind, uint32_t nzcv)
     uint32_t f = 0;
     if (kind == LFK_FCMP) {
         f = V ? F_ZF | F_PF | F_CF : Z ? F_ZF : N ? F_CF : 0;
+    } else if (kind == LFK_TP) {
+        f = Z ? F_PF : 0;
     } else {
         f = (Z ? F_ZF : 0) | (N ? F_SF : 0) | (V ? F_OF : 0);
         if (kind == LF_SUB || kind == LFK_CMPN) {
@@ -1268,6 +1271,9 @@ static uint32_t nz_of_flags(const Cpu *c0, unsigned kind)
     uint32_t f = t.flags;
     if (kind == LFK_FCMP) {
         return (f & F_PF) ? 3u << 28 : (f & F_ZF) ? 6u << 28 : (f & F_CF) ? 8u << 28 : 2u << 28;
+    }
+    if (kind == LFK_TP) {
+        return (f & F_PF) ? 4u << 28 : 0;
     }
     uint32_t nz = ((f & F_SF) ? 8u << 28 : 0) | ((f & F_ZF) ? 4u << 28 : 0) | ((f & F_OF) ? 1u << 28 : 0);
     if (kind == LF_SUB || kind == LFK_CMPN) {
@@ -2128,6 +2134,9 @@ static int arm_cond(unsigned kind, unsigned x86)
     if (kind == LFK_TZ) {
         return (x86 & 15) == 4 ? 0 : (x86 & 15) == 5 ? 1 : -1;
     }
+    if (kind == LFK_TP) {
+        return (x86 & 15) == 10 ? 0 : (x86 & 15) == 11 ? 1 : -1;
+    }
     if (kind == LFK_CMPN) { /* sin OF, SF ni PF (el resultado es de 8/16 bits) */
         static const int cn[16] = {-1, -1, 3, 2, 0, 1, 9, 8, -1, -1, -1, -1, 11, 10, 13, 12};
         return cn[x86 & 15];
@@ -2192,7 +2201,7 @@ static bool emit_more(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned 
         return true;
     }
     if (f == x_jcc && (prev_kind == LF_SUB || prev_kind == LF_LOGIC || prev_kind == LF_INC || prev_kind == LF_DEC || prev_kind == LF_ADD ||
-                       ((prev_kind == LFK_TZ || prev_kind == LFK_CMPN) && e->nzcv_prev == prev_kind) ||
+                       ((prev_kind == LFK_TZ || prev_kind == LFK_CMPN || prev_kind == LFK_TP) && e->nzcv_prev == prev_kind) ||
                        prev_kind == LF_SHL || prev_kind == LF_SHR || prev_kind == LF_SAR)) {
         int cc = arm_cond(prev_kind, in->aop);
         if (cc < 0) {
@@ -2600,6 +2609,19 @@ static unsigned nzcv_kind(const Insn *in)
 
 static int arm_cond(unsigned kind, unsigned x86);
 
+static bool is_lahf(const Insn *x)
+{
+    return x->fn == x_interp && (x->sz & (INTERP_MARK | INTERP_0F)) == INTERP_MARK && x->aop == 0x9F;
+}
+
+/* test r8 / m8, imm seguido de jp o jnp (así compara floats el compilador del
+ * Xbox: comiss; lahf; test ah, 44h; jnp) */
+static bool nzcv_tp(const Block *b, unsigned i)
+{
+    const Insn *a = &b->in[i], *j = a + 1;
+    return i + 1 < b->n && a->fn == x_test_ei && a->sz == 1 && j->fn == x_jcc && (j->aop & 14u) == 10;
+}
+
 /* Las que pueden ir entre unos flags que solo están en NZCV y quien los lee:
  * no los tocan (ni aquí ni, por la rutina común, en su camino lento).
  * lvl 0: solo entre registros; 1: con memoria y la pila; 2: también x87,
@@ -2644,11 +2666,23 @@ static bool nzcv_only_at(const Block *b, unsigned i, const uint8_t *tgt, const u
     if (!kind) {
         return false;
     }
+    if (lvl && nzcv_tp(b, i)) {
+        *until = i + 1;
+        *jcc_cc = 10;
+        return !tgt[i + 1] && !live[i + 1] && !(i + 2 < b->n && b->in[i + 1].imm == b->in[i + 1].next);
+    }
     int sg = -1; /* LFK_CMPN: 1 si se leen con signo, 0 sin signo, -1 da igual */
     *jcc_cc = 4;
     for (unsigned j = i + 1; j < b->n; j++) {
         const Insn *x = &b->in[j];
         InsnFn f = x->fn;
+        if (kind == LFK_FCMP && is_lahf(x) && lvl) { /* v0.22.15: AH sale de NZCV */
+            if (!live[j]) {
+                *until = j;
+                return true;
+            }
+            continue;
+        }
         bool jc = f == x_jcc, sc = (f == x_setcc && x->is_reg) || (f == x_cmov && x->is_reg && x->sz == 4);
         if (jc || sc) {
             int cc = arm_cond(kind, x->aop);
@@ -2855,7 +2889,7 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     /* v0.18.71: mov entre registros o de un inmediato a un registro, lea y
      * nop no emiten nada que toque NZCV: lo que dejó la anterior sigue ahí
      * (antes un mov entre el cmp y el jcc obligaba a recargar los flags) */
-    bool keep_nzcv = nz_keep(in, e->nz_lvl); /* v0.22.14 */
+    bool keep_nzcv = nz_keep(in, e->nz_lvl) || (e->nz_lvl && e->nzcv_prev == LFK_FCMP && is_lahf(in)); /* v0.22.14 */
     e->nzcv_prev = e->nzcv;
     e->nzcv = keep_nzcv ? e->nzcv_prev : 0;
     if (f == x_kcall) { /* v0.18.68: la hora sin salir del JIT */
@@ -3607,12 +3641,12 @@ static bool jit_compile(Cpu *c, Block *b)
             hp_after(&e, &b->in[i], seg);
             e.pc_cand = false;
             if (e.nzcv_only) {
-                nz_kind = (uint8_t)nzcv_kind(&b->in[i]);
+                nz_kind = nz_lvl && nzcv_tp(b, i) ? (uint8_t)LFK_TP : (uint8_t)nzcv_kind(&b->in[i]);
                 e.nz_until = nzu;
                 e.nz_bad = e.nz_bad || e.nzcv != nz_kind;
             } else if (e.nzl) {
                 InsnFn nf = b->in[i].fn;
-                bool rd = nf == x_jcc || nf == x_setcc || nf == x_cmov;
+                bool rd = nf == x_jcc || nf == x_setcc || nf == x_cmov || is_lahf(&b->in[i]);
                 e.nz_bad = e.nz_bad || nz_clobber(seg, e.p) || (rd && e.nzcv_prev != nz_kind);
             } else if (e.nzcv && nz_clobber(seg, e.p) && nz_keep(&b->in[i], 2)) {
                 e.nzcv = 0; /* los guardó también en lf_*: de ahí */

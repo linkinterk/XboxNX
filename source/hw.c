@@ -1360,6 +1360,14 @@ bool hw_mmio(void *kernel, uint32_t addr, int size, bool write, uint32_t *value)
         return false;
     }
     g_hw.st.accesses++;
+    if (addr >= APU_BASE && addr - APU_BASE + (uint32_t)size <= APU_SIZE) { /* v0.22.15: el más usado, primero y sin anotarlo */
+        if (write) {
+            apu_write(k, addr - APU_BASE, size, *value);
+        } else {
+            *value = apu_read(k, addr - APU_BASE, size);
+        }
+        return true;
+    }
     g_hw.st.last_addr = addr;
     g_hw.st.last_write = write;
     if (addr - NV2A_BASE + (uint32_t)size <= NV2A_SIZE) {
@@ -1368,12 +1376,6 @@ bool hw_mmio(void *kernel, uint32_t addr, int size, bool write, uint32_t *value)
             nv_write(k, off, size, *value);
         } else {
             *value = nv_read(k, off, size);
-        }
-    } else if (addr >= APU_BASE && addr - APU_BASE + (uint32_t)size <= APU_SIZE) {
-        if (write) {
-            apu_write(k, addr - APU_BASE, size, *value);
-        } else {
-            *value = apu_read(k, addr - APU_BASE, size);
         }
     } else if (addr >= ACI_BASE && addr - ACI_BASE + (uint32_t)size <= ACI_SIZE) {
         if (write) {
@@ -1455,12 +1457,15 @@ void hw_port_out(void *kernel, uint16_t port, int size, uint32_t value)
 
 /* v0.22.13: que el juego no corra más rápido que un Xbox. Antes nunca llegaba
  * al 100%; quieto en Cairo ya iba al 106%. En cada vblank, si el tiempo del
- * juego va delante del de verdad, se duerme la diferencia. Si va atrasado más
- * de dos cuadros no intenta recuperarlo (no habrá tirones rápidos después). */
+ * juego va delante del de verdad, se duerme la diferencia. v0.22.15: lo que
+ * se atrasó en un cuadro pesado (hasta 0,15 s) lo recupera en los livianos que
+ * siguen, sin dormir; antes, pasados dos cuadros lo daba por perdido y en un
+ * combate dormía 4 de cada 30 s yendo al 74%. */
 static struct { bool on; uint64_t real, guest, slept; } g_pace;
 void hw_set_pace(bool on) { g_pace.on = on, g_pace.real = 0; }
 uint64_t hw_paced_ns(void) { return g_pace.slept; }
 
+#define PACE_DEBT_NS 150000000ll
 static void pace_vblank(uint64_t guest)
 {
     if (!g_pace.on) {
@@ -1472,8 +1477,10 @@ static void pace_vblank(uint64_t guest)
         return;
     }
     int64_t ahead = (int64_t)(guest - g_pace.guest) - (int64_t)(now - g_pace.real);
-    if (ahead < -33000000 || ahead > 100000000) { /* atrasado, suspendido o un salto grande: desde aquí */
+    if (ahead > 100000000) { /* un salto grande: desde aquí */
         g_pace.real = now, g_pace.guest = guest;
+    } else if (ahead < -PACE_DEBT_NS) { /* demasiado atrasado (o suspendido): solo se recuerda eso */
+        g_pace.real = now - PACE_DEBT_NS, g_pace.guest = guest;
     } else if (ahead > 500000) {
 #ifdef __SWITCH__
         svcSleepThread(ahead);

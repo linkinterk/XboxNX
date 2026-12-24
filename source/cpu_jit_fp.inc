@@ -1170,7 +1170,7 @@ static bool emit_alu_any(Em *e, const Block *b, unsigned i, const Vm *vm, unsign
     if (e->nzcv_only && (sz == 1 || sz == 2) && (test_f || aop == OP_CMP)) {
         /* v0.18.86: test / cmp de 8 o 16 bits que solo lee el jcc que sigue:
          * los dos extendidos (con signo si el jcc es jl/jge/jle/jg) y un tst / cmp */
-        bool sx = !test_f && (e->nzcv_cc & 15u) >= 12;
+        bool sx = !test_f && (e->nzcv_cc & 15u) >= 12, tp = test_f && (e->nzcv_cc & 14u) == 10;
         unsigned ra = ge ? in->reg : in->rm, rb = ge ? in->rm : in->reg;
         bool imm = f == x_alu_ei || f == x_test_ei;
         if (mem) { /* v0.22.14 */
@@ -1181,6 +1181,26 @@ static bool emit_alu_any(Em *e, const Block *b, unsigned i, const Vm *vm, unsign
             E(e, (sz == 1 ? 0x13001C00u : 0x13003C00u) | (uint32_t)W9 << 5 | (uint32_t)W9); /* sxtb / sxth */
         }
         uint32_t iv = in->imm & m, enc;
+        if (tp) { /* v0.22.15: Z = la paridad de w9 & imm es par */
+            unsigned nb = (unsigned)__builtin_popcount(iv);
+            if (nb == 2) {
+                unsigned lo = (unsigned)__builtin_ctz(iv), hi = 31u - (unsigned)__builtin_clz(iv);
+                E(e, 0x4A400000u | (uint32_t)W9 << 16 | (hi - lo) << 10 | (uint32_t)W9 << 5 | W9); /* eor w9, w9, w9, lsr #n */
+                logimm32(1u << lo, &enc);
+            } else {
+                movw(e, W10, iv);
+                rrr(e, ANDW, W9, W9, W10);
+                for (unsigned sh = 4; sh; sh >>= 1) {
+                    E(e, 0x4A400000u | (uint32_t)W9 << 16 | sh << 10 | (uint32_t)W9 << 5 | W9);
+                }
+                logimm32(1u, &enc);
+            }
+            E(e, LOGI_ANDS | enc | (uint32_t)W9 << 5 | 31u); /* tst */
+            e->nzk = LFK_TP;
+            slow_tail(e, b, i, vm, &sl);
+            e->lf_kind = e->nzcv = LFK_TP;
+            return true;
+        }
         if (imm && sx) {
             iv = sz == 1 ? (uint32_t)(int32_t)(int8_t)iv : (uint32_t)(int32_t)(int16_t)iv;
         }
@@ -2501,6 +2521,18 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
         }
         helper_result(e, i, &s);
         slow_tail(e, b, i, vm, &s);
+        return true;
+    }
+    if (!is0f && op == 0x9F && e->nz_lvl && e->nzcv_prev == LFK_FCMP) {
+        /* v0.22.15: tras comiss / fcomi, de NZCV: igual 42h, menor 03h, sin orden 47h, mayor 02h */
+        movw(e, W10, 2);
+        movw(e, W11, 0x42);
+        E(e, 0x1A800000u | (uint32_t)W10 << 16 | (uint32_t)COND_EQ << 12 | (uint32_t)W11 << 5 | W10); /* csel */
+        movw(e, W11, 0x03);
+        E(e, 0x1A800000u | (uint32_t)W10 << 16 | (uint32_t)COND_MI << 12 | (uint32_t)W11 << 5 | W10);
+        movw(e, W11, 0x47);
+        E(e, 0x1A800000u | (uint32_t)W10 << 16 | (uint32_t)COND_VS << 12 | (uint32_t)W11 << 5 | W10);
+        strb(e, W10, XC, r8off(4));
         return true;
     }
     if (!is0f && op == 0x9F) { /* lahf: de c->flags si ya están calculados (tras comiss...); si no, C */

@@ -150,6 +150,11 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.15 (velocidad, combate): las órdenes al procesador de voces van a una cola, como
+en el Xbox (antes el juego esperaba a que el otro núcleo terminara de mezclar,
+hasta el 10% del tiempo con muchos disparos); el límite de velocidad deja recuperar
+hasta 0,15 s de atraso; y comparar floats (comiss, lahf, test, jp) sin memoria.
+
 v0.22.14 (velocidad, combate): el traductor de x86 a ARM64 hace lo mismo con casi la
 mitad de instrucciones (de 6,1 a 3,2 por cada una del Xbox, medido con el paso
 real de Halo 2): los campos de un mismo objeto con una sola comprobación, las

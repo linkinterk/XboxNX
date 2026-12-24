@@ -1394,17 +1394,34 @@ static void hw_tests(void)
         }
         uint64_t real = prof_now_ns() - t0;
         CHECK(real > 440000000u && real < 700000000u && hw_paced_ns() > p0);
-        struct timespec ts = {0, 120000000};
-        nanosleep(&ts, NULL); /* un tirón de 120 ms: luego no lo recupera corriendo */
+        struct timespec ts = {0, 400000000};
+        nanosleep(&ts, NULL); /* v0.22.15: un tirón de 400 ms: recupera 150 y sigue al ritmo */
         t0 = prof_now_ns();
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 18; i++) { /* 300 ms del juego */
             k.now_ns += 16683350u;
             hw_tick(&k);
         }
-        CHECK(prof_now_ns() - t0 > 60000000u);
+        uint64_t rec = prof_now_ns() - t0;
+        CHECK(rec > 120000000u && rec < 260000000u);
+        { /* v0.22.15: las órdenes al procesador de voces, en orden aunque queden en la cola */
+            unsigned bad = 0;
+            for (uint32_t n = 0; n < 20000; n++) {
+                uint32_t v = n % 200, got = 0;
+                hw_mmio(&k, 0xFE8202F8u, 4, true, &v); /* SET_CURRENT_VOICE */
+                if (n % 7 == 0) {
+                    hw_mmio(&k, 0xFE801110u, 4, false, &got); /* FECV */
+                    bad += (got & 0xFFFFu) != v;
+                }
+                if (n % 64 == 0) {
+                    k.now_ns += 700000;
+                    apu_tick(&k);
+                }
+            }
+            CHECK(bad == 0);
+        }
         hw_set_pace(false);
         printf("  ritmo: 30 vblanks en %.0f ms de verdad\n", real / 1e6);
-        k.now_ns = n0 + 36 * 16683350u;
+        k.now_ns = n0 + 48 * 16683350u + 313 * 700000u;
     }
 
     /* AC97: el códec listo, el SigmaTel, y un descriptor de 480 muestras que se consume en 10 ms */

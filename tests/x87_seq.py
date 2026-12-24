@@ -120,6 +120,13 @@ def sse():
         return bytes([0xF3, 0x0F, 0x2C, 0xC0 | rnd.randrange(3) << 3 | b])
     if k == 11:
         return bytes([0xF3, 0x0F, 0x2A, 0xC0 | a << 3 | rnd.randrange(3)])
+    if k == 12 and rnd.random() < 0.5:  # comiss; lahf; test ah, imm; jp / jnp
+        c = rnd.choice([bytes([0x0F, 0x2E, 0xC0 | a << 3 | b]), bytes([0x0F, 0x2F, 0x46 | a << 3, d])])
+        c += b"\x9f" + bytes([0xF6, 0xC4, rnd.choice([0x44, 0x41, 5, 1, 0x40, 0x45, 0xD5, 0x81]),
+                              rnd.choice([0x7A, 0x7B, 0x74, 0x75]), 1, 0x42])
+        return c + (bytes([0x31, 0xC0]) if rnd.random() < 0.6 else b"")
+    if k == 13 and rnd.random() < 0.4:
+        return bytes([0xF6, 0x46, d + rnd.randrange(4), rnd.getrandbits(8), rnd.choice([0x7A, 0x7B]), 1, 0x42, 0x31, 0xC0])
     if k == 12:
         return bytes([0x0F, 0x2F, 0xC0 | a << 3 | b, 0x70 | rnd.choice([2, 3, 4, 5, 6, 7, 10, 11]), 1, 0x42])
     # push esi/edi/ecx; lea edi, [esi + d]; mov ecx, n; rep movs / stos; pop
