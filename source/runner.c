@@ -8,9 +8,11 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "apu/apu.h"
+#include "halo2_vigia.inc"
 
 static bool kernel_fast(Cpu *c, unsigned ord);
 
@@ -87,6 +89,7 @@ bool runner_boot(Runner *r, Vm *vm, Kernel *k, const LoadReport *load)
     r->cpu.dev = k;
     r->cpu.clock_ns = &k->now_ns;
     r->cpu.kfast = kernel_fast;
+    vigia_install(vm); /* v0.22.3: solo Halo 2 */
     k->cur = ti;
     t->state = KT_RUNNING;
     kps_load(k, &r->cpu);
@@ -209,6 +212,9 @@ static void io_log(Runner *r, unsigned ord, const KCall *kc, uint32_t ret, uint3
  * daría la llamada normal: la del final de lo ya ejecutado. */
 static bool kernel_fast(Cpu *c, unsigned ord)
 {
+    if (ord - VIGIA_ORD < 3u) {
+        return vigia_call(c, ord - VIGIA_ORD);
+    }
     Runner *r = (Runner *)(void *)((char *)c - offsetof(Runner, cpu));
     Kernel *k = r->k;
     if (!k || ord >= K_ORDINAL_MAX || !k->impl[ord]) {
