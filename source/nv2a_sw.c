@@ -1818,6 +1818,73 @@ static bool grow(void **p, size_t *cap, size_t need, size_t elem)
     return true;
 }
 
+/* v0.22.0: Halo 2 dibuja cada modelo en varias pasadas (luces, texturas,
+ * brillos), y en cada una se volvían a convertir, copiar a la cola y subir los
+ * mismos vértices. Con Vulkan se guardan en memoria del cuadro: la primera
+ * pasada los arma y las demás usan los mismos, también en la GPU. Un cuadro
+ * tiene su memoria hasta que la GPU lo termina (PKA_N, por turnos). */
+#define PKA_N 4
+static unsigned g_pka_hits;
+unsigned sw_pk_reused(void) { return g_pka_hits; }
+#define PKA_SIZE (12u << 20)
+#define PKC_N 2048
+typedef struct {
+    uint64_t id;    /* 0: libre */
+    uint64_t key[2], sample;
+    const float *pk;
+} PkEnt;
+static struct {
+    uint8_t *buf[PKA_N];
+    size_t at;
+    unsigned cur;
+    bool on, used;
+    uint64_t frame, serial;
+    PkEnt ent[PKC_N];
+} g_pka;
+
+static uint64_t pk_mix(uint64_t h, uint64_t v)
+{
+    h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+    return h ^ h >> 29;
+}
+
+/* unas muestras de los datos: si el juego los cambió en medio del cuadro */
+static uint64_t pk_sample(uint64_t h, const uint8_t *p, size_t n)
+{
+    uint64_t v;
+    if (n < 96) {
+        for (size_t i = 0; i < n; i += 8) {
+            v = 0;
+            memcpy(&v, p + i, n - i < 8 ? n - i : 8);
+            h = pk_mix(h, v);
+        }
+        return h;
+    }
+    for (int i = 0; i < 16; i++) { /* el final incluido */
+        memcpy(&v, p + (n - 8) * (size_t)i / 15, 8);
+        h = pk_mix(h, v);
+    }
+    return h;
+}
+
+/* al terminar un cuadro (hw.c, después de gpu_end_frame) */
+void sw_frame_end(void)
+{
+    if (g_pka.used || !g_pka.on) {
+        g_pka.cur = (g_pka.cur + 1) % PKA_N;
+        g_pka.used = false;
+    }
+    g_pka.at = 0;
+    memset(g_pka.ent, 0, sizeof(g_pka.ent));
+    /* el turno que sigue lo usó hace PKA_N cuadros: ¿la GPU ya lo terminó? */
+    int behind = gpu_frames_behind();
+    g_pka.on = gpu_vulkan() && behind < PKA_N - 1;
+    if (g_pka.on && !g_pka.buf[g_pka.cur]) {
+        g_pka.buf[g_pka.cur] = malloc(PKA_SIZE);
+        g_pka.on = g_pka.buf[g_pka.cur] != NULL;
+    }
+}
+
 static bool pk_build(GpuDraw *d)
 {
     unsigned prim = S.prim, n = g_nidx;
@@ -1837,15 +1904,63 @@ static bool pk_build(GpuDraw *d)
     if (!k) {
         k = 1;
     }
-    if (!grow((void **)&g_pk, &g_pk_cap, (size_t)nv * k * 4, sizeof(float))) {
-        return false;
+    PkEnt *ent = NULL;
+    uint64_t key[2] = {0, 0}, sample = 0;
+    float *out = NULL;
+    if (g_pka.on && indexed) {
+        key[0] = pk_mix((uint64_t)g_vs_mask << 32 | nv, mn);
+        key[1] = pk_mix(0x243F6A8885A308D3ull ^ nv, (uint64_t)mn << 16 | g_vs_mask);
+        for (unsigned a = 0; a < 16; a++) {
+            if (!(g_vs_mask & (1u << a))) {
+                continue;
+            }
+            uint32_t fmt = S.va_fmt[a];
+            unsigned nb = attr_bytes(fmt);
+            uint64_t w[2];
+            if (nb) {
+                w[0] = (uint64_t)fmt << 32 | (((S.va_off[a] & 0x80000000u) ? S.dma_vb : S.dma_va) + (S.va_off[a] & 0x7FFFFFFFu));
+                w[1] = a;
+                const uint8_t *p0 = mem((uint32_t)w[0] + mn * (fmt >> 8), (range - 1) * (fmt >> 8) + nb);
+                if (!p0) {
+                    return false;
+                }
+                sample = pk_sample(sample, p0, (size_t)(range - 1) * (fmt >> 8) + nb);
+            } else {
+                memcpy(w, S.cur[a], 16);
+                key[0] = pk_mix(key[0], a + 0x100u);
+            }
+            for (int q = 0; q < 2; q++) {
+                key[q] = pk_mix(pk_mix(key[q], w[0]), w[1]);
+            }
+        }
+        PkEnt *e = &g_pka.ent[key[0] % PKC_N];
+        if (e->id && e->key[0] == key[0] && e->key[1] == key[1] && e->sample == sample) {
+            d->vs_pk_id = e->id;
+            out = (float *)(uintptr_t)e->pk;
+            g_pka_hits++;
+        } else {
+            size_t bytes = (size_t)nv * k * 16;
+            if (g_pka.at + bytes <= PKA_SIZE) {
+                out = (float *)(void *)(g_pka.buf[g_pka.cur] + g_pka.at);
+                g_pka.at += bytes;
+                g_pka.used = true;
+                ent = e;
+            }
+        }
+    }
+    bool have = d->vs_pk_id != 0;
+    if (!out) {
+        if (!grow((void **)&g_pk, &g_pk_cap, (size_t)nv * k * 4, sizeof(float))) {
+            return false;
+        }
+        out = g_pk;
     }
     unsigned so = k * 4, j = 0;
-    for (unsigned a = 0; a < 16; a++) {
+    for (unsigned a = 0; a < 16 && !have; a++) {
         if (!(g_vs_mask & (1u << a))) {
             continue;
         }
-        float *dst = g_pk + j * 4;
+        float *dst = out + j * 4;
         j++;
         uint32_t fmt = S.va_fmt[a];
         unsigned nb = attr_bytes(fmt);
@@ -1886,7 +2001,13 @@ static bool pk_build(GpuDraw *d)
             }
         }
     }
-    d->vs_pk = g_pk;
+    if (ent) {
+        ent->id = d->vs_pk_id = ++g_pka.serial;
+        ent->key[0] = key[0], ent->key[1] = key[1];
+        ent->sample = sample;
+        ent->pk = out;
+    }
+    d->vs_pk = out;
     d->vs_pk_n = nv;
     d->vs_idx = NULL;
     d->vs_nidx = 0;

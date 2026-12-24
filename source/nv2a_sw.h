@@ -62,6 +62,10 @@ void sw_set_skip(bool skip);
 bool sw_skipping(void);
 /* los píxeles que pasaron Z desde el último CLEAR_REPORT_VALUE (GET_REPORT) */
 uint32_t sw_zpass_result(void);
+/* v0.22.0: el cuadro terminó (después de gpu_end_frame); y cuántos dibujos
+ * usaron vértices ya armados en su cuadro */
+void sw_frame_end(void);
+unsigned sw_pk_reused(void);
 /* 4c: el vertex program en el GPU (por defecto sí). */
 void sw_set_vs_gpu(bool on);
 

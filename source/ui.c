@@ -1058,6 +1058,10 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             }
         }
         if (gpu_vulkan()) { /* v0.21.0 */
+            static unsigned p_ru, p_rk;
+            unsigned ru = RDELTA(sw_pk_reused(), p_ru), rk = RDELTA(gs->vk_reused, p_rk);
+            p_ru = sw_pk_reused(), p_rk = gs->vk_reused;
+            fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);
             p_vsd = gs->vs_draws, p_vsw = gs->vs_wait, p_vdr = gs->draws;

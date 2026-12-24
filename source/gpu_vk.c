@@ -726,6 +726,8 @@ static int vs_draw(const GpuDraw *d, const VsProg *p, VkrDrawState *st, const fl
         memcpy(s_vsc, d->vs_consts, sizeof s_vsc);
         s_vsc_gen++;
     }
+    st->vs_id = d->vs_pk ? d->vs_pk_id : 0;
+    g_st->vk_reused = vkr_vsh_kept(V);
     st->vs_flags = !d->spec ? 1 : d->spec_a1 ? 2 : 0;
     uint32_t k = (uint32_t)__builtin_popcount(p->mask);
     return vkr_draw_vsh(V, pk, nv, k ? k : 1, NULL, 0, (uint32_t)p->idx, (const float (*)[4])(const void *)s_vsc,

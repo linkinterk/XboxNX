@@ -35,6 +35,7 @@ static void ins(uint32_t *t, int op, int vin, int con, int out, int fin)
 }
 static uint64_t cpu_ns(void) { struct timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
 
+static bool g_cambia;
 static uint64_t cuadro(int reps, uint32_t *out)
 {
     gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
@@ -51,10 +52,12 @@ static uint64_t cuadro(int reps, uint32_t *out)
             sw_method(0x1800, a | b << 16), sw_method(0x1800, c | b << 16), sw_method(0x1800, d | c << 16);
         }
         sw_method(0x17FC, 0);
+        for (int i = 0; g_cambia && i < (GX + 1) * (GY + 1); i++) ((float *)(void *)(ram + VB))[i * 8 + 4] += (r & 1) ? -0.1f : 0.1f;
     }
     t0 = cpu_ns() - t0;
     gpu_flush_surface(FA);
     gpu_end_frame();
+    sw_frame_end();
     memcpy(out, ram + FA, W * H * 4);
     return t0;
 }
@@ -109,6 +112,31 @@ int main(int argc, char **argv)
     int dif = 0;
     for (int i = 0; i < W * H; i++) for (int s = 0; s < 32; s += 8) dif += abs((int)(a[i] >> s & 255) - (int)(b[i] >> s & 255)) > 1;
     CHECK(dif == 0);
+    CHECK(sw_pk_reused() > 0 && gpu_stats()->vk_reused > 0);
+    { /* el juego cambia los vértices en medio del cuadro: no se usan los viejos */
+        unsigned r0 = sw_pk_reused();
+        float *q = (float *)(void *)(ram + VB);
+        for (int vuelta = 0; vuelta < 2; vuelta++) {
+            for (int i = 0; i < (GX + 1) * (GY + 1); i++) q[i * 8 + 4] = 1.0f - q[i * 8 + 4];
+            sw_set_vs_gpu(vuelta == 1);
+            cuadro(3, vuelta ? b : a);
+            for (int i = 0; i < (GX + 1) * (GY + 1); i++) q[i * 8 + 4] = 1.0f - q[i * 8 + 4];
+        }
+        CHECK(sw_pk_reused() == r0 + 2);
+        dif = 0;
+        for (int i = 0; i < W * H; i++) for (int z = 0; z < 32; z += 8) dif += abs((int)(a[i] >> z & 255) - (int)(b[i] >> z & 255)) > 1;
+        CHECK(dif == 0);
+        /* y dentro del mismo cuadro */
+        r0 = sw_pk_reused();
+        g_cambia = true;
+        sw_set_vs_gpu(false), cuadro(4, a);
+        sw_set_vs_gpu(true), cuadro(4, b);
+        CHECK(sw_pk_reused() == r0);
+        dif = 0;
+        for (int i = 0; i < W * H; i++) for (int z = 0; z < 32; z += 8) dif += abs((int)(a[i] >> z & 255) - (int)(b[i] >> z & 255)) > 1;
+        CHECK(dif == 0);
+        g_cambia = false;
+    }
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);
     CHECK(gpu_stats()->vs_progs == 1 && gpu_stats()->vs_known == (argc > 1));
     gpu_exit();

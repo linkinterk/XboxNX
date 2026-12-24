@@ -128,3 +128,14 @@ imagen.
 
 v0.21.1: con OpenGL, mesa ya no usa su propio hilo además del de XboxNX (un
 cierre en `glGenerateMipmap`). `gl_hilo_mesa.txt` lo vuelve a poner.
+
+## v0.22.0 — los vértices una vez por cuadro, y capturar desde el menú
+
+Halo 2 dibuja cada modelo en varias pasadas. Con Vulkan, los vértices se arman y
+se suben en la primera y las demás los reutilizan (`pk_build` en `nv2a_sw.c`,
+`vs_id` en `vkr.c`). Si el juego los cambia en medio del cuadro, se arman otra
+vez.
+
+Menú, Sistema, "Capturar un cuadro": al salir del menú guarda el cuadro
+siguiente en `volcados/cuadro_NNN` para repetirlo en la PC (`tools/replay.c`),
+sin el volcado entero. Es una copia de la RAM del juego: no publicarla.

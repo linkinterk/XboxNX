@@ -95,6 +95,9 @@ typedef struct GpuDraw {
     unsigned vs_pk_n;
     const uint32_t *vs_idx;
     unsigned vs_nidx;
+    /* v0.22.0: no es 0: vs_pk sigue ahí hasta que la GPU termine el cuadro (no
+     * hay que copiarlo a la cola) y el mismo número son los mismos vértices */
+    uint64_t vs_pk_id;
     bool query; /* contar los píxeles que pasan Z (prueba de visibilidad) */
 } GpuDraw;
 
@@ -154,6 +157,7 @@ typedef struct GpuStats {
     unsigned draws, fallbacks, uploads, flushes, surfaces, textures;
     unsigned vs_draws, vs_progs, vs_bad, vs_cached, vs_saved, vs_const_vec;
     unsigned vs_known, vs_pre; /* vertex shaders guardados en la SD de otras veces y cuántos ya se compilaron por adelantado */
+    unsigned vk_reused; /* v0.22.0: dibujos cuyos vértices ya estaban en la memoria de la GPU */
     unsigned vs_wait; /* v0.21.0, Vulkan: dibujos con los vértices en la CPU mientras su pipeline se compila */
     unsigned vs_deferred; /* dibujos que esperaron un cuadro a que su programa se compile (los hizo la CPU) */
     bool sso;             /* programas por etapa: el fragment shader se compila una sola vez */

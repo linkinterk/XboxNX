@@ -4453,7 +4453,9 @@ static void q_exec(const QHdr *h)
         }
         d->verts = c.o_verts ? (const float *)(const void *)(b + c.o_verts) : NULL;
         d->vs_in = c.o_in ? (const float *)(const void *)(b + c.o_in) : NULL;
-        d->vs_pk = c.o_pk ? (const float *)(const void *)(b + c.o_pk) : NULL;
+        if (!d->vs_pk_id) { /* con número, el puntero vale (nv2a_sw.c) */
+            d->vs_pk = c.o_pk ? (const float *)(const void *)(b + c.o_pk) : NULL;
+        }
         d->vs_idx = c.o_idx ? (const uint32_t *)(const void *)(b + c.o_idx) : NULL;
         d->vs_src = c.o_src ? (const char *)(b + c.o_src) : NULL;
         if (d->vs_consts) {
@@ -4771,7 +4773,7 @@ bool gpu_draw(const GpuDraw *d)
     }
     size_t n_verts = d->verts ? (size_t)d->nverts * GPU_VERT_FLOATS * 4 : 0;
     size_t n_in = d->vs_in ? (size_t)d->nverts * 64 * 4 : 0;
-    size_t n_pk = d->vs_pk ? (size_t)d->vs_pk_n * k * 16 : 0;
+    size_t n_pk = d->vs_pk && !d->vs_pk_id ? (size_t)d->vs_pk_n * k * 16 : 0;
     size_t n_idx = d->vs_idx ? (size_t)d->vs_nidx * 4 : 0;
     size_t n_src = 0; /* el texto del programa no hace falta: el hilo ya lo tiene compilado (vt_get) */
     /* v0.18.77: solo el tramo de constantes que cambió (las matrices, casi

@@ -278,6 +278,9 @@ struct VkrContext {
     VkShaderModule vs_prog[VSH_DYN_MAX];
     VkShaderModule vs_vsh_open;     /* h2nx: without the near plane (near_open) */
     uint64_t vs_prog_draws, vs_interp_draws;
+    /* XboxNX v0.22.0: vertices already in this recording's buffer (vs_id) */
+    struct { uint64_t id; uint32_t serial, off; } vs_kept[2048];
+    uint32_t vs_kept_hits;
     int vc_on;                      /* RECOMP_VKR_VCACHE: vertex spans kept between frames */
     uint64_t vc_hits, vc_copies, vc_saved, vc_copied, vc_checked;   /* per report: spans, bytes */
     VkShaderModule fs_tags[2];                 /* fs, fs_wdepth with rider tags (TAGS) */
@@ -2267,6 +2270,8 @@ add:
 /* XboxNX v0.21.0: un programa nuevo (hash: 0 no vale). Su índice, para
  * vkr_draw_vsh con nins 0 y prog_hash = índice; -1: no hay lugar, o el módulo
  * no se pudo hacer. */
+uint32_t vkr_vsh_kept(VkrContext *c) { return c->vs_kept_hits; }
+
 int vkr_vsh_register(VkrContext *c, uint32_t hash, const uint32_t *spv, size_t bytes, uint32_t consts)
 {
     int i = dyn_n();
@@ -4208,14 +4213,14 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
     struct VkrOff *o = NULL;
     int i;
     float sx, sy;
+    uint32_t mw = c->cur_off >= 0 ? c->main.w : c->w, mh = c->cur_off >= 0 ? c->main.h : c->h;
+    int frame = (full_w > w ? full_w : w) == mw && h <= mh && mw >= 640;
     if (!c->color || !begin_cmd(c))
         return 0;
     {   /* h2nx: a surface as wide as the frame is drawn at the frame's own
          * resolution: Halo 2's lighting buffer, whose depth the frame's
          * passes are tested against (EQUAL). Smaller ones (shadows, the
          * glow) at the guest's. */
-        uint32_t mw = c->cur_off >= 0 ? c->main.w : c->w, mh = c->cur_off >= 0 ? c->main.h : c->h;
-        int frame = (full_w > w ? full_w : w) == mw && h <= mh && mw >= 640;
         sy = frame ? (c->cur_off >= 0 ? c->main.scale : c->scale) : scale;
         sx = frame ? (c->cur_off >= 0 ? c->main.scale_x : c->scale_x) : scale;
     }
@@ -4238,6 +4243,8 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
                 o = &c->off[i];
     if (!o && full_w > w && full_w <= 4096)
         w = full_w;                     /* a new one: the surface's whole width */
+    if (!o && frame)                    /* h2nx 1.1.0: and as high as the frame (its depth is shared) */
+        h = mh;
     if (c->cur_off >= 0 && o == &c->off[c->cur_off])
         return 1;
     zeta_release(c);                    /* h2nx: the main target's own depth is what is saved */
@@ -5546,7 +5553,14 @@ static int draw_vsh_any(VkrContext *c, const float *in, uint32_t nverts, uint32_
         in_bytes = (cp + 8u + 15u) & ~15u;
     }
     vb = end;
-    ib = vb + in_bytes;
+    int kept = 0;
+    if (!raw && st->vs_id && c->vs_kept[st->vs_id & 2047u].id == st->vs_id
+        && c->vs_kept[st->vs_id & 2047u].serial == c->upload_serial) {
+        vb = c->vs_kept[st->vs_id & 2047u].off;
+        kept = 1;
+        c->vs_kept_hits++;
+    }
+    ib = kept ? end : vb + in_bytes;
     end = ib + nidx * 4;
     if (raw) {
         uint32_t k, s;
@@ -5596,8 +5610,14 @@ static int draw_vsh_any(VkrContext *c, const float *in, uint32_t nverts, uint32_
         for (s = 0; s < raw->n; s++)
             if (!((vkept >> s) & 1u))
                 memcpy(c->buf_map + vdst[s], raw->data[s], raw->bytes[s]);
-    } else
+    } else if (!kept) {
         memcpy(c->buf_map + vb, in, in_bytes);
+        if (st->vs_id) {
+            c->vs_kept[st->vs_id & 2047u].id = st->vs_id;
+            c->vs_kept[st->vs_id & 2047u].serial = c->upload_serial;
+            c->vs_kept[st->vs_id & 2047u].off = vb;
+        }
+    }
     memcpy(c->buf_map + ib, idx, nidx * 4);
     ubo_commit(c, st, ub, fresh);
     c->up_draw += end - c->buf_used;

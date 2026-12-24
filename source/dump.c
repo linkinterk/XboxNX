@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "crash.h"
 #include "kernel.h"
 
 static bool write_file(const char *dir, const char *name, const void *p, size_t len)
@@ -160,13 +161,16 @@ bool dump_state(const Runner *r, const XDisc *disc, const char *dir, char *msg, 
         return false;
     }
     setvbuf(f, NULL, _IOLBF, 4096);
+    crash_step("volcado: el texto");
     text(f, r);
     fclose(f);
+    crash_step("volcado: la RAM y las páginas");
     if (!write_file(dir, "ram.bin", vm->ram, VM_RAM_SIZE) ||
         !write_file(dir, "paginas.bin", vm->pt, (size_t)(1u << 20) * sizeof(uint32_t))) {
         snprintf(msg, n, "No se pudo escribir en %s (%s)", dir, strerror(errno));
         return false;
     }
+    crash_step("volcado: default.xbe");
     /* el default.xbe del disco */
     XDiscFile xf;
     if (disc && xdisc_find(disc, "default.xbe", &xf)) {
@@ -185,6 +189,7 @@ bool dump_state(const Runner *r, const XDisc *disc, const char *dir, char *msg, 
             fclose(o);
         }
     }
+    crash_step(NULL);
     snprintf(msg, n, "Volcado guardado en %s", dir);
     return true;
 }

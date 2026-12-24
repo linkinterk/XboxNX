@@ -950,6 +950,7 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
             }
         }
         gpu_end_frame();
+        sw_frame_end();
         {
             /* v0.18.74: con el hilo de la GPU, se salta un cuadro solo si la
              * GPU todavía no terminó el anterior (y a lo sumo g_frameskip - 1
