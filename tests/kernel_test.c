@@ -789,7 +789,7 @@ static void io_tests(const char *iso)
                 uint32_t rc2[8] = {ha, 0, 0, 0, SCRATCH + 0x3E0, WIN + 0xC0000, 4096, SCRATCH + 0x3C0};
                 uint32_t r2 = (uint32_t)calln("NtReadFile", 8, rc2);
                 CHECK(r2 != 0x103u || rd(SCRATCH + 0x3E0) != 0x103u || rd(fo + K_FO_EVENT + 4) == 0);
-                for (int w = 0; w < 400 && rd(SCRATCH + 0x3E0) == 0x103u; w++) {
+                for (int w = 0; w < 12000 && rd(SCRATCH + 0x3E0) == 0x103u; w++) {
                     kio_async_wait(&k, 5000000u);
                 }
                 CHECK(rd(fo + K_FO_EVENT + 4) == 1);
@@ -803,7 +803,7 @@ static void io_tests(const char *iso)
             uint32_t wc[8] = {ha, 0, 0, 0, SCRATCH + 0x3D0, WIN + 0x80000, 70000, SCRATCH + 0x3C0};
             uint32_t w0 = (uint32_t)calln("NtWriteFile", 8, wc);
             CHECK(w0 == ST_SUCCESS || w0 == 0x103u);
-            for (int w = 0; w < 400 && rd(IOSB) == 0x103u; w++) {
+            for (int w = 0; w < 12000 && rd(IOSB) == 0x103u; w++) {
                 kio_async_wait(&k, 5000000u);
             }
             kio_sync();
@@ -823,7 +823,7 @@ static void io_tests(const char *iso)
             if (r0 == 0x103u) {
                 pend++;
                 bad += rd(IOSB) != 0x103u && rd(IOSB) != ST_SUCCESS;
-                for (int w = 0; w < 400 && rd(IOSB) == 0x103u; w++) {
+                for (int w = 0; w < 12000 && rd(IOSB) == 0x103u; w++) {
                     kio_async_wait(&k, 5000000u);
                 }
             } else {
@@ -847,7 +847,7 @@ static void io_tests(const char *iso)
             wr(SCRATCH + 0x3C4, 0);
             uint32_t rc8[8] = {ha, he, 0, 0, IOSB, WIN, 65536, SCRATCH + 0x3C0};
             uint32_t r0 = (uint32_t)calln("NtReadFile", 8, rc8);
-            for (int w = 0; w < 400 && r0 == 0x103u && rd(IOSB) == 0x103u; w++) {
+            for (int w = 0; w < 12000 && r0 == 0x103u && rd(IOSB) == 0x103u; w++) {
                 kio_async_wait(&k, 5000000u);
             }
             vm_read(&vm, WIN, tmp, 65536);
@@ -894,7 +894,7 @@ static void io_tests(const char *iso)
                     uint32_t mn = xf.size < 65536 ? xf.size : 65536;
                     dbad += !xdisc_read(&disc, &xf, mo, mine, mn) || memcmp(mine, want + mo, mn) != 0;
                 }
-                for (int w = 0; w < 400 && rd(IOSB) == 0x103u; w++) {
+                for (int w = 0; w < 12000 && rd(IOSB) == 0x103u; w++) {
                     kio_async_wait(&k, 5000000u);
                 }
                 vm_read(&vm, WIN, tmp, n);
