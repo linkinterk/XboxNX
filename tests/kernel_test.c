@@ -1594,8 +1594,7 @@ static void hw_tests(void)
             for (int t = 0; t < 2; t++) {
                 sw_state_set(s0);
                 v = t ? 0x140000 : 0x100000;
-                hw_mmio(&k, NV + 0x800040u, 4, true, &v);
-                hw_mmio(&k, NV + 0x800044u, 4, true, &v);
+                hw_mmio(&k, NV + 0x800044u, 4, true, &v); /* GET */
                 v += 4 * (t ? nb : na);
                 hw_mmio(&k, NV + 0x800040u, 4, true, &v);
                 hw_pfifo_hold(true), hw_pfifo_hold(false);
