@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static VkrContext *V;
 static uint8_t *g_ram;
@@ -229,6 +230,9 @@ bool gvk_init(GpuStats *st)
      * en dos pasadas (la luz aparte y el color con profundidad EQUAL) no salía:
      * el tranvía de Cairo Station, el cuerpo de los personajes. */
     setenv("RECOMP_MSAA", "1", 1);
+    /* v0.22.7: preguntar a la gráfica por las pruebas de visibilidad (a lo sumo
+     * cada 2 ms y solo si hay pendientes), sin esperar a que se muestre el cuadro */
+    setenv("RECOMP_ZP_POLL", "1", 0);
     V = vkr_create();
     if (!V) {
         return false;
@@ -913,6 +917,7 @@ bool gvk_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1,
     if (!V || pitch < 4 || h <= 0) {
         return false;
     }
+    gvk_query_poll(); /* de paso, varias veces por cuadro */
     bool swz = (mask & 0x10u) != 0;
     if (swz) {
         h = 1 << ((mask >> 8) & 0xF);
@@ -1072,8 +1077,21 @@ void gvk_flush_surface_async(uint32_t pa)
 
 /* v0.22.4: un informe listo: a la RAM, como el NV2A (hora, cuenta y al final
  * la marca de hecho; mientras, D3D lo ve pendiente y usa el anterior) */
+static uint64_t s_rep_t[256]; /* cuándo se pidió cada uno (por su dirección) */
+static uint64_t ns_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+
 static void report_write(uint32_t pa, uint64_t stamp, uint32_t count)
 {
+    uint64_t dt = ns_now() - s_rep_t[(pa >> 4) & 255];
+    g_st->zp_reports++;
+    g_st->zp_zero += count == 0;
+    g_st->zp_blind += count == 0x10000;
+    g_st->zp_ns += dt;
     pa &= g_ram_size - 1;
     if (!g_ram || pa + 16 > g_ram_size) {
         return;
@@ -1093,18 +1111,28 @@ void gvk_query_reset(void)
 
 bool gvk_query_report(uint32_t pa, uint64_t stamp)
 {
+    s_rep_t[(pa >> 4) & 255] = ns_now();
     if (!V || !vkr_zpass_report(V, pa, stamp)) {
         report_write(pa, stamp, 0x10000); /* sin dónde anotarla: visible */
     }
     return true;
 }
 
-void gvk_end_frame(void)
+/* v0.22.7: Halo 2 lee cada prueba justo dos cuadros después, y si no está lista
+ * la tira: hay que escribirla apenas la gráfica termina su cuadro. Hasta ahora
+ * se miraba solo al final del cuadro siguiente, y llegaba tarde: las luces de
+ * la prueba de la mirada (y los destellos) nunca brillaban. */
+void gvk_query_poll(void)
 {
-    s_frame++;
     if (V) {
         vkr_zpass_poll(V, report_write);
     }
+}
+
+void gvk_end_frame(void)
+{
+    s_frame++;
+    gvk_query_poll();
 }
 
 uint32_t gvk_query_collect(void)

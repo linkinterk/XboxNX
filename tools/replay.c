@@ -135,7 +135,8 @@ int main(int argc, char **argv)
         fclose(fe);
         g_estado = st;
     }
-    unsigned draws = 0;
+    unsigned draws = 0, inf_n = 0, inf_draw[64];
+    bool inf_on = false;
     uint32_t tex_fmt[4] = {0}, tex_off[4] = {0}, shader = 0, cctl = 0, prim = 0;
     const bool sin_cull = getenv("SIN_CULL") != NULL, cull_inv = getenv("CULL_INV") != NULL;
     /* v0.18.77: REPETIR=n el cuadro n veces (para medir el camino del juego ya
@@ -211,6 +212,19 @@ int main(int argc, char **argv)
             v ^= 1;
         }
         sw_method(m, v);
+        if (m == 0x17FC && !v && getenv("INFORMES")) { /* v0.22.7: cuánto cuenta cada prueba de visibilidad */
+            if (inf_on && inf_n < 64) {
+                uint32_t *p = (uint32_t *)(void *)(g_ram + 0x3FF0000 + inf_n * 16);
+                p[2] = 0xFFFFFFFFu, p[3] = 0x01000000;
+                sw_method(0x17CC, 0);
+                if (!gpu_query_report(0x3FF0000 + inf_n * 16, 1)) {
+                    p[2] = (uint32_t)sw_zpass_result(), p[3] = 0;
+                }
+                inf_draw[inf_n++] = draws + 1;
+            }
+            inf_on = false;
+        }
+        inf_on = inf_on || (m == 0x17CC && v);
         if (m == 0x17FC && !v) {
             draws++;
             if (list) {
@@ -240,6 +254,15 @@ int main(int argc, char **argv)
         gpu_end_frame();
         sw_frame_end();
     }
+    }
+    if (inf_n) {
+        for (int i = 0; i < 6; i++) {
+            gpu_flush_surface(dst), gpu_end_frame();
+        }
+        for (unsigned i = 0; i < inf_n; i++) {
+            const uint32_t *p = (const uint32_t *)(const void *)(g_ram + 0x3FF0000 + i * 16);
+            fprintf(stderr, "informe del dibujo %u: %u%s\n", inf_draw[i], p[2], p[3] ? " (pendiente)" : "");
+        }
     }
     fprintf(stderr, "visibilidad: %u píxeles pasaron Z\n", (unsigned)sw_zpass_result());
     if (getenv("ASYNC")) { /* el camino de la Switch: al PBO y a la RAM después */

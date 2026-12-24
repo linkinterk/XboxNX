@@ -2519,6 +2519,9 @@ static void rb_finish_(bool wait)
 static void impl_readback_poll(void)
 {
     if (g_vk) {
+#if defined(XBOXNX_VULKAN)
+        gvk_query_poll();
+#endif
         return;
     }
     if (G.ready) {

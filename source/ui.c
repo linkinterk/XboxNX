@@ -1197,6 +1197,10 @@ void ui_resumen_exit(Runner *r)
             fprintf(f, " %X:%04X=%08X", (unsigned)(hs->after_off[j][0] >> 16), (unsigned)(hs->after_off[j][0] & 0xFFFF),
                     (unsigned)hs->after_off[j][1]);
         }
+        if (gs->zp_reports) { /* v0.22.7 */
+            fprintf(f, " · Vulkan: %u contestadas (%u tapadas, %u sin medir), %.1f ms cada una", gs->zp_reports, gs->zp_zero,
+                    gs->zp_blind, (double)gs->zp_ns / 1e6 / gs->zp_reports);
+        }
         fprintf(f, "\n");
     }
     fprintf(f, "Al salir · gráficos: texturas con swizzle tomadas de lo dibujado %llu · ",

@@ -150,6 +150,10 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.7 (Vulkan): los informes de visibilidad se escriben apenas la gráfica
+termina el cuadro. Halo 2 lee cada uno dos cuadros después y descarta el que no
+llegó: las luces de la prueba de la mirada y los destellos no brillaban.
+
 v0.22.6 (Vulkan): profundidad por w (SET_CONTROL0 Z_PERSPECTIVE) como la pide
 Halo 2 y como h2nx, con el arma en primera persona en su propia franja, y las
 cuentas de los vertex programs sin que el compilador las reordene: contra los

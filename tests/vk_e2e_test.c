@@ -260,6 +260,20 @@ int main(int argc, char **argv)
         }
         printf("\n");
     }
+    { /* v0.22.7: el informe llega apenas la gráfica termina el cuadro, sin que
+       * haga falta otro (Halo 2 lo lee dos cuadros después y si no está, lo tira) */
+        uint32_t *rep = (uint32_t *)(void *)(ram + 0x03A00000u);
+        rep[3] = 0x01000000;
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        gpu_query_reset();
+        quad(FA, 0, 10, 10, 14, 14, 0, true);
+        gpu_query_report(0x03A00000u, 5);
+        gpu_flush_surface_async(FA), gpu_end_frame();
+        int ms = 0;
+        while (__atomic_load_n(&rep[3], __ATOMIC_ACQUIRE) && ms < 1000) usleep(1000), ms++;
+        printf("informe sin otro cuadro: %u en %d ms\n", rep[2], ms);
+        CHECK(ms < 200 && rep[2] == 16);
+    }
     { /* v0.22.4: las pruebas de visibilidad cuentan de verdad */
         const uint32_t ZA = 0x02C00000u, R = 0x03000000u;
         uint32_t *rep = (uint32_t *)(void *)(ram + R);

@@ -163,6 +163,8 @@ typedef struct GpuStats {
     unsigned draws, fallbacks, uploads, flushes, surfaces, textures;
     unsigned vs_draws, vs_progs, vs_bad, vs_cached, vs_saved, vs_const_vec;
     unsigned vs_known, vs_pre; /* vertex shaders guardados en la SD de otras veces y cuántos ya se compilaron por adelantado */
+    unsigned zp_reports, zp_zero, zp_blind; /* v0.22.7: informes de visibilidad escritos, con 0 y sin medir */
+    uint64_t zp_ns;       /* cuánto tardó cada uno desde que se pidió */
     unsigned vk_reused; /* v0.22.0: dibujos cuyos vértices ya estaban en la memoria de la GPU */
     unsigned vs_wait; /* v0.21.0, Vulkan: dibujos con los vértices en la CPU mientras su pipeline se compila */
     unsigned vs_deferred; /* dibujos que esperaron un cuadro a que su programa se compile (los hizo la CPU) */
