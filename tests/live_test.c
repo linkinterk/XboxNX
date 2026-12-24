@@ -38,12 +38,28 @@ int main(int argc, char **argv)
     const char env[] = "RECOMP_NET=1\r\nRECOMP_XBOX_TITLE_KEYS=save\\otra\\cosa.dat\r\n";
     put("build-test/sd/h2nx/h2nx env.txt", env, sizeof(env) - 1);
     for (int i = 0; i < 0x2000; i++) cfg[i] = (uint8_t)(i / 7 + 1);
-    put("build-test/sd/h2nx/save/DiskConfig.bin", cfg, 0x2000);
+    /* como lo deja h2nx en la Switch: el disco entero, y otro vacío que no sirve */
+    static uint8_t img[0x3000];
+    put("build-test/sd/h2nx/game/Partition0.img", img, 0x3000);
+    put("build-test/sd/h2nx/save/otra/DiskConfig.bin", img, 0x2000);
+    memcpy(img + 0x1000, cfg, 0x2000);
+    put("build-test/sd/h2nx/save/Partition0.img", img, 0x3000);
+    put("build-test/sd/XboxNX/cuenta_live.bin", b, 0x100); /* una mala de antes */
+    CHECK(!system("mkdir -p build-test/sd/h2nx/save/UDATA/4d530064/ABCDEF012345 build-test/sd/XboxNX/hdd_live/Partition1/UDATA/4D530064"), "perfil");
+    put("build-test/sd/h2nx/save/UDATA/4d530064/ABCDEF012345/profile", cfg, 5000);
+    put("build-test/sd/h2nx/save/UDATA/4d530064/TitleMeta.xbx", cfg, 50);
+    put("build-test/sd/XboxNX/hdd_live/Partition1/UDATA/4D530064/TitleMeta.xbx", cfg, 7);
+    CHECK(!system("cp -r build-test/sd/h2nx build-test/sd/h2nx_antes"), "copia");
     CHECK(kernel_live_ready(ROOT), "no halló la EEPROM de h2nx");
     kio_set_media(&k, NULL, ROOT "_live");
     CHECK(kernel_net_identity(&k, true, mac), "identidad");
     CHECK(!memcmp(mac, e + 0x40, 6), "la MAC no es la de la consola");
     CHECK(strstr(kernel_live_info(), "claves bien") && strstr(kernel_live_info(), "cuenta bien"), "claves o cuenta");
+    CHECK(strstr(kernel_live_info(), "perfil copiado"), "el perfil");
+    CHECK(!system("cmp build-test/sd/h2nx/save/UDATA/4d530064/ABCDEF012345/profile build-test/sd/XboxNX/hdd_live/Partition1/UDATA/4D530064/ABCDEF012345/profile"
+                  " && test $(stat -c %s build-test/sd/XboxNX/hdd_live/Partition1/UDATA/4D530064/TitleMeta.xbx) = 7"
+                  " && test $(ls build-test/sd/XboxNX/hdd_live/Partition1/UDATA | wc -l) = 1"
+                  " && diff -r build-test/sd/h2nx build-test/sd/h2nx_antes"), "perfil distinto, algo pisado o h2nx cambiado");
     vm_read(&vm, kernel_data_va(&k, "XboxSignatureKey"), b, 16);
     CHECK(!memcmp(b, keys + 16, 16), "clave de firma");
     vm_read(&vm, kernel_data_va(&k, "XboxAlternateSignatureKeys"), b, 256);
@@ -58,7 +74,8 @@ int main(int argc, char **argv)
     CHECK(stat(ROOT "/raw-partition0.bin", &st) != 0, "tocó el disco de siempre");
     /* la cuenta del juego manda: no se pisa */
     cfg[0x900] ^= 1;
-    put("build-test/sd/h2nx/save/DiskConfig.bin", cfg, 0x2000);
+    img[0x1900] ^= 1;
+    put("build-test/sd/h2nx/save/Partition0.img", img, 0x3000);
     CHECK(kernel_net_identity(&k, true, mac), "otra vez");
     f = fopen(ROOT "_live/raw-partition0.bin", "rb");
     CHECK(f && fread(raw, 1, 0x3000, f) == 0x3000 && raw[0x1900] != cfg[0x900], "pisó la cuenta");

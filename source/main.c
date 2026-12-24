@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.23.1"
+#define APP_VER   "0.23.2"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1027,7 +1027,7 @@ static void menu_build(int act)
             net_status(st, sizeof(st));
             MENU_VAL(menu_add("Estado", false, false), "%s", st);
         }
-        MENU_VAL(menu_add("Xbox Live", false, false), "%s", kernel_live_info());
+        MENU_VAL(menu_add("Xbox Live", false, false), "%.70s", kernel_live_info());
         snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s",
                  net_mode() == NET_LIVE ? "Vale al volver a abrir el juego. Insignia usa su propio disco: tu campaña no se toca."
                                         : "Vale al volver a abrir el juego.");

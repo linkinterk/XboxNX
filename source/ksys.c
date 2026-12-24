@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include <dirent.h>
+#include <sys/stat.h>
 #include <strings.h>
 #include <time.h>
 #ifdef __SWITCH__
@@ -684,8 +685,33 @@ static bool has_ci(const char *s, const char *w)
 }
 
 enum { LIVE_EEPROM, LIVE_KEYS, LIVE_ACCT };
+/* ¿Hay alguna cuenta en estos sectores (8 a 23)? Van en los 12 a 19. */
+static bool acct_any(const uint8_t *q)
+{
+    for (unsigned i = 0x800; i < 0x1800; i++) {
+        if (q[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static size_t live_try(int what, const char *path, uint8_t *b, size_t cap)
 {
+    size_t pl = strlen(path);
+    if (what == LIVE_ACCT) {
+        /* v0.23.2: h2nx en Windows los guarda solos (DiskConfig.bin, 8 KB); en
+         * la Switch, dentro del disco entero (Partition0.img) */
+        bool img = pl > 4 && !strcasecmp(path + pl - 4, ".img");
+        FILE *f = cap >= ACCT_SIZE ? fopen(path, "rb") : NULL;
+        size_t n = 0;
+        memset(b, 0, cap);
+        if (f) {
+            n = fseek(f, img ? (long)ACCT_OFF : 0, SEEK_SET) == 0 ? fread(b, 1, ACCT_SIZE, f) : 0;
+            fclose(f);
+        }
+        return n >= 0x1000 && acct_any(b) ? ACCT_SIZE : 0;
+    }
     size_t n = file_all(path, b, cap);
     if (what == LIVE_EEPROM) {
         uint8_t e[EEPROM_SIZE];
@@ -697,10 +723,7 @@ static size_t live_try(int what, const char *path, uint8_t *b, size_t cap)
         memset(e, 0, sizeof(e));
         return ok ? n : 0;
     }
-    if (what == LIVE_KEYS) {
-        return n == TITLE_KEYS ? n : 0;
-    }
-    return n >= 0x1000 && n <= ACCT_SIZE ? n : 0; /* DiskConfig.bin */
+    return n == TITLE_KEYS ? n : 0;
 }
 
 static size_t live_walk(int what, const char *dir, int depth, unsigned *left, uint8_t *b, size_t cap)
@@ -716,7 +739,9 @@ static size_t live_walk(int what, const char *dir, int depth, unsigned *left, ui
         if (nm[0] == '.' || (size_t)snprintf(p, sizeof(p), "%s/%s", dir, nm) >= sizeof(p)) {
             continue;
         }
-        if (l > 4 && !strcasecmp(nm + l - 4, ".bin")) {
+        if (what == LIVE_ACCT && !strcasecmp(nm, "Partition0.img")) {
+            got = live_try(what, p, b, cap);
+        } else if (l > 4 && !strcasecmp(nm + l - 4, ".bin")) {
             if (what == LIVE_EEPROM ? has_ci(nm, "eeprom") : what == LIVE_KEYS ? has_ci(nm, "key") || has_ci(nm, "clave")
                                                                                 : has_ci(nm, "diskconfig")) {
                 got = live_try(what, p, b, cap);
@@ -731,6 +756,150 @@ static size_t live_walk(int what, const char *dir, int depth, unsigned *left, ui
     return got;
 }
 
+/* La carpeta de h2nx, al lado de la de XboxNX. */
+static bool h2nx_dir(Kernel *k, char *h2, size_t cap)
+{
+    eeprom_beside(k, "", h2, cap - 8); /* .../switch/XboxNX/ */
+    size_t l = strlen(h2);
+    while (l && h2[l - 1] == '/') {
+        h2[--l] = 0;
+    }
+    char *sl = strrchr(h2, '/');
+    if (sl) {
+        strcpy(sl + 1, "h2nx");
+    }
+    return sl != NULL;
+}
+
+/* ---- v0.23.2: los perfiles de h2nx ----
+ * Los de Halo 2 van firmados con las mismas claves, así que valen en el disco
+ * de Insignia. Se copian una vez (perfiles_h2nx.txt lo recuerda), sin pisar
+ * nada; en h2nx solo se lee. */
+static bool copy_file(const char *a, const char *b, uint64_t *left)
+{
+    static uint8_t buf[65536];
+    FILE *i = fopen(a, "rb"), *o = i ? fopen(b, "wb") : NULL;
+    bool ok = o != NULL;
+    size_t n;
+    while (ok && (n = fread(buf, 1, sizeof(buf), i)) > 0) {
+        ok = n <= *left && fwrite(buf, 1, n, o) == n;
+        *left -= ok ? n : 0;
+    }
+    if (i) {
+        ok &= !ferror(i);
+        fclose(i);
+    }
+    if (o) {
+        ok &= fclose(o) == 0;
+        if (!ok) {
+            remove(b);
+        }
+    }
+    return ok;
+}
+
+/* Archivos copiados, o -1 si algo falló. */
+static int copy_tree(const char *a, const char *b, int depth, uint64_t *left)
+{
+    DIR *d = opendir(a);
+    struct dirent *e;
+    int n = 0;
+    if (!d) {
+        return -1;
+    }
+    mkdir(b, 0775);
+    while (n >= 0 && (e = readdir(d))) {
+        char x[512], y[512];
+        struct stat s, t;
+        if (e->d_name[0] == '.' || (size_t)snprintf(x, sizeof(x), "%s/%s", a, e->d_name) >= sizeof(x) ||
+            (size_t)snprintf(y, sizeof(y), "%s/%s", b, e->d_name) >= sizeof(y) || stat(x, &s) != 0) {
+            continue;
+        }
+        if (S_ISDIR(s.st_mode)) {
+            int m = depth > 0 ? copy_tree(x, y, depth - 1, left) : 0;
+            n = m < 0 ? -1 : n + m;
+        } else if (stat(y, &t) != 0) {
+            n = copy_file(x, y, left) ? n + 1 : -1;
+        }
+    }
+    closedir(d);
+    return n;
+}
+
+/* La primera carpeta .../UDATA/<título> bajo dir. */
+static bool find_udata(const char *dir, const char *title, int depth, unsigned *left, char *out, size_t cap)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    bool got = false;
+    while (d && !got && (e = readdir(d)) && *left) {
+        (*left)--;
+        char p[512];
+        if (strchr(e->d_name, '.') || (size_t)snprintf(p, sizeof(p), "%s/%s", dir, e->d_name) >= sizeof(p)) {
+            continue;
+        }
+        if (!strcasecmp(e->d_name, "UDATA")) {
+            DIR *u = opendir(p);
+            struct dirent *t;
+            while (u && !got && (t = readdir(u))) {
+                got = !strcasecmp(t->d_name, title) && (size_t)snprintf(out, cap, "%s/%s", p, t->d_name) < cap;
+            }
+            if (u) {
+                closedir(u);
+            }
+        } else if (depth > 0) {
+            got = find_udata(p, title, depth - 1, left, out, cap);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return got;
+}
+
+static int import_profiles(Kernel *k, uint32_t title)
+{
+    char h2[300], a[512], b[400], t[16];
+    struct stat s;
+    unsigned left = 4000;
+    uint64_t bytes = 64u << 20;
+    snprintf(b, sizeof(b), "%s/perfiles_h2nx.txt", k->hdd_root);
+    snprintf(t, sizeof(t), "%08x", (unsigned)title);
+    if (title != 0x4D530064u || stat(b, &s) == 0 || !h2nx_dir(k, h2, sizeof(h2)) ||
+        !find_udata(h2, t, 3, &left, a, sizeof(a))) {
+        return 0;
+    }
+    static const char *const sub[] = {"", "/Partition1", "/Partition1/UDATA"};
+    for (int i = 0; i < 3; i++) {
+        snprintf(b, sizeof(b), "%s%s", k->hdd_root, sub[i]);
+        mkdir(b, 0775);
+    }
+    /* la carpeta del título puede estar ya, con otras mayúsculas */
+    char nm[16];
+    snprintf(nm, sizeof(nm), "%s", t);
+    DIR *d = opendir(b);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strcasecmp(e->d_name, t)) {
+            snprintf(nm, sizeof(nm), "%.12s", e->d_name);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    snprintf(b, sizeof(b), "%s/Partition1/UDATA/%s", k->hdd_root, nm);
+    int n = copy_tree(a, b, 3, &bytes);
+    if (n > 0) {
+        snprintf(b, sizeof(b), "%s/perfiles_h2nx.txt", k->hdd_root);
+        FILE *f = fopen(b, "w");
+        if (f) {
+            fprintf(f, "Perfiles de Halo 2 copiados de h2nx: %d archivos. Borra este archivo para copiarlos otra vez.\n", n);
+            fclose(f);
+        }
+    }
+    return n;
+}
+
 static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_t cap)
 {
     static const char *const var[] = {"RECOMP_XBOX_EEPROM=", "RECOMP_XBOX_TITLE_KEYS=", "RECOMP_DISK_CONFIG="};
@@ -739,16 +908,10 @@ static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_
     if (what == LIVE_KEYS && title != 0x4D530064u) { /* las de h2nx son de Halo 2 */
         return 0;
     }
-    eeprom_beside(k, "", h2, sizeof(h2) - 8); /* .../switch/XboxNX/ */
-    size_t l = strlen(h2);
-    while (l && h2[l - 1] == '/') {
-        h2[--l] = 0;
-    }
-    char *sl = strrchr(h2, '/');
-    if (!sl) {
+    if (!h2nx_dir(k, h2, sizeof(h2))) {
         return 0;
     }
-    strcpy(sl + 1, "h2nx");
+    size_t l;
     DIR *d = opendir(h2);
     struct dirent *e;
     while (d && !n && (e = readdir(d))) { /* las rutas de su env.txt */
@@ -825,7 +988,7 @@ static size_t live_find(Kernel *k, int what, uint32_t title, uint8_t *b, size_t 
     return n;
 }
 
-static char g_live[96] = "se mira al arrancar un juego";
+static char g_live[128] = "se mira al arrancar un juego";
 static bool g_live_on;
 const char *kernel_live_info(void) { return g_live; }
 
@@ -1028,9 +1191,8 @@ bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6])
     if (raw && in) {
         snprintf(p, sizeof(p), "%s/raw-partition0.bin", k->hdd_root);
         file_all(p, raw, ACCT_OFF + ACCT_SIZE);
-#define ACCT_ANY(q) ({ bool a_ = false; for (int i_ = 0x800; i_ < 0x1800; i_++) a_ |= (q)[i_] != 0; a_; }) /* sectores 12 a 19 */
-        acct = ACCT_ANY(raw + ACCT_OFF);
-        if (!acct && live_find(k, LIVE_ACCT, 0, in, ACCT_SIZE + 1) && ACCT_ANY(in)) {
+        acct = acct_any(raw + ACCT_OFF);
+        if (!acct && live_find(k, LIVE_ACCT, 0, in, ACCT_SIZE + 1)) {
             FILE *f = fopen(p, "r+b");
             f = f ? f : fopen(p, "w+b");
             if (f) {
@@ -1039,13 +1201,13 @@ bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6])
                 acct &= fclose(f) == 0;
             }
         }
-#undef ACCT_ANY
     }
     free(raw);
     free(in);
     bool id = g_eeprom_src == 2;
-    snprintf(g_live, sizeof(g_live), "EEPROM %s · claves %s · cuenta %s", id ? "bien" : "falta", keys ? "bien" : "faltan",
-             acct ? "bien" : "falta");
+    int prof = id && keys ? import_profiles(k, title) : 0;
+    snprintf(g_live, sizeof(g_live), "EEPROM %s · claves %s · cuenta %s%s", id ? "bien" : "falta", keys ? "bien" : "faltan",
+             acct ? "bien" : "falta", prof > 0 ? " · perfil copiado" : prof < 0 ? " · perfil sin copiar" : "");
     return id;
 }
 

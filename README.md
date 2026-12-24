@@ -150,6 +150,9 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.23.2: la cuenta de h2nx en la Switch está en `Partition0.img` (no en DiskConfig.bin, que es
+la de Windows): ahora se halla. Los perfiles de Halo 2 de h2nx se copian una vez a hdd_live.
+
 v0.23.1: lo de Insignia que se halla en h2nx se copia a /switch/XboxNX la primera vez
 (`eeprom_live.bin`, `claves_4D530064.bin`, `cuenta_live.bin`): después h2nx no hace falta.
 
