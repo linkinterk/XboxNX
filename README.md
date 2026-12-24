@@ -150,6 +150,14 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.23.0 (red): la tarjeta de red del Xbox (source/net.c, adaptada de h2nx: xboxrecomp-toolkit,
+MIT, sp00nz). Menú > Red: System Link por Wi-Fi (mismo formato que h2nx, UDP 30740) e
+Insignia. Para Insignia hace falta lo tuyo, que XboxNX solo lee: `eeprom_consola.bin`,
+`claves_4D530064.bin` (288 bytes) y `cuenta_live.bin` (los sectores 8 a 23 del disco) en
+/switch/XboxNX, o los que ya tenga h2nx en /switch/h2nx. Usa su propio disco (hdd_live):
+las partidas de siempre no se tocan. Sin una EEPROM comprobada nada sale a Internet. Lo
+que pasa queda en red.txt, sin contenidos ni datos de la consola.
+
 v0.22.17 (velocidad, combate): las órdenes al sonido ya no esperan a que termine la
 mezcla (solo a la voz que tocan), y las copias de efectos al GP van en una cola. Una
 voz apagada ya no se queda sin su aviso cuando se apagan muchas a la vez.

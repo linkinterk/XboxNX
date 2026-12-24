@@ -4,6 +4,7 @@
  * Colores del tema oscuro de hakuX (ui/theme/Theme.kt): fondo casi negro,
  * superficies grises y el verde de la época de Xbox aclarado para leerse.
  */
+#include "net.h"
 #include "ui.h"
 #include "crash.h"
 
@@ -997,6 +998,11 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             fprintf(f, "XboxNX v%s · resumen (cada ~30 s: promedios de esos 30 s)\n", s->version ? s->version : "?");
             fprintf(f, "GPU: %s · Vulkan: %s\n", gpu_info(), vk_probe_info()); /* v0.18.93 */
             fprintf(f, "EEPROM: %s\n", kernel_eeprom_info());                  /* v0.20.0 */
+            { /* v0.23.0 */
+                char st[160];
+                net_status(st, sizeof(st));
+                fprintf(f, "Red: %s · Xbox Live: %s\n", st, kernel_live_info());
+            }
             fprintf(f, "Relojes: %s\n", clocks_info()); /* v0.22.9 */
             fprintf(f, "Pantalla directa: %s\n", gpu_direct_live() ? "sí" : gpu_direct_ready() ? "lista, todavía no" : "no");
         }

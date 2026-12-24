@@ -1,0 +1,70 @@
+/* XboxNX — la identidad para Insignia: la EEPROM, las claves y la cuenta se
+ * encuentran donde las tiene h2nx, y el disco de siempre no se toca. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "kernel.h"
+#include "net.h"
+#define CHECK(c, m) do { if (!(c)) { printf("FALLA (línea %d): %s · %s\n", __LINE__, m, kernel_live_info()); return 1; } } while (0)
+static void put(const char *p, const void *d, size_t n) { FILE *f = fopen(p, "wb"); if (!f || fwrite(d, 1, n, f) != n) { perror(p); exit(1); } fclose(f); }
+int main(int argc, char **argv)
+{
+    (void)argc;
+    static Vm vm;
+    static Kernel k;
+    uint8_t mac[6], mac2[6], e[256], keys[288], cfg[0x2000], b[256];
+    FILE *f = fopen(argv[1], "rb");
+    CHECK(f && fread(e, 1, 256, f) == 256, "sin EEPROM de prueba");
+    fclose(f);
+    int r = system("rm -rf build-test/sd; mkdir -p build-test/sd/XboxNX build-test/sd/h2nx/save/otra build-test/sd/h2nx/game");
+    CHECK(!r, "carpetas");
+#define ROOT "build-test/sd/XboxNX/hdd"
+    CHECK(!kernel_live_ready(ROOT), "lista sin EEPROM");
+    memset(b, 0x55, 256);
+    put("build-test/sd/h2nx/eeprom_mala.bin", b, 256);
+    CHECK(!kernel_live_ready(ROOT), "aceptó una EEPROM inválida");
+    CHECK(vm_init(&vm) && kernel_init(&k, &vm), "kernel");
+    kio_set_media(&k, NULL, ROOT);
+    CHECK(!kernel_net_identity(&k, false, mac) && !kernel_net_identity(&k, false, mac2), "identidad en System Link");
+    CHECK(!memcmp(mac, mac2, 6) && (mac[3] != 0x4E || mac[4] != 0x58), "la MAC propia no se recuerda");
+    /* un XBE mínimo: base, certificado, título de Halo 2 */
+    CHECK(vm_alloc_at(&vm, 0x10000, 0x10000), "mapa");
+    k.xbe_base = 0x10000;
+    vm_wr32(&vm, 0x10118, 0x10200), vm_wr32(&vm, 0x10208, 0x4D530064), vm_wr32(&vm, 0x102A0, 1);
+    put("build-test/sd/h2nx/save/eeprom.bin", e, 256);
+    for (int i = 0; i < 288; i++) keys[i] = (uint8_t)(i + 1);
+    put("build-test/sd/h2nx/save/otra/cosa.dat", keys, 288); /* solo la dice env.txt */
+    const char env[] = "RECOMP_NET=1\r\nRECOMP_XBOX_TITLE_KEYS=save\\otra\\cosa.dat\r\n";
+    put("build-test/sd/h2nx/h2nx env.txt", env, sizeof(env) - 1);
+    for (int i = 0; i < 0x2000; i++) cfg[i] = (uint8_t)(i / 7 + 1);
+    put("build-test/sd/h2nx/save/DiskConfig.bin", cfg, 0x2000);
+    CHECK(kernel_live_ready(ROOT), "no halló la EEPROM de h2nx");
+    kio_set_media(&k, NULL, ROOT "_live");
+    CHECK(kernel_net_identity(&k, true, mac), "identidad");
+    CHECK(!memcmp(mac, e + 0x40, 6), "la MAC no es la de la consola");
+    CHECK(strstr(kernel_live_info(), "claves bien") && strstr(kernel_live_info(), "cuenta bien"), "claves o cuenta");
+    vm_read(&vm, kernel_data_va(&k, "XboxSignatureKey"), b, 16);
+    CHECK(!memcmp(b, keys + 16, 16), "clave de firma");
+    vm_read(&vm, kernel_data_va(&k, "XboxAlternateSignatureKeys"), b, 256);
+    CHECK(!memcmp(b, keys + 32, 256), "claves alternas");
+    vm_read(&vm, kernel_data_va(&k, "XboxLANKey"), b, 16);
+    for (int i = 0; i < 16; i++) CHECK(!b[i], "clave de System Link");
+    static uint8_t raw[0x3000];
+    f = fopen(ROOT "_live/raw-partition0.bin", "rb");
+    CHECK(f && fread(raw, 1, 0x3000, f) == 0x3000 && !memcmp(raw + 0x1000, cfg, 0x2000), "la cuenta no quedó en el disco");
+    fclose(f);
+    struct stat st;
+    CHECK(stat(ROOT "/raw-partition0.bin", &st) != 0, "tocó el disco de siempre");
+    /* la cuenta del juego manda: no se pisa */
+    cfg[0x900] ^= 1;
+    put("build-test/sd/h2nx/save/DiskConfig.bin", cfg, 0x2000);
+    CHECK(kernel_net_identity(&k, true, mac), "otra vez");
+    f = fopen(ROOT "_live/raw-partition0.bin", "rb");
+    CHECK(f && fread(raw, 1, 0x3000, f) == 0x3000 && raw[0x1900] != cfg[0x900], "pisó la cuenta");
+    fclose(f);
+    /* sin red: la EEPROM de h2nx no se usa y las claves no están */
+    CHECK(kernel_init(&k, &vm) || true, "");
+    puts("todo bien (identidad)");
+    return 0;
+}

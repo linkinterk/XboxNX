@@ -2,6 +2,7 @@
  * XboxNX — hardware del Xbox simulado (etapa 3e). Ver hw.h.
  */
 #include "hw.h"
+#include "net.h"
 #include "nv2a_sw.h"
 #include "gpu.h"
 #include "prof.h"
@@ -116,7 +117,6 @@ enum { PB_GO, PB_FLIP, PB_TRAP, PB_FIFO, PB_ERROR };
 
 typedef struct Hw {
     uint8_t *nv;          /* 16 MB de registros del NV2A */
-    uint8_t nic[NIC_SIZE];
     uint64_t next_vblank;
     uint64_t alarm_due;
     bool alarm_on;
@@ -447,6 +447,7 @@ void hw_pfifo_stats(uint64_t *runs, uint64_t *ns_busy, uint64_t *waits, uint64_t
 bool hw_init(Kernel *k)
 {
     hw_pfifo_detach(); /* el hilo no toca nada mientras se reinicia */
+    net_detach();
     if (!g_hw.nv) {
         g_hw.nv = calloc(1, NV2A_SIZE);
     } else {
@@ -520,6 +521,9 @@ uint32_t hw_irq_lines(const Kernel *k)
     }
     if (usb_irq()) {
         lines |= 1u << HW_IRQ_USB0;
+    }
+    if (net_irq()) {
+        lines |= 1u << HW_IRQ_NIC;
     }
     return lines;
 }
@@ -1342,20 +1346,6 @@ static void nv_write(Kernel *k, uint32_t off, int size, uint32_t value)
     }
 }
 
-static uint32_t buf_rd(const uint8_t *b, uint32_t off, int size);
-static void buf_wr(uint8_t *b, uint32_t off, int size, uint32_t v);
-
-/* ================================================================ acceso */
-
-static uint32_t buf_rd(const uint8_t *b, uint32_t off, int size)
-{
-    uint32_t v = 0;
-    memcpy(&v, b + off, (size_t)size);
-    return v;
-}
-
-static void buf_wr(uint8_t *b, uint32_t off, int size, uint32_t v) { memcpy(b + off, &v, (size_t)size); }
-
 bool hw_mmio(void *kernel, uint32_t addr, int size, bool write, uint32_t *value)
 {
     Kernel *k = kernel;
@@ -1400,9 +1390,9 @@ bool hw_mmio(void *kernel, uint32_t addr, int size, bool write, uint32_t *value)
         }
     } else if (addr >= NIC_BASE && addr - NIC_BASE + (uint32_t)size <= NIC_SIZE) {
         if (write) {
-            buf_wr(g_hw.nic, addr - NIC_BASE, size, *value);
+            net_write(k, addr - NIC_BASE, size, *value);
         } else {
-            *value = buf_rd(g_hw.nic, addr - NIC_BASE, size);
+            *value = net_read(addr - NIC_BASE, size);
         }
     } else if (addr >= FLASH_BASE) {
         if (!write) {
@@ -1514,6 +1504,7 @@ void hw_tick(Kernel *k)
     prof_push(PROF_HW);
     aci_tick(k);
     usb_tick(k->now_ns);
+    net_tick(k);
     prof_pop();
     prof_push(PROF_APU);
     apu_tick(k);

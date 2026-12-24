@@ -15,6 +15,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <dirent.h>
+#include <strings.h>
+#include <time.h>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
+#include "net.h"
 #include "disc.h"
 #include "kernel.h"
 #include "hw.h"
@@ -644,17 +652,175 @@ static void eeprom_beside(Kernel *k, const char *name, char *p, size_t n)
     snprintf(p + at, n - at, "%s", name);
 }
 
+/* ---- v0.23.0: la identidad para Xbox Live (Insignia) ----
+ * Tres cosas, todas del usuario y solo leídas: la EEPROM de su consola, las
+ * claves del juego (288 bytes: LAN 16, firma 16 y 16 alternas, sacadas de su
+ * BIOS) y su cuenta (los sectores 8 a 23 del disco). XboxNX las busca con sus
+ * nombres en su carpeta y, si no, donde las tiene h2nx (/switch/h2nx: lo que
+ * diga su env.txt, o por tamaño y contenido). Nada de esto va a un registro. */
+#define TITLE_KEYS 288u
+#define ACCT_OFF 0x1000u
+#define ACCT_SIZE 0x2000u
+
+static size_t file_all(const char *path, uint8_t *b, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(b, 1, cap, f) : 0;
+    if (f) {
+        fclose(f);
+    }
+    return n;
+}
+
+static bool has_ci(const char *s, const char *w)
+{
+    size_t l = strlen(w);
+    for (; *s; s++) {
+        if (!strncasecmp(s, w, l)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+enum { LIVE_EEPROM, LIVE_KEYS, LIVE_ACCT };
+static size_t live_try(int what, const char *path, uint8_t *b, size_t cap)
+{
+    size_t n = file_all(path, b, cap);
+    if (what == LIVE_EEPROM) {
+        uint8_t e[EEPROM_SIZE];
+        if (n != EEPROM_SIZE) {
+            return 0;
+        }
+        memcpy(e, b, sizeof(e));
+        bool ok = kernel_eeprom_decrypt(e) != NULL;
+        memset(e, 0, sizeof(e));
+        return ok ? n : 0;
+    }
+    if (what == LIVE_KEYS) {
+        return n == TITLE_KEYS ? n : 0;
+    }
+    return n >= 0x1000 && n <= ACCT_SIZE ? n : 0; /* DiskConfig.bin */
+}
+
+static size_t live_walk(int what, const char *dir, int depth, unsigned *left, uint8_t *b, size_t cap)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    size_t got = 0;
+    while (d && !got && (e = readdir(d)) && *left) {
+        (*left)--;
+        char p[512];
+        const char *nm = e->d_name;
+        size_t l = strlen(nm);
+        if (nm[0] == '.' || (size_t)snprintf(p, sizeof(p), "%s/%s", dir, nm) >= sizeof(p)) {
+            continue;
+        }
+        if (l > 4 && !strcasecmp(nm + l - 4, ".bin")) {
+            if (what == LIVE_EEPROM ? has_ci(nm, "eeprom") : what == LIVE_KEYS ? has_ci(nm, "key") || has_ci(nm, "clave")
+                                                                                : has_ci(nm, "diskconfig")) {
+                got = live_try(what, p, b, cap);
+            }
+        } else if (depth > 0 && !strchr(nm, '.')) {
+            got = live_walk(what, p, depth - 1, left, b, cap); /* si no es carpeta, opendir falla */
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return got;
+}
+
+/* Una de las tres: a b (cuántos bytes, 0 no está). title: el juego. */
+static size_t live_find(Kernel *k, int what, uint32_t title, uint8_t *b, size_t cap)
+{
+    static const char *const var[] = {"RECOMP_XBOX_EEPROM=", "RECOMP_XBOX_TITLE_KEYS=", "RECOMP_DISK_CONFIG="};
+    char nm[32], p[512], h2[300];
+    snprintf(nm, sizeof(nm), "claves_%08X.bin", (unsigned)title);
+    eeprom_beside(k, what == LIVE_EEPROM ? "eeprom_consola.bin" : what == LIVE_KEYS ? nm : "cuenta_live.bin", p, sizeof(p));
+    size_t n = live_try(what, p, b, cap);
+    if (n || (what == LIVE_KEYS && title != 0x4D530064u)) { /* las de h2nx son de Halo 2 */
+        return n;
+    }
+    eeprom_beside(k, "", h2, sizeof(h2) - 8); /* .../switch/XboxNX/ */
+    size_t l = strlen(h2);
+    while (l && h2[l - 1] == '/') {
+        h2[--l] = 0;
+    }
+    char *sl = strrchr(h2, '/');
+    if (!sl) {
+        return 0;
+    }
+    strcpy(sl + 1, "h2nx");
+    DIR *d = opendir(h2);
+    struct dirent *e;
+    while (d && !n && (e = readdir(d))) { /* las rutas de su env.txt */
+        l = strlen(e->d_name);
+        if (l < 4 || strcasecmp(e->d_name + l - 4, ".txt") || !has_ci(e->d_name, "env")) {
+            continue;
+        }
+        snprintf(p, sizeof(p), "%s/%.200s", h2, e->d_name);
+        FILE *f = fopen(p, "r");
+        char line[400];
+        while (f && !n && fgets(line, sizeof(line), f)) {
+            char *v = line + strspn(line, " \t");
+            if (strncmp(v, var[what], strlen(var[what]))) {
+                continue;
+            }
+            v += strlen(var[what]);
+            v += strspn(v, " \t\"");
+            v[strcspn(v, "\r\n\"")] = 0;
+            for (char *q = v; *q; q++) {
+                *q = *q == '\\' ? '/' : *q;
+            }
+            n = live_try(what, v, b, cap);
+            if (!n) { /* relativa a su carpeta */
+                snprintf(p, sizeof(p), "%s/%.200s", h2, v);
+                n = live_try(what, p, b, cap);
+            }
+        }
+        if (f) {
+            fclose(f);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    unsigned left = 4000;
+    return n ? n : live_walk(what, h2, 3, &left, b, cap);
+}
+
+static char g_live[96] = "se mira al arrancar un juego";
+static bool g_live_on;
+const char *kernel_live_info(void) { return g_live; }
+
+/* ¿Hay una EEPROM de consola con la que entrar? */
+bool kernel_live_ready(const char *hdd_root)
+{
+    static Kernel t; /* solo por hdd_root */
+    uint8_t e[EEPROM_SIZE + 1];
+    snprintf(t.hdd_root, sizeof(t.hdd_root), "%s", hdd_root);
+    bool ok = live_find(&t, LIVE_EEPROM, 0, e, sizeof(e)) != 0;
+    memset(e, 0, sizeof(e));
+    if (!ok) {
+        snprintf(g_live, sizeof(g_live), "falta eeprom_consola.bin (256 bytes)");
+    }
+    return ok;
+}
+
 static bool eeprom_console_load(Kernel *k)
 {
     char p[260];
     uint8_t e[EEPROM_SIZE + 1];
     eeprom_beside(k, "eeprom_consola.bin", p, sizeof(p));
-    FILE *f = fopen(p, "rb");
-    if (!f) {
+    size_t got = file_all(p, e, sizeof(e));
+    if (!got && g_live_on) {
+        got = live_find(k, LIVE_EEPROM, 0, e, sizeof(e));
+    }
+    if (!got) {
         return false;
     }
-    size_t got = fread(e, 1, sizeof(e), f);
-    fclose(f);
+    FILE *f;
     const char *v = got == EEPROM_SIZE ? kernel_eeprom_decrypt(e) : NULL;
     if (!v) {
         g_eeprom_src = -1;
@@ -780,6 +946,72 @@ static uint8_t *eeprom(Kernel *k)
         vm_write(k->vm, hd, g_eeprom + 0x1C, 16);
     }
     return g_eeprom;
+}
+
+/* La red va a arrancar con este juego (net.c). live: con Insignia. mac: la de
+ * la consola. true: la EEPROM es la del usuario, comprobada. */
+bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6])
+{
+    static const uint8_t def[6] = {0x00, 0x50, 0xF2, 0x4E, 0x58, 0x01};
+    g_live_on = live;
+    g_eeprom_ready = false;
+    uint8_t *e = eeprom(k);
+    if (g_eeprom_src != 2 && !memcmp(e + 0x40, def, 6)) {
+        /* la inventada traía la misma MAC en todas las Switch: dos no podrían
+         * verse. Una propia, y se recuerda (no toca la clave del disco) */
+        struct timespec t;
+        clock_gettime(CLOCK_REALTIME, &t);
+        uint32_t r = (uint32_t)t.tv_nsec ^ ((uint32_t)t.tv_sec * 2654435761u);
+#ifdef __SWITCH__
+        r = (uint32_t)randomGet64();
+#endif
+        e[0x43] = (uint8_t)(r >> 16), e[0x44] = (uint8_t)(r >> 8), e[0x45] = (uint8_t)r;
+        eeprom_seal();
+        eeprom_store(k);
+    }
+    memcpy(mac, e + 0x40, 6);
+    if (!live) {
+        snprintf(g_live, sizeof(g_live), "no se usa en System Link");
+        return false;
+    }
+    uint32_t cert = k->xbe_base ? vm_rd32(k->vm, k->xbe_base + 0x118) : 0;
+    uint32_t title = cert ? vm_rd32(k->vm, cert + 8) : 0;
+    uint8_t b[TITLE_KEYS + 1];
+    bool keys = live_find(k, LIVE_KEYS, title, b, sizeof(b)) == TITLE_KEYS;
+    if (keys) { /* la de System Link (b[0..15]) queda en cero, como en h2nx: así se ven entre todas */
+        uint32_t s = kernel_data_va(k, "XboxSignatureKey"), a = kernel_data_va(k, "XboxAlternateSignatureKeys");
+        if (s && a) {
+            vm_write(k->vm, s, b + 16, 16);
+            vm_write(k->vm, a, b + 32, 256);
+        }
+    }
+    memset(b, 0, sizeof(b));
+    /* la cuenta: a este disco, si todavía no tiene ninguna */
+    char p[260];
+    bool acct = false;
+    uint8_t *raw = calloc(1, ACCT_OFF + ACCT_SIZE), *in = calloc(1, ACCT_SIZE + 1);
+    if (raw && in) {
+        snprintf(p, sizeof(p), "%s/raw-partition0.bin", k->hdd_root);
+        file_all(p, raw, ACCT_OFF + ACCT_SIZE);
+#define ACCT_ANY(q) ({ bool a_ = false; for (int i_ = 0x800; i_ < 0x1800; i_++) a_ |= (q)[i_] != 0; a_; }) /* sectores 12 a 19 */
+        acct = ACCT_ANY(raw + ACCT_OFF);
+        if (!acct && live_find(k, LIVE_ACCT, 0, in, ACCT_SIZE + 1) && ACCT_ANY(in)) {
+            FILE *f = fopen(p, "r+b");
+            f = f ? f : fopen(p, "w+b");
+            if (f) {
+                memcpy(raw + ACCT_OFF, in, ACCT_SIZE);
+                acct = fwrite(raw, 1, ACCT_OFF + ACCT_SIZE, f) == ACCT_OFF + ACCT_SIZE;
+                acct &= fclose(f) == 0;
+            }
+        }
+#undef ACCT_ANY
+    }
+    free(raw);
+    free(in);
+    bool id = g_eeprom_src == 2;
+    snprintf(g_live, sizeof(g_live), "EEPROM %s · claves %s · cuenta %s", id ? "bien" : "falta", keys ? "bien" : "faltan",
+             acct ? "bien" : "falta");
+    return id;
 }
 
 static const NvSetting *nv_find(uint32_t index)
@@ -1089,11 +1321,11 @@ static uint64_t FscGetCacheSize(KCall *c)
     return 16;
 }
 
-/* PhyGetLinkState(Update): sin red todavía */
+/* PhyGetLinkState(Update): v0.23.0: con la red encendida, enlace a 100 Mb y full dúplex */
 static uint64_t PhyGetLinkState(KCall *c)
 {
     (void)c;
-    return 0;
+    return net_on() ? 0x0B : 0;
 }
 
 static uint64_t Success(KCall *c)

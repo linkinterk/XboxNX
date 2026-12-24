@@ -355,6 +355,10 @@ void kernel_set_console(unsigned language, unsigned region, bool wide); /* wide:
 /* v0.20.0: de dónde salió la EEPROM (sin datos de la consola), y descifrar una real (256 bytes). */
 const char *kernel_eeprom_info(void);
 const char *kernel_eeprom_decrypt(uint8_t *e);
+/* v0.23.0: la identidad para la red (ksys.c) */
+bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6]);
+bool kernel_live_ready(const char *hdd_root);
+const char *kernel_live_info(void);
 const char *kernel_language_name(unsigned language);
 const char *kernel_region_name(unsigned region);
 

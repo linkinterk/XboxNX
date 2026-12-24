@@ -18,6 +18,7 @@
 #include "game.h"
 #include "gfx.h"
 #include "kernel.h"
+#include "net.h"
 #include "loader.h"
 #include "runner.h"
 #include "dump.h"
@@ -36,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.22.17"
+#define APP_VER   "0.23.0"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -172,6 +173,7 @@ static void ajustes_guardar(void)
         fprintf(f, "ajustes=3\nreloj=%u\ncuadros=%u\nnucleo_push=%d\nidioma=%u\nregion=%u\nancha=%d\n", g_nspi,
                 hw_frameskip(), g_pfifo_want ? 1 : 0, g_lang, g_region, g_wide ? 1 : 0);
         fprintf(f, "escala=%u\nfps=%d\n", g_scale, g_fps_on ? 1 : 0); /* v0.20.0 */
+        fprintf(f, "red=%d\n", net_mode()); /* v0.23.0 */
         fprintf(f, "brillo=%d\ncontraste=%d\nsaturacion=%d\ngamma=%d\n", g_brillo, g_contraste, g_saturacion, g_gamma);
         fclose(f);
     }
@@ -207,6 +209,8 @@ static void ajustes_leer(void)
             g_wide = v != 0;
         } else if (sscanf(line, "escala=%u", &v) == 1 && v >= 1 && v <= 3) {
             g_scale = v;
+        } else if (sscanf(line, "red=%u", &v) == 1 && v <= 2) {
+            net_set_mode((int)v);
         } else if (sscanf(line, "fps=%u", &v) == 1) {
             g_fps_on = v != 0;
         } else {
@@ -274,12 +278,14 @@ static void start_run(void)
 }
 
 /* Etapa 2a: memoria del Xbox limpia, kernel y el juego cargado. */
+#define HDD_ROOT "sdmc:/switch/XboxNX/hdd"
 static void load_into_memory(void)
 {
     g_ui.screen = UI_LOADING;
     g_ui.load_total = 0;
     g_ui.load_name = "Cargando en la memoria del Xbox...";
     present();
+    net_detach(); /* v0.23.0 */
     hw_pfifo_detach(); /* v0.18.79: el hilo del push buffer suelta el juego anterior (antes de soltar su RAM) */
     vm_free(&g_vm);
     memset(&g_load, 0, sizeof(g_load));
@@ -291,8 +297,14 @@ static void load_into_memory(void)
         snprintf(g_load.error, sizeof(g_load.error), "No se pudo preparar el área del kernel");
     } else {
         /* D: es la ISO; el disco duro del Xbox, carpetas en la SD */
-        kio_set_media(&g_kernel, &g_game.disc, "sdmc:/switch/XboxNX/hdd");
-        loader_load(&g_vm, &g_kernel, &g_game, &g_load);
+        /* v0.23.0: con Insignia, otro disco duro: la EEPROM y las claves de tu
+         * consola cambian la firma de las partidas, y las tuyas no se tocan */
+        bool live = net_mode() == NET_LIVE && kernel_live_ready(HDD_ROOT);
+        kio_set_media(&g_kernel, &g_game.disc, live ? HDD_ROOT "_live" : HDD_ROOT);
+        if (loader_load(&g_vm, &g_kernel, &g_game, &g_load)) {
+            net_set_log("sdmc:/switch/XboxNX/red.txt");
+            net_attach(&g_kernel);
+        }
     }
     g_load.ms = (unsigned)(armTicksToNs(armGetSystemTick() - t0) / 1000000);
     g_ui.load = &g_load;
@@ -1007,10 +1019,18 @@ static void menu_build(int act)
         MENU_VAL(menu_add("Volumen", false, false), "con los botones de la Switch");
         break;
     case 4: /* Red */
-        MENU_VAL(menu_add("Tarjeta de red del Xbox", false, false), "pendiente");
-        MENU_VAL(menu_add("System Link", false, false), "pendiente");
-        MENU_VAL(menu_add("Insignia (en línea)", false, false), "pendiente");
-        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "XboxNX todavía no emula la red del Xbox.");
+        r = menu_add("Red del Xbox", true, false);
+        if (HIT) net_set_mode((net_mode() + 3 + d) % 3), save = true;
+        MENU_VAL(r, "%s", net_mode() == NET_OFF ? "apagada" : net_mode() == NET_LINK ? "System Link (Wi-Fi)" : "Insignia y System Link");
+        {
+            char st[160];
+            net_status(st, sizeof(st));
+            MENU_VAL(menu_add("Estado", false, false), "%s", st);
+        }
+        MENU_VAL(menu_add("Xbox Live", false, false), "%s", kernel_live_info());
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s",
+                 net_mode() == NET_LIVE ? "Vale al volver a abrir el juego. Insignia usa su propio disco: tu campaña no se toca."
+                                        : "Vale al volver a abrir el juego.");
         break;
     default: /* Sistema */
         r = menu_add("Idioma", true, false);
@@ -1631,6 +1651,8 @@ int main(int argc, char **argv)
     sampler_stop();
     crash_step("terminar el hilo del push buffer");
     hw_pfifo_exit(); /* v0.18.81: que no toque la RAM del Xbox ni la GPU, y que termine (si no: error al salir) */
+    crash_step("parar la red");
+    net_exit();
     crash_step("parar el audio del Xbox");
     apu_exit();
     crash_step("escribir lo pendiente en la SD");
