@@ -125,3 +125,6 @@ Viene encendido con `vulkan_render.txt`. Si algo se ve mal: menú, Pantalla,
 Pruebas (a mano, con lavapipe): `tests/vk_vsh_test.c`, programas al azar contra
 el emulador de la CPU, y `tests/vk_e2e_test.c`, de los métodos del NV2A a la
 imagen.
+
+v0.21.1: con OpenGL, mesa ya no usa su propio hilo además del de XboxNX (un
+cierre en `glGenerateMipmap`). `gl_hilo_mesa.txt` lo vuelve a poner.

@@ -36,7 +36,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.21.0"
+#define APP_VER   "0.21.1"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1064,6 +1064,13 @@ int main(int argc, char **argv)
         if (stat("sdmc:/switch/XboxNX/gl_zink.txt", &sz) == 0) {
             setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
             setenv("GALLIUM_DRIVER", "zink", 1);
+        }
+        /* v0.21.1: sin el hilo que mesa agrega por su cuenta. El juego ya se
+         * dibuja en su propio hilo, y con los dos la 0.20.0 se cerró dentro de
+         * glGenerateMipmap con una imagen de textura escrita sobre memoria ya
+         * liberada. Para volver a tenerlo: crear gl_hilo_mesa.txt */
+        if (stat("sdmc:/switch/XboxNX/gl_hilo_mesa.txt", &sz) != 0) {
+            setenv("mesa_glthread", "false", 1);
         }
     }
 #endif
