@@ -156,8 +156,8 @@ typedef struct Em {
         uint32_t *back;
         uint16_t first, n, i;
         uint8_t xd, xl; /* v0.18.80: xmm por guardar antes y por recargar después */
-        bool fz;
-        uint8_t nzk; /* v0.18.86: tras C, NZCV de lf_* con este tipo (0: no) */
+        uint8_t nzk; /* v0.18.86: tras C, NZCV de los flags que dejó, con este tipo (0: no) */
+        uint8_t nzl; /* v0.22.14: NZCV lleva flags sin guardar de este tipo (0: no) */
     } cold[96];
     unsigned ncold, npool;
     uint32_t *pool[320];
@@ -210,8 +210,15 @@ typedef struct Em {
     uint8_t xl, xd, xd_before; /* xd_before: al empezar la instrucción */
     uint8_t xc_cd, xc_cl;      /* el camino lento que se emite: guardar xc_cd, recargar xc_cl */
     uint32_t *xw_first;        /* la primera escritura a un xmm de esta instrucción */
-    bool fz;                   /* v0.18.80: la instrucción deja NZCV de un fcmp (comiss): su lento lo rehace */
-    uint8_t nzk;               /* v0.18.86: la instrucción deja NZCV de este tipo: su lento lo rehace de lf_* */
+    uint8_t nzk;               /* v0.18.86: la instrucción deja NZCV de este tipo: su lento lo rehace */
+    /* v0.22.14: unos flags que solo están en NZCV (nzcv_only) siguen ahí
+     * aunque en medio haya mov, push, cargas... La rutina de los caminos
+     * lentos guarda y repone NZCV; si se sale del bloque a mitad, los pasa a
+     * c->flags (nzl: su tipo). */
+    uint8_t nzl, c_nzk, c_nzl; /* de esta instrucción; del lento que se emite */
+    unsigned nz_until;         /* la última que los lee */
+    unsigned nz_lvl;           /* qué se admite en medio (baja si algo tocó NZCV) */
+    bool nz_bad;
     /* v0.18.88: memoria plana. flat: este bloque la usa (x27 = vm->flat, x28 =
      * vm->fslow; sin la página guardada). Tras emit_page, x10 = x27 y x11 = w9
      * (fx_at: justo después de esos dos mov); acc1 los quita si lo que sigue
@@ -891,7 +898,67 @@ typedef struct JHdr {
 
 /* Lo que hace la rutina común (en C): la función de la instrucción i con
  * icount al día, y si hay que salir, k + 1 (k: las del bloque que faltaron). */
+/* v0.22.14: los flags del x86 que dicen los de ARM (tipo kind; bits 28..31).
+ * Solo se usan los que lee una condición de arm_cond con ese tipo. */
+static void nz_to_flags(Cpu *c, unsigned kind, uint32_t nzcv)
+{
+    bool N = nzcv >> 31 & 1, Z = nzcv >> 30 & 1, C = nzcv >> 29 & 1, V = nzcv >> 28 & 1;
+    uint32_t f = 0;
+    if (kind == LFK_FCMP) {
+        f = V ? F_ZF | F_PF | F_CF : Z ? F_ZF : N ? F_CF : 0;
+    } else {
+        f = (Z ? F_ZF : 0) | (N ? F_SF : 0) | (V ? F_OF : 0);
+        if (kind == LF_SUB || kind == LFK_CMPN) {
+            f |= C ? 0 : F_CF;
+        } else if (kind == LF_ADD) {
+            f |= C ? F_CF : 0;
+        }
+    }
+    c->flags = (c->flags & ~(F_CF | F_PF | F_AF | F_ZF | F_SF | F_OF)) | f;
+    c->lf_op = LF_NONE;
+}
+
+/* Al revés: NZCV como lo habría dejado el camino rápido. */
+static uint32_t nz_of_flags(const Cpu *c0, unsigned kind)
+{
+    static Cpu t; /* solo sus flags (Cpu es grande para la pila) */
+    t.flags = c0->flags;
+    t.lf_op = c0->lf_op;
+    t.lf_sz = c0->lf_sz;
+    t.lf_cin = c0->lf_cin;
+    t.lf_a = c0->lf_a;
+    t.lf_b = c0->lf_b;
+    t.lf_res = c0->lf_res;
+    flags_sync(&t);
+    uint32_t f = t.flags;
+    if (kind == LFK_FCMP) {
+        return (f & F_PF) ? 3u << 28 : (f & F_ZF) ? 6u << 28 : (f & F_CF) ? 8u << 28 : 2u << 28;
+    }
+    uint32_t nz = ((f & F_SF) ? 8u << 28 : 0) | ((f & F_ZF) ? 4u << 28 : 0) | ((f & F_OF) ? 1u << 28 : 0);
+    if (kind == LF_SUB || kind == LFK_CMPN) {
+        nz |= (f & F_CF) ? 0 : 2u << 28;
+    } else if (kind == LF_ADD) {
+        nz |= (f & F_CF) ? 2u << 28 : 0;
+    }
+    return nz;
+}
+
+static uint32_t jit_slow_i(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23);
 static uint32_t jit_slow_c(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23)
+{
+    uint32_t r = jit_slow_i(c, in, iw, x23);
+    unsigned live = iw >> 8 & 0x3Fu, make = iw >> 16 & 0x3Fu;
+    if (r) {
+        if (live) {
+            nz_to_flags(c, live, (uint32_t)c->jit_nz); /* sale: que no se pierdan */
+        }
+    } else if (make) {
+        c->jit_nz = nz_of_flags(c, make);
+    }
+    return r;
+}
+
+static uint32_t jit_slow_i(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23)
 {
     uint32_t i = iw & 0xFFu;
     const JHdr *h = (const JHdr *)((const uint8_t *)(in - i) - sizeof(JHdr));
@@ -925,6 +992,8 @@ static uintptr_t em_rx(const Em *e) { return (uintptr_t)g_jit.rx + (uintptr_t)((
 static void emit_slow_stub(Em *e)
 {
     E(e, 0xA9BF7BFDu); /* stp x29, x30, [sp, #-16]! */
+    E(e, 0xD53B420Au); /* mrs x10, nzcv */
+    E(e, 0xF9000000u | (OFF(jit_nz) / 8) << 10 | 19u << 5 | W10); /* str x10, [x19, #jit_nz] */
     regs_spill(e);
     movx_r(e, X0, XC);
     E(e, 0x2A0903E2u); /* mov w2, w9 */
@@ -932,6 +1001,8 @@ static void emit_slow_stub(Em *e)
     movx(e, W9, (uint64_t)(uintptr_t)jit_slow_c);
     E(e, 0xD63F0000u | 9u << 5); /* blr x9 */
     regs_load(e);
+    ldrx(e, W10, XC, OFF(jit_nz));
+    E(e, 0xD51B420Au); /* msr nzcv, x10 */
     E(e, 0xA8C17BFDu); /* ldp x29, x30, [sp], #16 */
     E(e, 0xD65F03C0u); /* ret */
 }
@@ -954,7 +1025,7 @@ static void emit_call(Em *e, const Block *b, unsigned i, const Vm *vm)
     }
     intptr_t d = (intptr_t)(uintptr_t)(e->insn_rx + i) - (intptr_t)em_rx(e);
     E(e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | 1u);
-    movw(e, W9, i | (e->fallback ? 0x80000000u : 0u));
+    movw(e, W9, i | (e->fallback ? 0x80000000u | (uint32_t)e->c_nzk << 16 | (uint32_t)e->c_nzl << 8 : (uint32_t)e->nzl << 8));
     intptr_t bl = ((intptr_t)g_jit.slow_rx - (intptr_t)em_rx(e)) >> 2;
     E(e, 0x94000000u | ((uint32_t)bl & 0x3FFFFFFu)); /* bl la rutina común */
     uint32_t *go = fwd_cb(e, J_CBZ, X0);
@@ -1018,23 +1089,6 @@ static bool alu_native(unsigned aop) { return aop != OP_ADC && aop != OP_SBB; }
 
 /* El camino lento de la instrucción i (sus saltos en sites; los NULL no
  * cuentan): al final del bloque, y de ahí vuelve aquí. Si no cabe, en línea. */
-/* v0.18.80: tras el camino lento de un comiss, NZCV como los dejaría fcmp
- * (de ZF PF CF en c->flags): mayor 0010, menor 1000, igual 0110, sin orden 0011 */
-static void fz_rebuild(Em *e)
-{
-    ldrw(e, W9, XC, OFF(flags));
-    E(e, 0x1200012Au); /* and w10, w9, #1 (CF) */
-    E(e, 0x5306192Bu); /* ubfx w11, w9, #6, #1 (ZF) */
-    E(e, 0x5302092Cu); /* ubfx w12, w9, #2, #1 (PF) */
-    E(e, 0x2A0B054Au); /* orr w10, w10, w11, lsl #1 */
-    E(e, 0x2A0C094Au); /* orr w10, w10, w12, lsl #2 */
-    E(e, 0x531E754Au); /* lsl w10, w10, #2 */
-    movw(e, W11, 0x30000682u); /* NZCV por índice, de a 4 bits */
-    E(e, 0x1ACA256Bu); /* lsr w11, w11, w10 */
-    E(e, 0x53040D6Bu); /* lsl w11, w11, #28 */
-    E(e, 0xD51B420Bu); /* msr nzcv, x11 */
-}
-
 static void xc_sites(Em *e, uint32_t *const *sites, unsigned n)
 {
     for (unsigned k = 0; k < n; k++) {
@@ -1044,9 +1098,15 @@ static void xc_sites(Em *e, uint32_t *const *sites, unsigned n)
     }
 }
 
-static void nzcv_of(Em *e, unsigned kind);
 static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t *const *sites, unsigned n)
 {
+    bool any = false;
+    for (unsigned k = 0; k < n; k++) {
+        any = any || sites[k];
+    }
+    if (!any) {
+        return; /* v0.22.14: la pila no tiene camino lento */
+    }
     xc_sites(e, sites, n);
     unsigned k0 = e->npool;
     if (e->ncold < sizeof(e->cold) / sizeof(e->cold[0]) && e->npool + n <= sizeof(e->pool) / sizeof(e->pool[0])) {
@@ -1061,8 +1121,8 @@ static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t 
         e->cold[e->ncold].i = (uint16_t)i;
         e->cold[e->ncold].xd = e->xd_before;
         e->cold[e->ncold].xl = e->xl;
-        e->cold[e->ncold].fz = e->fz;
         e->cold[e->ncold].nzk = e->nzk;
+        e->cold[e->ncold].nzl = e->nzl;
         e->ncold++;
         return;
     }
@@ -1072,15 +1132,11 @@ static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t 
     }
     e->xc_cd = e->xd_before;
     e->xc_cl = e->xl;
+    e->c_nzk = e->nzk;
+    e->c_nzl = e->nzl;
     e->fallback = true;
     emit_call(e, b, i, vm);
     e->fallback = false;
-    if (e->fz) {
-        fz_rebuild(e);
-    }
-    if (e->nzk) {
-        nzcv_of(e, e->nzk);
-    }
     patch(e, done);
 }
 
@@ -1094,15 +1150,11 @@ static void emit_colds(Em *e, const Block *b, const Vm *vm)
         }
         e->xc_cd = e->cold[c].xd;
         e->xc_cl = e->cold[c].xl;
+        e->c_nzk = e->cold[c].nzk;
+        e->c_nzl = e->cold[c].nzl;
         e->fallback = true;
         emit_call(e, b, e->cold[c].i, vm);
         e->fallback = false;
-        if (e->cold[c].fz) {
-            fz_rebuild(e);
-        }
-        if (e->cold[c].nzk) {
-            nzcv_of(e, e->cold[c].nzk);
-        }
         E(e, 0x14000000u | ((uint32_t)(e->cold[c].back - e->p) & 0x3FFFFFFu)); /* b de vuelta */
     }
     e->ncold = e->npool = 0;
@@ -1617,15 +1669,11 @@ static void fallback_tail(Em *e, const Block *b, unsigned i, const Vm *vm, uint3
     }
     e->xc_cd = e->xd_before;
     e->xc_cl = e->xl;
+    e->c_nzk = e->nzk;
+    e->c_nzl = e->nzl;
     e->fallback = true;
     emit_call(e, b, i, vm);
     e->fallback = false;
-    if (e->fz) {
-        fz_rebuild(e);
-    }
-    if (e->nzk) {
-        nzcv_of(e, e->nzk);
-    }
     patch(e, done);
 }
 
@@ -1714,6 +1762,7 @@ static bool emit_more(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned 
         }
         if (i + 1 < b->n && cc != 14 && cc != 16) {
             e->jcc_site = fwd_bcond(e, cc);
+            e->nzcv = prev_kind; /* un b.cond no lo toca: otro jcc detrás lo usa */
             return true;
         }
         movw(e, W12, in->next);
@@ -1755,6 +1804,7 @@ static bool emit_more(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned 
                 nzcv_of(e, prev_kind);
             }
             e->jcc_site = fwd_bcond(e, cc);
+            e->nzcv = prev_kind; /* un b.cond no lo toca: otro jcc detrás lo usa */
             return true;
         }
         movw(e, W12, in->next);
@@ -2003,11 +2053,29 @@ typedef struct {
     uint32_t eip[48];
     uint8_t need[48];
     unsigned n, budget;
+    bool unsure; /* v0.22.14: contestó que se leen solo por no saber */
 } FlSeen;
 
-/* Los grupos de need que el código desde eip lee antes de pisarlos. Tras
- * call, ret, saltos indirectos y llamadas al kernel no se leen (el código
- * compilado nunca pasa flags por ahí). Si no se sabe, todos. */
+/* v0.22.14: los ret que devuelven flags a quien llamó. Las funciones
+ * matemáticas del compilador (acos, asin, atan2...) llaman a una que compara
+ * y vuelve, y leen el resultado después (hasta dentro de otro call): antes se
+ * daban por muertos y acos(1) tomaba el camino del error. Se anotan al
+ * decodificar cada call (flret_call). */
+static uint32_t g_flret[256];
+static unsigned g_nflret;
+static bool is_flret(uint32_t eip)
+{
+    for (unsigned k = 0; k < g_nflret; k++) {
+        if (g_flret[k] == eip) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Los grupos de need que el código desde eip lee antes de pisarlos. Tras un
+ * ret (salvo los de g_flret), saltos indirectos y llamadas al kernel no se
+ * leen; un call sigue en la función. Si no se sabe, todos. */
 static unsigned fl_peek(Cpu *c, uint32_t eip, unsigned need, unsigned depth, FlSeen *sn)
 {
     while (need) {
@@ -2017,6 +2085,7 @@ static unsigned fl_peek(Cpu *c, uint32_t eip, unsigned need, unsigned depth, FlS
             }
         }
         if (!sn->budget || sn->n >= 48) {
+            sn->unsure = true;
             return need;
         }
         sn->budget--;
@@ -2024,6 +2093,7 @@ static unsigned fl_peek(Cpu *c, uint32_t eip, unsigned need, unsigned depth, FlS
         sn->need[sn->n++] = (uint8_t)need;
         Insn in;
         if (!fl_decode(c, eip, &in)) {
+            sn->unsure = true;
             return need;
         }
         unsigned rd, wr;
@@ -2033,15 +2103,19 @@ static unsigned fl_peek(Cpu *c, uint32_t eip, unsigned need, unsigned depth, FlS
         }
         need &= ~wr;
         InsnFn f = in.fn;
-        if (!need || f == x_ret || f == x_call || f == x_call_e || f == x_jmp_e || f == x_kcall) {
+        if (f == x_ret && need && is_flret(in.start)) {
+            return need;
+        }
+        if (!need || f == x_ret || f == x_call_e || f == x_jmp_e || f == x_kcall) {
             return 0;
         }
-        if (f == x_jmp) {
+        if (f == x_jmp || f == x_call) {
             eip = in.imm;
             continue;
         }
         if (f == x_jcc) {
             if (!depth) {
+                sn->unsure = true;
                 return need;
             }
             unsigned l = fl_peek(c, in.imm, need, depth - 1, sn);
@@ -2060,7 +2134,7 @@ static int g_jit_no_peek = -1;
 static unsigned nzcv_kind(const Insn *in)
 {
     InsnFn f = in->fn;
-    if (in->is_reg && (in->sz == 1 || in->sz == 2)) {
+    if (in->sz == 1 || in->sz == 2) { /* v0.22.14: también con memoria */
         if (f == x_test_eg || f == x_test_ei) {
             return LFK_TZ;
         }
@@ -2098,56 +2172,118 @@ static unsigned nzcv_kind(const Insn *in)
 
 static int arm_cond(unsigned kind, unsigned x86);
 
-/* v0.18.86: ¿los flags de i solo los lee el jcc que sigue (con NZCV, sin
- * nada que los toque en medio) y nadie después de él? */
-static bool nzcv_only_at(const Block *b, unsigned i, const uint8_t *beyond, const uint8_t *live, unsigned *jcc_cc)
+/* Las que pueden ir entre unos flags que solo están en NZCV y quien los lee:
+ * no los tocan (ni aquí ni, por la rutina común, en su camino lento).
+ * lvl 0: solo entre registros; 1: con memoria y la pila; 2: también x87,
+ * MMX y SSE (las que usan NZCV se notan al emitir: nz_clobber). */
+static bool nz_keep(const Insn *x, unsigned lvl)
+{
+    InsnFn f = x->fn;
+    if (f == x_nop || (x->sz == 4 && (f == x_lea || ((f == x_mov_ge || f == x_mov_eg || f == x_mov_ei) && x->is_reg)))) {
+        return true;
+    }
+    if (lvl >= 1 && (f == x_mov_ge || f == x_mov_eg || f == x_mov_ei || (f == x_movx && x->sz == 4) || (f == x_cdq && x->sz == 4) ||
+                     ((f == x_push_r || f == x_pop_r) && x->sz == 4 && x->reg != R_ESP) || (f == x_push_i && x->sz == 4))) {
+        return true;
+    }
+    return lvl >= 2 && (fp_flag_neutral(x) || is_mmx_op(f) || f == x_movq_load || f == x_movq_store || f == x_movd_load ||
+                        f == x_movd_store || f == x_mmx_shift_i);
+}
+
+/* ¿Alguna de estas instrucciones de ARM escribe NZCV (o llama a C)? */
+static bool nz_clobber(const uint32_t *p, const uint32_t *end)
+{
+    for (; p < end; p++) {
+        uint32_t w = *p;
+        if ((w & 0x3F000000u) == 0x2B000000u || (w & 0x3F000000u) == 0x31000000u || /* adds subs */
+            (w & 0x7F800000u) == 0x72000000u || (w & 0x7F000000u) == 0x6A000000u || /* ands bics */
+            (w & 0x3FE00000u) == 0x3A400000u || (w & 0x3FE00000u) == 0x3A000000u || /* ccmp adcs */
+            (w & 0xFF20FC07u) == 0x1E202000u || (w & 0xFF200C00u) == 0x1E200400u || /* fcmp fccmp */
+            (w & 0xFFFFFFE0u) == 0xD51B4200u || (w & 0xFFFFFC1Fu) == 0xD63F0000u) { /* msr nzcv, blr */
+            return true;
+        }
+    }
+    return false;
+}
+
+/* v0.18.86: ¿los flags de i solo los leen jcc / setcc / cmov de este bloque,
+ * con NZCV y sin nada que los toque en medio? v0.22.14: varios (cmp; jl; jg)
+ * y con cargas, guardados o pila entre ellos. *until: el último que los lee. */
+static bool nzcv_only_at(const Block *b, unsigned i, const uint8_t *tgt, const uint8_t *live, unsigned *jcc_cc,
+                         unsigned lvl, unsigned *until)
 {
     unsigned kind = nzcv_kind(&b->in[i]);
     if (!kind) {
         return false;
     }
+    int sg = -1; /* LFK_CMPN: 1 si se leen con signo, 0 sin signo, -1 da igual */
+    *jcc_cc = 4;
     for (unsigned j = i + 1; j < b->n; j++) {
         const Insn *x = &b->in[j];
         InsnFn f = x->fn;
-        if (f == x_jcc) {
+        bool jc = f == x_jcc, sc = (f == x_setcc && x->is_reg) || (f == x_cmov && x->is_reg && x->sz == 4);
+        if (jc || sc) {
             int cc = arm_cond(kind, x->aop);
-            *jcc_cc = x->aop & 15u;
-            return cc >= 0 && !beyond[j] && !(j + 1 < b->n && x->imm == x->next);
+            if (cc < 0 || (jc && (tgt[j] || (j + 1 < b->n && x->imm == x->next))) ||
+                (sc && (cc == 14 || cc == 16 || kind == LFK_FCMP))) {
+                return false;
+            }
+            if (kind == LFK_CMPN && (x->aop & 15u) != 4 && (x->aop & 15u) != 5) {
+                int s = (x->aop & 15u) >= 12;
+                if (sg >= 0 && sg != s) {
+                    return false;
+                }
+                sg = s;
+                *jcc_cc = x->aop & 15u;
+            }
+            if (!live[j]) {
+                *until = j;
+                return true;
+            }
+            if (!lvl || cc == 14 || cc == 16) {
+                return false;
+            }
+            continue;
         }
-        if (((f == x_setcc && x->is_reg) || (f == x_cmov && x->is_reg && x->sz == 4)) && kind != LFK_FCMP) {
-            /* v0.18.86: setcc / cmov con cset / csel; nadie más los lee */
-            int cc = arm_cond(kind, x->aop);
-            *jcc_cc = x->aop & 15u;
-            return cc >= 0 && cc != 14 && cc != 16 && !live[j];
-        }
-        bool keep = f == x_nop || (x->sz == 4 && (f == x_lea || ((f == x_mov_ge || f == x_mov_eg || f == x_mov_ei) && x->is_reg)));
-        if (!keep) {
+        if (!nz_keep(x, lvl)) {
             return false;
         }
     }
     return false;
 }
 
-/* live[i]: los grupos que se leen después de la instrucción i; beyond[i]
- * (jcc): los que se leen después del jcc, salte o no (sin lo que lee él) */
-static void fl_live(Cpu *c, const Block *b, uint8_t *live, uint8_t *beyond)
+/* v0.22.14: cada consulta empieza sin visitas: "ya se miró" vale 0 solo
+ * dentro de una misma (antes, si otro salto de este bloque iba al mismo sitio
+ * y ahí sí se leían, la segunda contestaba que no). */
+static unsigned fl_ask(Cpu *c, uint32_t eip, FlSeen *sn)
+{
+    sn->n = 0;
+    return fl_peek(c, eip, FL_ALL, 3, sn);
+}
+
+/* live[i]: los grupos que se leen después de la instrucción i (un jcc: si no
+ * salta); tgt[i] (jcc): los que se leen donde salta */
+static void fl_live(Cpu *c, const Block *b, uint8_t *live, uint8_t *tgt)
 {
     if (g_jit_no_peek < 0) {
         g_jit_no_peek = getenv("CPU_SIN_VECINOS") != NULL;
     }
     FlSeen sn;
     sn.n = 0;
-    sn.budget = 96;
+    sn.budget = 192;
     const Insn *last = &b->in[b->n - 1];
     unsigned l = FL_ALL;
+    sn.unsure = false;
     if (!g_jit_no_peek) {
         InsnFn f = last->fn;
-        if (f == x_ret || f == x_call || f == x_call_e || f == x_jmp_e || f == x_kcall) {
+        if (f == x_ret) {
+            l = is_flret(last->start) ? FL_ALL : 0;
+        } else if (f == x_call_e || f == x_jmp_e || f == x_kcall) {
             l = 0;
-        } else if (f == x_jmp) {
-            l = fl_peek(c, last->imm, FL_ALL, 3, &sn);
+        } else if (f == x_jmp || f == x_call) {
+            l = fl_ask(c, last->imm, &sn);
         } else {
-            l = fl_peek(c, last->next, FL_ALL, 3, &sn); /* también el jcc del final (su salto, abajo) */
+            l = fl_ask(c, last->next, &sn); /* también el jcc del final (su salto, abajo) */
         }
     }
     for (unsigned i = b->n; i-- > 0;) {
@@ -2155,11 +2291,101 @@ static void fl_live(Cpu *c, const Block *b, uint8_t *live, uint8_t *beyond)
         live[i] = (uint8_t)l;
         unsigned rd, wr;
         fl_info(in, &rd, &wr);
+        tgt[i] = 0;
         if (in->fn == x_jcc) {
-            l |= g_jit_no_peek ? FL_ALL : fl_peek(c, in->imm, FL_ALL, 3, &sn);
+            tgt[i] = (uint8_t)(g_jit_no_peek ? FL_ALL : fl_ask(c, in->imm, &sn));
+            l |= tgt[i];
         }
-        beyond[i] = (uint8_t)l;
         l = (l & ~wr) | rd;
+    }
+}
+
+/* v0.22.14: el "b" de at (vista ejecutable) va a to. Solo lo hace el hilo que
+ * corre el JIT; el búfer mide 128 MB, lo que alcanza un "b". */
+static void jit_patch_b(uintptr_t at, uintptr_t to)
+{
+    uint32_t *w = (uint32_t *)(at + (uintptr_t)g_link_delta);
+    *(volatile uint32_t *)w = 0x14000000u | ((uint32_t)((intptr_t)(to - at) >> 2) & 0x3FFFFFFu);
+#ifdef __SWITCH__
+    armDCacheFlush(w, 4);
+    armICacheInvalidate((void *)at, 4);
+#else
+    __builtin___clear_cache((char *)at, (char *)at + 4);
+#endif
+}
+
+/* Lo traducido de b deja de valer: sus dos entradas van al despachador; al
+ * traducirlo otra vez, al código nuevo (los enlaces de otros siguen ahí). */
+static void jit_kill(Block *b)
+{
+    if (!b->jit || b->jit_epoch != g_jit.epoch) {
+        return;
+    }
+    if (g_link_on) {
+        jit_patch_b((uintptr_t)b->jit_chain, (uintptr_t)b->jit_out);
+        jit_patch_b((uintptr_t)b->jit_fast, (uintptr_t)b->jit_out);
+    }
+    b->old_chain = b->jit_chain;
+    b->old_fast = b->jit_fast;
+    b->old_epoch = b->jit_epoch;
+    b->jit = NULL;
+}
+
+/* Un call a fn que vuelve a ret: si ahí se leen flags antes de pisarlos, los
+ * ret de fn los devuelven: se anotan y se traduce otra vez lo de fn. Solo
+ * desde el despachador. */
+static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
+{
+    FlSeen sn;
+    sn.n = 0;
+    sn.budget = 24;
+    sn.unsure = false;
+    if (!fl_peek(c, ret, FL_ALL, 2, &sn) || sn.unsure) {
+        return;
+    }
+    uint32_t todo[32], seen[96], lo = fn, hi = fn;
+    unsigned nt = 0, ns = 0;
+    bool added = false;
+    todo[nt++] = fn;
+    while (nt && ns < 96) {
+        uint32_t a = todo[--nt];
+        while (ns < 96) {
+            bool old = false;
+            for (unsigned k = 0; k < ns && !old; k++) {
+                old = seen[k] == a;
+            }
+            Insn in;
+            if (old || !fl_decode(c, a, &in)) {
+                break;
+            }
+            seen[ns++] = a;
+            lo = a < lo ? a : lo;
+            hi = a > hi ? a : hi;
+            if (in.fn == x_ret) {
+                if (!is_flret(a) && g_nflret < sizeof(g_flret) / sizeof(g_flret[0])) {
+                    g_flret[g_nflret++] = a;
+                    added = true;
+                }
+                break;
+            }
+            if (in.fn == x_jmp_e || in.fn == x_kcall) {
+                break;
+            }
+            if (in.fn == x_jcc && nt < 32) {
+                todo[nt++] = in.imm;
+            }
+            a = in.fn == x_jmp ? in.imm : in.next;
+        }
+    }
+    if (!added || !c->blocks) {
+        return;
+    }
+    for (unsigned k = 0; k < BLK_HASH; k++) {
+        for (Block *t = ((BlockSlot *)c->blocks)[k].b; t; t = t->next) {
+            if (t->n && t->jit && t->eip <= hi && t->in[t->n - 1].start >= lo) {
+                jit_kill(t);
+            }
+        }
     }
 }
 
@@ -2173,7 +2399,7 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     /* v0.18.71: mov entre registros o de un inmediato a un registro, lea y
      * nop no emiten nada que toque NZCV: lo que dejó la anterior sigue ahí
      * (antes un mov entre el cmp y el jcc obligaba a recargar los flags) */
-    bool keep_nzcv = f == x_nop || (r32 && (f == x_lea || ((f == x_mov_ge || f == x_mov_eg || f == x_mov_ei) && in->is_reg)));
+    bool keep_nzcv = nz_keep(in, e->nz_lvl); /* v0.22.14 */
     e->nzcv_prev = e->nzcv;
     e->nzcv = keep_nzcv ? e->nzcv_prev : 0;
     if (f == x_kcall) { /* v0.18.68: la hora sin salir del JIT */
@@ -2183,7 +2409,7 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     }
     if (f == x_nop || f == x_lea || f == x_mov_ge || f == x_mov_eg || f == x_mov_ei || f == x_movx || f == x_push_r ||
         f == x_push_i || f == x_pop_r || is_mmx_op(f) || f == x_movq_load || f == x_movq_store || f == x_movd_load ||
-        f == x_movd_store || f == x_mmx_shift_i || f == x_jcc || f == x_setcc || f == x_cmov) {
+        f == x_movd_store || f == x_mmx_shift_i || f == x_jcc || f == x_setcc || f == x_cmov || (keep_nzcv && e->nz_lvl)) {
         /* no tocan los flags: lo que dejó la anterior sigue valiendo (v0.18.61:
          * también jcc, setcc y cmov, que solo los leen) */
     } else {
@@ -2311,20 +2537,6 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     }
     emit_call(e, b, i, vm);
     return false;
-}
-
-/* v0.22.14: el "b" de at (vista ejecutable) va a to. Solo lo hace el hilo que
- * corre el JIT; el búfer mide 128 MB, lo que alcanza un "b". */
-static void jit_patch_b(uintptr_t at, uintptr_t to)
-{
-    uint32_t *w = (uint32_t *)(at + (uintptr_t)g_link_delta);
-    *(volatile uint32_t *)w = 0x14000000u | ((uint32_t)((intptr_t)(to - at) >> 2) & 0x3FFFFFFu);
-#ifdef __SWITCH__
-    armDCacheFlush(w, 4);
-    armICacheInvalidate((void *)at, 4);
-#else
-    __builtin___clear_cache((char *)at, (char *)at + 4);
-#endif
 }
 
 /* Una salida a otra página: la entrada normal (mira vgen) de la tabla. */
@@ -2456,6 +2668,7 @@ static void emit_links(Em *e)
  * código de siempre de cada uno. Devuelve cuántas instrucciones tomó (0:
  * ninguna, no es una racha). */
 static int g_jit_no_runs = -1;
+static int g_jit_no_nzmem = -1; /* v0.22.14, pruebas: CPU_SIN_NZ=1 */
 static int g_jit_xc = -1; /* v0.18.80: CPU_SIN_XMM=1 deja los xmm siempre en memoria */
 static bool is_push32(const Insn *in)
 {
@@ -2479,6 +2692,7 @@ static unsigned emit_stack_run(Em *e, const Block *b, unsigned i, const Vm *vm)
     if (k < 2) {
         return 0;
     }
+    unsigned nz0 = e->nzcv;
     uint32_t *s1, *s2, *s3;
     if (push) {
         subwi(e, W9, k_rmap[R_ESP], 4 * k);
@@ -2515,7 +2729,8 @@ static unsigned emit_stack_run(Em *e, const Block *b, unsigned i, const Vm *vm)
         emit_insn(e, b, i + j, vm); /* el camino de siempre, uno por uno */
     }
     patch(e, done);
-    e->nzcv = e->nzcv_prev = 0;
+    e->nzcv = e->nz_lvl ? nz0 : 0;
+    e->nzcv_prev = 0;
     return k;
 }
 
@@ -2649,9 +2864,13 @@ static bool jit_compile(Cpu *c, Block *b)
         const char *l = getenv("CPU_JIT_LENTO");
         g_jit_lento = l ? atoi(l) : 0;
     }
+    if (g_jit_no_nzmem < 0) {
+        g_jit_no_nzmem = getenv("CPU_SIN_NZ") != NULL;
+    }
     if (g_jit_xc < 0) {
         g_jit_xc = getenv("CPU_SIN_XMM") == NULL;
     }
+    unsigned nz_lvl = g_jit_no_nzmem ? 0 : 2;
     for (int attempt = 0; attempt < 2; attempt++) {
         b->slow = 0;
         b->helper = 0;
@@ -2688,6 +2907,8 @@ static bool jit_compile(Cpu *c, Block *b)
         e.ic_ldr_eip = NULL;
         pc_drop_all(&e);
         e.pc_cand = false;
+        e.nz_lvl = nz_lvl;
+        uint8_t nz_kind = 0;
         e.xc_on = g_jit_xc && !xc_off;
         if (g_jit_flat < 0) {
             g_jit_flat = getenv("CPU_SIN_FASTMEM") == NULL;
@@ -2744,8 +2965,8 @@ static bool jit_compile(Cpu *c, Block *b)
         uint32_t *side_at[BLK_MAX];
         unsigned side_k[BLK_MAX], nside = 0;
         uint32_t side_tgt[BLK_MAX]; /* 0: el EIP ya está puesto */
-        uint8_t fl_live_at[BLK_MAX], fl_beyond[BLK_MAX];
-        fl_live(c, b, fl_live_at, fl_beyond);
+        uint8_t fl_live_at[BLK_MAX], fl_tgt[BLK_MAX];
+        fl_live(c, b, fl_live_at, fl_tgt);
         for (unsigned i = 0; i < b->n; i++) {
             if (g_jit_no_dead < 0) {
                 g_jit_no_dead = getenv("CPU_SIN_MUERTOS") != NULL;
@@ -2753,9 +2974,11 @@ static bool jit_compile(Cpu *c, Block *b)
             if (g_jit_no_runs < 0) {
                 g_jit_no_runs = getenv("CPU_SIN_RACHAS") != NULL;
             }
+            unsigned nzu = 0;
+            uint32_t *seg = e.p;
             e.lf_dead = !g_jit_no_dead && lf_dead_src(&b->in[i]) && !fl_live_at[i];
             e.cf_dead = !g_jit_no_dead && !(fl_live_at[i] & FL_C);
-            e.nzcv_only = !g_jit_no_dead && !e.lf_dead && nzcv_only_at(b, i, fl_beyond, fl_live_at, &e.nzcv_cc);
+            e.nzcv_only = !g_jit_no_dead && !e.lf_dead && nzcv_only_at(b, i, fl_tgt, fl_live_at, &e.nzcv_cc, e.nz_lvl, &nzu);
             e.cur_b = b;
             e.cur_in = &b->in[i];
             e.cur_i = i;
@@ -2790,10 +3013,10 @@ static bool jit_compile(Cpu *c, Block *b)
             e.xc_cd = e.xd;
             e.xc_cl = e.xl;
             e.xw_first = NULL;
-            e.fz = false;
             e.fold = false;
             e.fx_at = NULL;
             e.nzk = 0;
+            e.nzl = nz_kind && i <= e.nz_until ? nz_kind : 0;
             e.jcc_site = NULL;
             e.jcc_none = false;
             e.exit_eip = 0;
@@ -2806,6 +3029,7 @@ static bool jit_compile(Cpu *c, Block *b)
                 e.cf_dead = false;
                 e.nzcv_only = false;
                 pc_drop_all(&e);
+                e.nz_bad = e.nz_bad || (e.nzl && nz_clobber(seg, e.p));
                 continue;
             }
             if (g_jit_pc < 0) {
@@ -2814,6 +3038,17 @@ static bool jit_compile(Cpu *c, Block *b)
             e.pc_cand = g_jit_pc && (pc_cand_insn(&b->in[i]) || pc_stack_op(&b->in[i]));
             stale = emit_insn(&e, b, i, c->vm);
             e.pc_cand = false;
+            if (e.nzcv_only) {
+                nz_kind = (uint8_t)nzcv_kind(&b->in[i]);
+                e.nz_until = nzu;
+                e.nz_bad = e.nz_bad || e.nzcv != nz_kind;
+            } else if (e.nzl) {
+                InsnFn nf = b->in[i].fn;
+                bool rd = nf == x_jcc || nf == x_setcc || nf == x_cmov;
+                e.nz_bad = e.nz_bad || nz_clobber(seg, e.p) || (rd && e.nzcv_prev != nz_kind);
+            } else if (e.nzcv && nz_clobber(seg, e.p) && nz_keep(&b->in[i], 2)) {
+                e.nzcv = 0; /* los guardó también en lf_*: de ahí */
+            }
             e.lf_dead = false;
             e.cf_dead = false;
             e.nzcv_only = false;
@@ -2854,6 +3089,11 @@ static bool jit_compile(Cpu *c, Block *b)
         xc_flush(&e); /* v0.18.80: los xmm cambiados, a memoria antes de salir */
         if (e.xc_bad) { /* no se pudo con los xmm en registros: otra vez sin eso */
             xc_off = true;
+            attempt--;
+            continue;
+        }
+        if (e.nz_bad && nz_lvl) { /* algo de en medio usó NZCV: con menos */
+            nz_lvl--;
             attempt--;
             continue;
         }
@@ -2939,6 +3179,7 @@ static bool jit_compile(Cpu *c, Block *b)
             E(&e, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo común */
         }
         /* no se pudo entrar: el EIP es el de este bloque y nada hecho */
+        uint32_t *out = e.p;
         for (unsigned k = 0; k < bx.n; k++) {
             patch(&e, bx.at[k]);
         }
@@ -2972,6 +3213,12 @@ static bool jit_compile(Cpu *c, Block *b)
         b->jit = (void *)(g_jit.rx + off);
         b->jit_chain = (void *)(g_jit.rx + off + (size_t)((uint8_t *)chain - (uint8_t *)start));
         b->jit_fast = (void *)(g_jit.rx + off + (size_t)((uint8_t *)fast - (uint8_t *)start));
+        b->jit_out = (void *)(g_jit.rx + off + (size_t)((uint8_t *)out - (uint8_t *)start));
+        if (b->old_chain && b->old_epoch == g_jit.epoch && g_link_on) { /* quien iba al de antes, a este */
+            jit_patch_b((uintptr_t)b->old_chain, (uintptr_t)b->jit_chain);
+            jit_patch_b((uintptr_t)b->old_fast, (uintptr_t)b->jit_fast);
+        }
+        b->old_chain = NULL;
         b->jcnt = cnt;
         b->jit_epoch = g_jit.epoch;
         g_jit.compiled++;

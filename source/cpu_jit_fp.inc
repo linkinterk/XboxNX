@@ -833,7 +833,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
         if (e->nzcv_only || e->lf_dead) {
             /* v0.18.86: solo los lee el jcc que sigue (o nadie): NZCV de fcmp y
              * nada en c->flags (el lento los calcula y los rehace) */
-            e->fz = true;
+            e->nzk = LFK_FCMP;
             slow_tail(e, b, i, vm, &s);
             e->lf_kind = LFK_FCMP;
             e->nzcv = LFK_FCMP;
@@ -857,7 +857,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
         strb(e, XZR, XC, OFF(lf_op));
         /* v0.18.80: NZCV sigue siendo el de fcmp: un jcc detrás lo usa (y el
          * camino lento lo rehace de c->flags) */
-        e->fz = true;
+        e->nzk = LFK_FCMP;
         slow_tail(e, b, i, vm, &s);
         e->lf_kind = LFK_FCMP;
         e->nzcv = LFK_FCMP;
@@ -1088,13 +1088,16 @@ static bool emit_alu_any(Em *e, const Block *b, unsigned i, const Vm *vm, unsign
     bool mem = !in->is_reg;
     uint32_t m = sz == 1 ? 0xFFu : sz == 2 ? 0xFFFFu : 0xFFFFFFFFu;
     Slow sl = {{0}, 0};
-    if (e->nzcv_only && !mem && (sz == 1 || sz == 2) && (test_f || aop == OP_CMP)) {
+    if (e->nzcv_only && (sz == 1 || sz == 2) && (test_f || aop == OP_CMP)) {
         /* v0.18.86: test / cmp de 8 o 16 bits que solo lee el jcc que sigue:
          * los dos extendidos (con signo si el jcc es jl/jge/jle/jg) y un tst / cmp */
         bool sx = !test_f && (e->nzcv_cc & 15u) >= 12;
         unsigned ra = ge ? in->reg : in->rm, rb = ge ? in->rm : in->reg;
         bool imm = f == x_alu_ei || f == x_test_ei;
-        opnd_ld(e, W9, false, ra, sz);
+        if (mem) { /* v0.22.14 */
+            mem_x13(e, in, sz, false, &sl);
+        }
+        opnd_ld(e, W9, mem && !ge, ra, sz);
         if (sx) {
             E(e, (sz == 1 ? 0x13001C00u : 0x13003C00u) | (uint32_t)W9 << 5 | (uint32_t)W9); /* sxtb / sxth */
         }
@@ -1112,7 +1115,7 @@ static bool emit_alu_any(Em *e, const Block *b, unsigned i, const Vm *vm, unsign
             if (imm) {
                 movw(e, W10, iv);
             } else {
-                opnd_ld(e, W10, false, rb, sz);
+                opnd_ld(e, W10, mem && ge, rb, sz);
                 if (sx) {
                     E(e, (sz == 1 ? 0x13001C00u : 0x13003C00u) | (uint32_t)W10 << 5 | (uint32_t)W10);
                 }
@@ -1123,7 +1126,9 @@ static bool emit_alu_any(Em *e, const Block *b, unsigned i, const Vm *vm, unsign
                 cmpw(e, W9, W10);
             }
         }
-        e->lf_kind = e->nzcv = test_f ? LFK_TZ : LFK_CMPN;
+        e->nzk = test_f ? LFK_TZ : LFK_CMPN; /* el lento: NZCV de lo que dejó C */
+        slow_tail(e, b, i, vm, &sl);
+        e->lf_kind = e->nzcv = e->nzk;
         return true;
     }
     if (sz == 4 && !mem && !cin) {
