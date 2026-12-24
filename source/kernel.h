@@ -256,8 +256,9 @@ bool kernel_title_loaded(Kernel *k, const char *image_path);
 bool kio_launch_path(Kernel *k, const char *path, char *dir, size_t dcap, bool *disc, char *out, size_t cap);
 /* D: con el que arranca un ejecutable. */
 void kio_set_d(const char *dir);
-/* v0.20.5: las letras (.xtf) que los programas de Xbox Live buscan en C:, si faltan */
-void kio_dash_fonts(Kernel *k);
+/* v0.20.5: las letras (.xtf) que los programas de Xbox Live buscan en C:, si faltan.
+ * v0.20.6: antes, las originales del disco del jugador; devuelve cuántas halló. */
+int kio_dash_fonts(Kernel *k);
 
 /* kmm.c: memoria */
 void kmm_register(Kernel *k);

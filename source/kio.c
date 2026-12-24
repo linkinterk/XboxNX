@@ -543,6 +543,7 @@ static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap
  * del archivo o de los dibujos. Los dibujos van en tramos repetidos, para que
  * las dos cuentas den en la misma letra. */
 #include "xtf_font.inc"
+#define XTF_NAME "XboxNX Sans"
 
 static bool is_xtf(const char *p)
 {
@@ -561,7 +562,7 @@ static uint8_t *xtf_build(size_t *len)
     }
     memcpy(f, "XTF0", 4);
     f[4] = (uint8_t)nl;
-    strcpy((char *)f + 8, "XboxNX Sans");
+    strcpy((char *)f + 8, XTF_NAME);
     memcpy(f + 8 + nl, k_xtf_gset, sizeof(k_xtf_gset));
     uint8_t *m = f + 8 + nl + sizeof(k_xtf_gset);
     memcpy(m, k_xtf_met, sizeof(k_xtf_met));
@@ -600,18 +601,78 @@ static bool xtf_write(const char *host)
     return ok;
 }
 
-void kio_dash_fonts(Kernel *k)
+/* Las originales, si el disco del jugador las trae: los juegos de Xbox Live
+ * llevan instaladores del menú (dashupdate.xbe...) con sus archivos como
+ * secciones. Una sección que empieza por "XTF" es una letra; su nombre va en
+ * la cabecera. Cuántas se copiaron. */
+typedef struct FontScan { Kernel *k; int n; } FontScan;
+
+static void font_scan(void *ctx, const char *name, uint32_t size, bool dir)
+{
+    FontScan *s = ctx;
+    size_t l = strlen(name);
+    XDiscFile f;
+    uint8_t h[0x180], *hdr;
+    if (dir || l < 5 || strcasecmp(name + l - 4, ".xbe") || size < 0x1000 || !xdisc_find(s->k->disc, name, &f) ||
+        !xdisc_read(s->k->disc, &f, 0, h, sizeof(h)) || memcmp(h, "XBEH", 4)) {
+        return;
+    }
+    uint32_t base = le32(h + 0x104), hs = le32(h + 0x108), ns = le32(h + 0x11C), sh = le32(h + 0x120) - base;
+    if (hs > size || hs > (4u << 20) || ns > 4096 || sh > hs || ns * 56 > hs - sh || !(hdr = malloc(hs))) {
+        return;
+    }
+    if (xdisc_read(s->k->disc, &f, 0, hdr, hs)) {
+        for (uint32_t i = 0; i < ns; i++) {
+            uint32_t off = le32(hdr + sh + i * 56 + 0xC), n = le32(hdr + sh + i * 56 + 0x10);
+            uint8_t t[40];
+            if (n < 64 || n > (32u << 20) || !xdisc_read(s->k->disc, &f, off, t, sizeof(t)) || memcmp(t, "XTF", 3) || le32(t + 4) != 32) {
+                continue;
+            }
+            char nm[80], p[400];
+            t[39] = 0;
+            snprintf(nm, sizeof(nm), "fonts\\%s.xtf", (const char *)t + 8);
+            for (char *q = nm + 6; *q; q++) {
+                *q = isalnum((unsigned char)*q) || *q == '.' || *q == '_' || *q == '-' ? *q : ' ';
+            }
+            uint8_t *b = malloc(n);
+            bool ours = false;
+            if (b && xdisc_read(s->k->disc, &f, off, b, n) && host_path(s->k, 2, nm, p, sizeof(p)) >= 0) {
+                FILE *o = fopen(p, "rb"); /* la de XboxNX se cambia; otra, no */
+                uint8_t was[24] = {0};
+                ours = !o || (fread(was, 1, 24, o) == 24 && !strcmp((char *)was + 8, XTF_NAME));
+                if (o) {
+                    fclose(o);
+                }
+                o = ours ? fopen(p, "wb") : NULL;
+                if (o) {
+                    s->n += fwrite(b, 1, n, o) == n;
+                    fclose(o);
+                }
+            }
+            free(b);
+        }
+    }
+    free(hdr);
+}
+
+int kio_dash_fonts(Kernel *k)
 {
     static const char *const names[] = {"HGGothicM.xtf", "XBox Book.xtf", "Xbox.xtf",
                                         "fonts\\HGGothicM.xtf", "fonts\\XBox Book.xtf", "fonts\\Xbox.xtf"};
     char p[400];
     snprintf(p, sizeof(p), "%s/Partition2/fonts", k->hdd_root);
     mkdirs(p);
+    FontScan s = {k, 0};
+    if (k->disc) {
+        XDiscFile root = xdisc_root(k->disc);
+        xdisc_list(k->disc, &root, font_scan, &s);
+    }
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         if (host_path(k, 2, names[i], p, sizeof(p)) == 0) {
             xtf_write(p);
         }
     }
+    return s.n;
 }
 
 /* Sectores crudos que deben durar: los de configuración (partición 0) y la

@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.5"
+#define APP_VER   "0.20.6"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -284,7 +284,8 @@ static void start_run(void)
  * duro, con el juego todavía en D:. */
 static uint8_t g_next_page[VM_PAGE];
 static char g_next_path[200];
-static bool g_next;
+static bool g_next, g_next_on;
+static int g_next_fonts;
 
 static void relaunch(void)
 {
@@ -320,6 +321,7 @@ static void relaunch(void)
 /* Con el kernel nuevo listo: el ejecutable, D: y la página. true si no está. */
 static bool relaunch_apply(void)
 {
+    g_next_on = g_next;
     if (!g_next) {
         return false;
     }
@@ -335,7 +337,7 @@ static bool relaunch_apply(void)
     }
     if (ok) {
         kio_set_d(dir);
-        kio_dash_fonts(&g_kernel);
+        g_next_fonts = kio_dash_fonts(&g_kernel);
         g_kernel.boot_page = g_next_page;
     }
     return !ok;
@@ -370,6 +372,15 @@ static void load_into_memory(void)
             snprintf(g_load.error, sizeof(g_load.error), "El juego pidió abrir %.90s, y no está", g_kernel.boot_path);
         } else
         if (loader_load(&g_vm, &g_kernel, &g_game, &g_load)) {
+            if (g_next_on) {
+                bool f = loader_allow_font(&g_vm, &g_load);
+                FILE *o = fopen("sdmc:/switch/XboxNX/reinicios.txt", "a");
+                if (o) {
+                    fprintf(o, "  versión %X · letras del disco: %d · comprobación de letras: %s\n", (unsigned)g_game.xbe.version,
+                            g_next_fonts, f ? "acepta la de XboxNX" : "no tiene");
+                    fclose(o);
+                }
+            }
             net_set_log("sdmc:/switch/XboxNX/red.txt");
             net_attach(&g_kernel);
         }

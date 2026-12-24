@@ -174,13 +174,13 @@ bool dump_text(const Runner *r, const char *path)
                     (p[3] == 0xFF && (p[4] & 0x38) == 0x10);
         bool rep = false;
         for (unsigned i = 0; i < nd; i++) {
-            rep |= a - done[i] + 128 < 256;
+            rep |= a - done[i] + 1024 < 2048;
         }
         if (rep || (j >= 0 && !call)) {
             continue;
         }
         done[nd++] = a;
-        for (uint32_t b = (a & ~31u) - (j < 0 ? 1024 : 512); b < a + (j < 0 ? 512 : 128); b += 32) {
+        for (uint32_t b = (a & ~31u) - 2048; b < a + 1024; b += 32) {
             if (b < lo || !vm_host(vm, b)) {
                 continue;
             }

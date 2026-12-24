@@ -51,6 +51,27 @@ static uint32_t u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; 
 static uint16_t u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 
 /* v0.20.5: la letra de reserva, leída como la lee el conversor de XboxDev, contando de las dos maneras */
+static void test_check(void)
+{
+    /* la comprobación de letras de update.xbe: pasa a aceptar, y nada más */
+    LoadReport q = {.base = 0x10000, .span = 0x20000};
+    static uint8_t z[0x3000];
+    CHECK(vm_alloc_at(&vm, 0x10000, 0x20000) || vm_host(&vm, 0x10000));
+    for (uint32_t cross = 0; cross < 2; cross++) {
+        uint32_t f = cross ? 0x1FFE0 - 0x40 : 0x12100; /* también en el borde de un tramo */
+        vm_write(&vm, 0x1F000, z, sizeof(z)), vm_write(&vm, 0x12000, z, 0x1000);
+        CHECK(!loader_allow_font(&vm, &q));
+        static const uint8_t in[4] = {0x83, 0x65, 0x88, 0x00};
+        static const uint8_t ck[26] = {0x83, 0xBD, 0xB8, 0, 0, 0, 0, 0x0F, 0x84, 0x40, 0, 0, 0, 0x6A, 4, 0xFF, 0x15, 1, 2, 3, 4, 0xBF, 0, 0, 1, 0};
+        vm_write(&vm, f, in, 4), vm_write(&vm, f + 0x40, ck, 26);
+        CHECK(loader_allow_font(&vm, &q));
+        uint8_t o[26];
+        static const uint8_t fix[6] = {0xC6, 0x45, 0x88, 1, 0xEB, 0x3A};
+        CHECK(vm_read(&vm, f + 0x40, o, 26) && !memcmp(o, ck, 13) && !memcmp(o + 13, fix, 6) && !memcmp(o + 19, ck + 19, 7));
+        CHECK(!loader_allow_font(&vm, &q)); /* ya no está */
+    }
+}
+
 static void test_xtf(void)
 {
     CHECK(!system("rm -rf build-test/hdd_lanza/Partition2; mkdir -p build-test/hdd_lanza/Partition2; echo mia > build-test/hdd_lanza/Partition2/xbox.xtf"));
@@ -214,6 +235,20 @@ int main(int argc, char **argv)
         CHECK(!game_use_xbe(&g, "no-hay.xbe", NULL) && !g.other && g.xbe.version == v0 && game_xbe_src(&g) == &g.disc);
         CHECK(!game_use_xbe(&g, "media", NULL) && !game_use_xbe(&g, NULL, "build-test/no-hay.xbe"));
         CHECK(game_use_xbe(&g, "DEFAULT.XBE", NULL) && g.other && game_xbe_src(&g) == &g.disc && game_use_xbe(&g, NULL, NULL));
+    }
+    CHECK(vm_init(&vm));
+    test_check();
+    vm_free(&vm);
+    if (!bad) { /* una letra dentro de un ejecutable del disco */
+        static Game l;
+        CHECK(!system("rm -rf build-test/hdd_letra && python3 tests/mkxiso.py build-test/letra.iso --letra"));
+        CHECK(game_open(&l, "build-test/letra.iso") && vm_init(&vm) && kernel_init(&k, &vm));
+        kio_set_media(&k, &l.disc, "build-test/hdd_letra");
+        CHECK(kio_dash_fonts(&k) == 1);
+        CHECK(!system("test $(stat -c %s 'build-test/hdd_letra/Partition2/fonts/Letra Rara.xtf') = 4096"));
+        CHECK(kio_dash_fonts(&k) == 0); /* ya está: no se pisa */
+        vm_free(&vm);
+        game_close(&l);
     }
     game_close(&g);
     printf(g_fail ? "%d fallos\n" : "todo bien\n", g_fail);

@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.6
+
+- El actualizador de Halo 2 se apagaba solo: comprueba que las letras sean las del menú del Xbox. XboxNX busca primero las originales en el disco del jugador (los juegos de Xbox Live traen instaladores de ese menú) y, si no están, hace que acepte la suya. El cambio es solo en la memoria; el disco no se toca.
+- `reinicios.txt` dice qué letras se usaron, y `parada.txt` trae más código alrededor de la parada.
+
 ## 0.20.5
 
 - El actualizador de Halo 2 se caía al dibujar su texto: usa una letra que el menú del Xbox guarda en su disco duro. Si no la tienes, XboxNX pone una propia, hecha de Liberation Sans (licencia libre SIL OFL). Si tienes la tuya en `Partition2`, no se toca.

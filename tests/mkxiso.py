@@ -78,6 +78,8 @@ def make_xbe():
         for x in range(4):
             i = dep(y, 0b1010) | dep(x, 0b0101)
             struct.pack_into("<I", img, 0x20 + i * 4, 0xFF000000 | ((x * 40) << 16) | ((y * 40) << 8) | 7)
+    if "--letra" in sys.argv:                            # v0.20.6: una letra (.xtf) como sección
+        img[0:40] = b"XTF0" + struct.pack("<I", 32) + b"Letra/Rara".ljust(32, b"\0")
     # Firma SHA-1 de cada sección (tamaño de 32 bits + bytes) en su cabecera +0x24.
     for i, data in enumerate([text, rdata, img]):
         dig = hashlib.sha1(struct.pack("<I", len(data)) + bytes(data)).digest()

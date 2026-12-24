@@ -42,5 +42,9 @@ typedef struct LoadReport {
 } LoadReport;
 
 bool loader_load(Vm *vm, Kernel *k, const Game *g, LoadReport *r);
+/* v0.20.6: el actualizador de Xbox Live solo acepta las letras del menú del
+ * Xbox y apaga la consola si ve otra. Con esto acepta la de XboxNX (solo en
+ * la memoria). false si el programa no tiene esa comprobación. */
+bool loader_allow_font(Vm *vm, const LoadReport *r);
 
 #endif

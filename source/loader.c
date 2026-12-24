@@ -190,3 +190,45 @@ bool loader_load(Vm *vm, Kernel *k, const Game *g, LoadReport *r)
     r->ok = true;
     return true;
 }
+
+/* La comprobación (la misma biblioteca en cada update.xbe):
+ *   cmp [ebp+x], 0 / je fin / push 4 / call [HalReturnToFirmware] / mov edi, 10000h
+ * con el resultado en una variable que empezó en cero (and [ebp+y], 0). En vez
+ * de apagar: el resultado a 1, y al final. */
+bool loader_allow_font(Vm *vm, const LoadReport *r)
+{
+    static uint8_t b[0x10000 + 64];
+    for (uint32_t va = r->base; va < r->base + r->span; va += 0x10000 - 32) {
+        uint32_t n = 0;
+        while (n < 0x10000 && va + n < r->base + r->span) {
+            uint8_t *p = vm_host(vm, va + n);
+            uint32_t c = VM_PAGE - ((va + n) % VM_PAGE);
+            c = c > 0x10000 - n ? 0x10000 - n : c;
+            if (p) {
+                memcpy(b + n, p, c);
+            } else {
+                memset(b + n, 0, c);
+            }
+            n += c;
+        }
+        for (uint32_t i = 0; i + 26 <= n; i++) {
+            const uint8_t *q = b + i;
+            if (q[0] != 0x83 || q[1] != 0xBD || q[6] || q[7] != 0x0F || q[8] != 0x84 || q[10] || q[11] || q[12] || q[13] != 0x6A ||
+                q[14] != 4 || q[15] != 0xFF || q[16] != 0x15 || q[21] != 0xBF || q[22] || q[23] || q[24] != 1 || q[25]) {
+                continue;
+            }
+            uint32_t at = va + i + 13, to = q[9]; /* je: desde aquí mismo */
+            uint8_t w[0x110];
+            if (to < 6 || to - 6 > 127 || at < r->base + sizeof(w) || !vm_read(vm, at - sizeof(w), w, sizeof(w))) {
+                continue;
+            }
+            for (int j = (int)sizeof(w) - 4; j >= 0; j--) {
+                if (w[j] == 0x83 && w[j + 1] == 0x65 && !w[j + 3]) {
+                    const uint8_t fix[6] = {0xC6, 0x45, w[j + 2], 1, 0xEB, (uint8_t)(to - 6)};
+                    return vm_write(vm, at, fix, sizeof(fix));
+                }
+            }
+        }
+    }
+    return false;
+}
