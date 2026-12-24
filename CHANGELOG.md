@@ -1,0 +1,35 @@
+# Cambios
+
+Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
+
+## 0.20.0
+
+Reúne todo lo hecho en pruebas desde la 0.19.0.
+
+**Gráficos**
+- La imagen va directo a la pantalla con Vulkan, sin copias. Resolución interna de 1x a 3x.
+- Los vertex programs del juego corren en la gráfica y se guardan: la segunda vez hay menos esperas.
+- Arreglados en Halo 2: personajes sin cuerpo, sombras con un cuadro claro, puntos en paredes y suelos, el fondo del menú, los destellos y las luces rojas de la prueba de la mirada.
+- El tranvía de Cairo Station ya no desaparece (parche).
+
+**Velocidad**
+- El traductor usa la mitad de instrucciones que antes. Halo 2 en combate pasó de 20–25 a 26–30 FPS en una OLED con la CPU a 1963 MHz.
+- El sonido y la preparación de los dibujos ya no hacen esperar al juego.
+- El juego no corre más rápido que en un Xbox.
+
+**Red (nuevo, experimental)**
+- System Link por Wi-Fi, con el mismo formato que h2nx.
+- Insignia (Xbox Live), con la EEPROM, las claves y la cuenta de tu propia consola. Usa un disco aparte, así que tus partidas no se tocan. Todavía no se ha confirmado una conexión completa.
+
+**Lo demás**
+- Menú sobre el juego con − y + juntos.
+- Se puede usar la EEPROM de tu consola.
+- Arreglados: `acos` daba un valor inválido, cierres al volver de la pantalla directa y al hacer un volcado, y sonidos que se quedaban sin su aviso de fin.
+
+## 0.19.0
+
+- Primera versión que dibuja con Vulkan.
+
+## 0.18.x
+
+- Memoria plana para el traductor, dibujo en su propio hilo, sonido por la Switch, idioma, región y 16:9, y 250 funciones del kernel.

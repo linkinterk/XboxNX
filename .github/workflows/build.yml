@@ -95,6 +95,7 @@ jobs:
           python3 tests/fp_diff.py ./cpu_diff_arm 3000 6
       - name: JIT a ARM64 (2d.2) contra el intérprete y Unicorn, con qemu
         run: |
+          export CPU_NAN_X86=1 # el signo de los NaN, solo en las pruebas (cuesta velocidad)
           CPU_JIT=1 python3 tests/block_seq.py ./cpu_diff_arm 3000 3
           CPU_JIT=1 CPU_BLOQUES=1 CPU_BLOQUES_N=1000 python3 tests/fp_diff.py ./cpu_diff_arm 2000 8
           CPU_JIT=1 CPU_BLOQUES=1 CPU_BLOQUES_N=1000 python3 tests/flags_pair.py ./cpu_diff_arm 3000 8
@@ -153,24 +154,46 @@ jobs:
           name: XboxNX
           path: |
             XboxNX.nro
+            XboxNX.elf
             XboxNX_vulkan.nro
-      - name: Leer la versión del Makefile
-        if: github.ref == 'refs/heads/main'
+            XboxNX_vulkan.elf
+
+  publicar:
+    name: Publicar la versión
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [pruebas-pc, interprete, switch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxNX
+          path: salida
+      - name: La versión y sus cambios
         id: ver
-        run: echo "v=$(sed -n 's/^APP_VERSION[[:space:]]*:=[[:space:]]*//p' Makefile)" >> "$GITHUB_OUTPUT"
-      - name: Publicar versión
-        if: github.ref == 'refs/heads/main'
+        run: |
+          v=$(sed -n 's/^APP_VERSION[[:space:]]*:=[[:space:]]*//p' Makefile)
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          test -f salida/XboxNX_vulkan.nro
+          {
+            echo '**Instalar:** copia `XboxNX_vulkan.nro` a `sd:/switch/` y tu ISO a `sd:/xbox/`. Ábrelo desde el Homebrew Menu manteniendo R al abrir un juego. La primera vez, enciende Vulkan y la pantalla directa en el menú (− y +) > Pantalla.'
+            echo
+            echo '`XboxNX.nro` es la de OpenGL, por si la otra falla. Los `.elf` son para depurar.'
+            echo
+            awk -v v="## $v" '$0==v{p=1;next} /^## /{p=0} p' CHANGELOG.md
+          } > notas.md
+          grep -q "^- " notas.md # la versión tiene que estar en CHANGELOG.md
+          cat notas.md
+      - name: Publicar
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
           name: XboxNX ${{ steps.ver.outputs.v }}
           target_commitish: ${{ github.sha }}
           make_latest: true
+          body_path: notas.md
           files: |
-            XboxNX.nro
-            XboxNX.elf
-            XboxNX_vulkan.nro
-            XboxNX_vulkan.elf
-          body: |
-            Instalar: copia XboxNX.nro a sd:/switch/ y tu ISO de Xbox a sd:/xbox/.
-            Abrelo desde el Homebrew Menu manteniendo R sobre un juego.
+            salida/XboxNX_vulkan.nro
+            salida/XboxNX.nro
+            salida/XboxNX_vulkan.elf
+            salida/XboxNX.elf
