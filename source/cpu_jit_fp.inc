@@ -97,7 +97,7 @@ static void slow_bcond(Em *e, Slow *s, int cond) { slow_add(e, s, fwd_bcond(e, c
  * las lentas llaman a la función de siempre. */
 static void slow_tail(Em *e, const Block *b, unsigned i, const Vm *vm, Slow *s)
 {
-    if (!s->n) {
+    if (!s->n && !e->force_cold) {
         return;
     }
     slow_cold(e, b, i, vm, s->at, s->n);
@@ -222,9 +222,8 @@ static void fround_n(Em *e, Slow *s)
 }
 
 /* Comparación del x87 de d0 con d1: C3 C2 C0 en fpu_sw */
-static void fcompare_n(Em *e)
+static void fcompare_tail(Em *e)
 {
-    fcmpd(e, 0, 1);
     cset(e, W10, COND_EQ);
     cset(e, W11, COND_VS);
     cset(e, W12, COND_MI);
@@ -240,6 +239,12 @@ static void fcompare_n(Em *e)
     rrr(e, BICW, W11, W11, W12);
     rrr(e, ORRW, W11, W11, W10);
     strh_i(e, W11, XC, OFF(fpu_sw));
+}
+
+static void fcompare_n(Em *e)
+{
+    fcmpd(e, 0, 1);
+    fcompare_tail(e);
 }
 
 /* d0 a entero de bits bits (32, 16 o 64) con el RC del cw (en w15): x12 */
@@ -285,6 +290,28 @@ static void fist_n(Em *e, unsigned bits)
     movx(e, W12, bits == 64 ? 0x8000000000000000ull : bits == 32 ? 0x80000000ull : 0x8000ull);
     patch(e, num);
 }
+
+/* EFLAGS de f(u)comi con los NZCV de fcmp st0, st(k): ZF PF CF; los demás a cero */
+static void fcomi_flags_n(Em *e)
+{
+    cset(e, W10, COND_VS);
+    cset(e, W11, COND_EQ);
+    cset(e, W12, COND_MI);
+    rrr(e, ORRW, W11, W11, W10); /* ZF */
+    rrr(e, ORRW, W12, W12, W10); /* CF */
+    lslw(e, W10, W10, 2);        /* PF */
+    lslw(e, W11, W11, 6);
+    rrr(e, ORRW, W10, W10, W11);
+    rrr(e, ORRW, W10, W10, W12);
+    ldrw(e, W11, XC, OFF(flags));
+    movw(e, W12, F_CF | F_PF | F_AF | F_ZF | F_SF | F_OF);
+    rrr(e, BICW, W11, W11, W12);
+    rrr(e, ORRW, W11, W11, W10);
+    strw(e, W11, XC, OFF(flags));
+    strb(e, XZR, XC, OFF(lf_op));
+}
+
+#include "cpu_jit_x87.inc"
 
 static bool emit_x87(Em *e, const Block *b, unsigned i, const Vm *vm)
 {
@@ -599,6 +626,9 @@ static int xreg(Em *e, int tmp, unsigned k, bool scalar)
 /* NaN en algún carril de v<v>.4s (o en s<v> si scalar): al lento */
 static void nan_check(Em *e, int v, bool scalar, Slow *s)
 {
+    if (!nan_exact()) {
+        return;
+    }
     if (scalar) {
         fcmps(e, v, v);
         slow_bcond(e, s, COND_VS);
@@ -608,6 +638,58 @@ static void nan_check(Em *e, int v, bool scalar, Slow *s)
     E(e, 0x6EB1A800u | 7u << 5 | 7u); /* uminv s7, v7.4s */
     fmov_ws(e, W12, 7);
     slow_add(e, s, fwd_cb(e, J_CBZ, W12));
+}
+
+/* v0.22.14, shufps: v2 = la instrucción de NEON que más se parece y un ins por
+ * cada carril que falte (antes, siempre cuatro ins). */
+static void emit_shuf(Em *e, int va, int vb, unsigned imm)
+{
+    /* op con (n, m); lanes: 0..3 de n, 4..7 de m */
+    static const struct {
+        uint32_t op;
+        uint8_t l[4];
+    } T[] = {
+        {0x4EA01C00u, {0, 1, 2, 3}}, /* mov (orr n, n) */
+        {0x4E803800u, {0, 4, 1, 5}}, {0x4E807800u, {2, 6, 3, 7}}, /* zip1, zip2 */
+        {0x4E801800u, {0, 2, 4, 6}}, {0x4E805800u, {1, 3, 5, 7}}, /* uzp1, uzp2 */
+        {0x4E802800u, {0, 4, 2, 6}}, {0x4E806800u, {1, 5, 3, 7}}, /* trn1, trn2 */
+        {0x4EC03800u, {0, 1, 4, 5}}, {0x4EC07800u, {2, 3, 6, 7}}, /* zip1, zip2 .2d */
+        {0x6E002000u, {1, 2, 3, 4}}, {0x6E004000u, {2, 3, 4, 5}}, {0x6E006000u, {3, 4, 5, 6}}, /* ext #4 #8 #12 */
+        {0x4EA00800u | 1u << 31, {1, 0, 3, 2}}, /* rev64 (de una) */
+    };
+    unsigned w[4] = {imm & 3, imm >> 2 & 3, (imm >> 4 & 3) + 4, (imm >> 6 & 3) + 4}; /* 0..3 de a; 4..7 de b */
+    int best = 9, bt = 0, bs = 0;
+    for (unsigned t = 0; t < sizeof(T) / sizeof(T[0]); t++) {
+        for (int src = 0; src < 4; src++) { /* n = a o b, m = a o b */
+            int miss = 0;
+            for (int k = 0; k < 4; k++) {
+                bool fb = T[t].l[k] >= 4 ? src >> 1 & 1 : src & 1;
+                unsigned got = (T[t].l[k] & 3u) + (fb ? 4u : 0u);
+                miss += got != w[k] && !(va == vb && (got & 3u) == (w[k] & 3u));
+            }
+            if (miss < best) {
+                best = miss;
+                bt = (int)t;
+                bs = src;
+            }
+        }
+    }
+    int n = bs & 1 ? vb : va, m = bs >> 1 & 1 ? vb : va;
+    if (T[bt].op == 0x4EA01C00u) {
+        m = n;
+    }
+    if (T[bt].op >> 31) {
+        E(e, 0x4EA00800u | (uint32_t)n << 5 | 2u);
+    } else {
+        fop(e, T[bt].op, 2, n, m);
+    }
+    for (int k = 0; k < 4; k++) {
+        bool fb = T[bt].l[k] >= 4 ? bs >> 1 & 1 : bs & 1;
+        unsigned got = (T[bt].l[k] & 3u) + (fb ? 4u : 0u);
+        if (got != w[k] && !(va == vb && (got & 3u) == (w[k] & 3u))) {
+            ins_s(e, 2, (unsigned)k, w[k] >= 4 ? vb : va, w[k] & 3u);
+        }
+    }
 }
 
 static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
@@ -646,11 +728,12 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
         mem_at(e, in, ss ? 4 : 16, false, &s);
         if (e->xc_on) { /* v0.18.86: directo al registro de la caché */
             if (ss) {
-                ldrs_r(e, XV(x & 7u), W10, W11); /* el resto a cero */
+                acc1(e); ldrs_r(e, XV(x & 7u), W10, W11); /* el resto a cero */
             } else {
-                ldrq_r(e, XV(x & 7u), W10, W11);
+                acc1(e); ldrq_r(e, XV(x & 7u), W10, W11);
             }
             xc_wrote(e, x & 7u);
+            e->xz |= (uint8_t)(ss ? 1u << (x & 7u) : 0);
             break;
         }
         if (ss) {
@@ -803,10 +886,7 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
                 E(e, 0x4E000400u | (((imm & 3u) << 3) | 4u) << 16 | (uint32_t)va << 5 | 2u); /* dup v2.4s, va.s[i] */
                 break;
             }
-            ins_s(e, 2, 0, va, imm & 3);
-            ins_s(e, 2, 1, va, (imm >> 2) & 3);
-            ins_s(e, 2, 2, vb, (imm >> 4) & 3);
-            ins_s(e, 2, 3, vb, (imm >> 6) & 3);
+            emit_shuf(e, va, vb, imm);
             break;
         }
         }
@@ -874,13 +954,12 @@ static bool emit_sse(Em *e, const Block *b, unsigned i, const Vm *vm)
             mem_at(e, in, 4, false, &s);
             acc1(e); ldrs_r(e, 0, W10, W11);
         }
-        E(e, 0x1E380000u | 0u << 5 | (uint32_t)W12); /* fcvtzs w12, s0 */
-        movw(e, W13, 0x80000000u);
-        movw(e, W11, 0x7FFFFFFFu);
-        cmpw(e, W12, W11);
-        E(e, 0x1A800000u | (uint32_t)W12 << 16 | (uint32_t)COND_EQ << 12 | (uint32_t)W13 << 5 | (uint32_t)W12); /* csel w12, w13, w12, eq */
+        /* v0.22.14: fuera de rango o NaN, al lento (antes, dos csel siempre) */
         fcmps(e, 0, 0);
-        E(e, 0x1A800000u | (uint32_t)W12 << 16 | (uint32_t)COND_VS << 12 | (uint32_t)W13 << 5 | (uint32_t)W12); /* NaN */
+        slow_bcond(e, &s, COND_VS);
+        E(e, 0x9E380000u | (uint32_t)W12); /* fcvtzs x12, s0 */
+        E(e, 0xEB2CC19Fu);                 /* cmp x12, w12, sxtw */
+        slow_bcond(e, &s, COND_NE);
         strw(e, W12, XC, ROFF(x));
         break;
     }
@@ -2169,27 +2248,15 @@ static bool emit_fcomi(Em *e, const Insn *in)
     st_load(e, 1, in->rm);
     st_load(e, 0, 0);
     fcmpd(e, 0, 1);
-    cset(e, W10, COND_VS);
-    cset(e, W11, COND_EQ);
-    cset(e, W12, COND_MI);
-    rrr(e, ORRW, W11, W11, W10); /* ZF */
-    rrr(e, ORRW, W12, W12, W10); /* CF */
-    lslw(e, W10, W10, 2);        /* PF */
-    lslw(e, W11, W11, 6);
-    rrr(e, ORRW, W10, W10, W11);
-    rrr(e, ORRW, W10, W10, W12);
-    ldrw(e, W11, XC, OFF(flags));
-    movw(e, W12, F_CF | F_PF | F_AF | F_ZF | F_SF | F_OF);
-    rrr(e, BICW, W11, W11, W12);
-    rrr(e, ORRW, W11, W11, W10);
-    strw(e, W11, XC, OFF(flags));
-    strb(e, XZR, XC, OFF(lf_op));
+    if (!e->nzcv_only && !e->lf_dead) {
+        fcomi_flags_n(e);
+    }
+    e->lf_kind = e->nzcv = LFK_FCMP; /* v0.22.14: un jcc detrás, con NZCV */
     if (op == 0xDF) {
         fpop_n(e);
     }
     return true;
 }
-
 /* desplazamientos de memoria con cuenta fija (shl shr sar de 8, 16 y 32 bits) */
 static bool emit_shift_mem(Em *e, const Block *b, unsigned i, const Vm *vm)
 {
@@ -2323,6 +2390,29 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
         }
         }
         mov_w(e, W13, X1);
+        /* v0.22.14: de a 16 bytes mientras haya (si el destino no pisa los 16
+         * que siguen del origen: ahí la copia de a una se repite a sí misma) */
+        uint32_t *small = NULL;
+        if (mov) {
+            E(e, 0xCB0E014Fu);                    /* sub x15, x10, x14 */
+            E(e, 0xF10041FFu);                    /* cmp x15, #16 */
+            small = fwd_bcond(e, 3);              /* b.lo */
+        } else {
+            E(e, (sh ? 0x4E040C00u : 0x4E010C00u) | (uint32_t)eax << 5); /* dup v0.4s / 16b, eax */
+        }
+        E(e, 0x710041ADu);                        /* subs w13, w13, #16 */
+        uint32_t *few = fwd_bcond(e, 3);
+        uint32_t *l16 = e->p;
+        if (mov) {
+            E(e, 0x3CC105C0u);                    /* ldr q0, [x14], #16 */
+        }
+        E(e, 0x3C810540u);                        /* str q0, [x10], #16 */
+        E(e, 0x710041ADu);
+        E(e, 0x54000002u | ((uint32_t)(l16 - e->p) & 0x7FFFFu) << 5); /* b.hs */
+        patch(e, few);
+        E(e, 0x310041ADu);                        /* adds w13, w13, #16 */
+        uint32_t *all = fwd_bcond(e, COND_EQ);
+        patch(e, small);
         uint32_t *loop = e->p;
         if (mov) {
             E(e, (sh ? 0xB84045CCu : 0x384015CCu)); /* ldr(b) w12, [x14], #n */
@@ -2332,6 +2422,7 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
         }
         E(e, 0x71000000u | (1u << sh) << 10 | (uint32_t)W13 << 5 | W13); /* subs w13, w13, #n */
         E(e, 0x54000001u | (((uint32_t)(loop - e->p)) & 0x7FFFFu) << 5);  /* b.ne loop */
+        patch(e, all);
         rrr(e, ADDW, edi, edi, X1);
         if (mov) {
             rrr(e, ADDW, esi, esi, X1);

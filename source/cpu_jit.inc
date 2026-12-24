@@ -136,6 +136,14 @@ static void jit_publish(size_t off, size_t len)
 
 /* ---------------------------------------------------------- emisor */
 
+/* v0.22.14: el x87 en registros (cpu_jit_x87.inc): lo que se sabe al traducir */
+typedef struct FkSt {
+    bool on, td;          /* td: top o empty cambiaron (falta guardarlos) */
+    uint8_t ft, ev;       /* top y empty */
+    uint8_t fl, fd, fs, fr; /* por st físico: cargado, cambiado, en float, cargado tal cual con fld m32 */
+    uint8_t pv[8];        /* st físico -> d(8 + pv) */
+} FkSt;
+
 typedef struct Em {
     uint32_t *p, *end;
     const Insn *insn_rx; /* las Insn del bloque copiadas junto al código */
@@ -158,6 +166,8 @@ typedef struct Em {
         uint8_t xd, xl; /* v0.18.80: xmm por guardar antes y por recargar después */
         uint8_t nzk; /* v0.18.86: tras C, NZCV de los flags que dejó, con este tipo (0: no) */
         uint8_t nzl; /* v0.22.14: NZCV lleva flags sin guardar de este tipo (0: no) */
+        bool x87;    /* es del x87: tras C, recargar los st de k1 */
+        FkSt k0, k1; /* los st: a guardar antes de C; los que el rápido espera */
         bool w9;     /* al volver, w9 = c->eip (ret, jmp y call indirectos) */
     } cold[96];
     unsigned ncold, npool;
@@ -208,6 +218,7 @@ typedef struct Em {
     /* v0.18.80, los xmm en v16..v23 dentro del bloque: xl = cargados de
      * c->fp.xmm, xd = cambiados (hay que guardarlos antes de C y al salir) */
     bool xc_on, xc_locked, xc_bad;
+    uint8_t xz; /* v0.22.14: los que tienen a cero los tres carriles de arriba (tras un movss de memoria) */
     uint8_t xl, xd, xd_before; /* xd_before: al empezar la instrucción */
     uint8_t xc_cd, xc_cl;      /* el camino lento que se emite: guardar xc_cd, recargar xc_cl */
     uint32_t *xw_first;        /* la primera escritura a un xmm de esta instrucción */
@@ -244,8 +255,21 @@ typedef struct Em {
     struct {
         uint32_t *at;
         uint8_t i, xd, nzl;
+        bool x87; /* la comprobación del x87 (no un grupo) */
+        FkSt k;
     } gmiss[BLK_MAX];
     unsigned ngmiss;
+    FkSt k, k0, c_k0, c_k1; /* v0.22.14, x87: ahora; al empezar la instrucción; del lento que se emite */
+    bool c_x87, fk_can, fk_cwx, force_cold; /* se puede empezar; el cw cambió dentro del bloque */
+    uint8_t fk_top, fk_emp;
+    uint16_t fk_cw;
+    struct {
+        uint32_t *at, *back, *slow;
+        unsigned cold; /* su camino lento */
+        uint8_t op, a, b;
+        bool ds;
+    } zero[32];
+    unsigned nzero;
     bool eip_w9;     /* el EIP variable al que va el bloque está en w9 (y no en c->eip) */
     uint32_t *hp_at; /* dónde esta instrucción empezó a preparar hp[hp_new] (NULL: no) */
     int hp_new;
@@ -531,12 +555,19 @@ static void patch(Em *e, uint32_t *at)
 static void xc_store(Em *e, unsigned m);
 static void xc_load(Em *e, unsigned m);
 static void xc_flush(Em *e);
+static void fk_store(Em *e, const FkSt *k);
+static void fk_flush(Em *e);
+static void fk_reload(Em *e, const FkSt *k);
+static void fk_lose(Em *e);
+static void emit_zeros(Em *e);
+static bool fk_x87(const Insn *in);
 static inline void exit_k(Em *e, unsigned k)
 {
     if (e->xw_first) {
         e->xc_bad = true; /* saldría con la escritura a medias */
     }
     xc_store(e, e->xd);
+    fk_store(e, &e->k0);
     movw(e, X0, e->cur_b->n - k);
     if (e->nexits < sizeof(e->exits) / sizeof(e->exits[0])) {
         e->exits[e->nexits++] = fwd_b(e);
@@ -929,7 +960,11 @@ static void hp_after(Em *e, const Insn *x, const uint32_t *seg)
             } else {
                 continue;
             }
-            if (!d || p + d > e->hp_at) {
+            bool out = false;
+            for (unsigned g = 0; g < e->ngmiss && !out; g++) {
+                out = e->gmiss[g].at == p; /* sale del bloque: no vuelve aquí */
+            }
+            if (!out && (!d || p + d > e->hp_at)) {
                 e->hp[e->hp_new].live = false;
                 break;
             }
@@ -1053,6 +1088,8 @@ static bool hp_access(Em *e, bool write)
             e->gmiss[e->ngmiss].at = e->p;
             e->gmiss[e->ngmiss].i = (uint8_t)e->cur_i;
             e->gmiss[e->ngmiss].xd = e->xd_before;
+            e->gmiss[e->ngmiss].k = e->k0;
+            e->gmiss[e->ngmiss].x87 = false;
             e->gmiss[e->ngmiss++].nzl = e->nzl;
         } else {
             e->full = true; /* a lo sumo uno por instrucción */
@@ -1242,11 +1279,19 @@ static uint32_t nz_of_flags(const Cpu *c0, unsigned kind)
 }
 
 static uint32_t jit_slow_i(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23);
-static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t i);
+static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t iw);
 static uint32_t jit_slow_c(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23)
 {
-    uint32_t r = iw >> 30 & 1u ? jit_nogrp(c, in, iw & 0xFFu) : jit_slow_i(c, in, iw, x23);
+    uint32_t r = iw >> 30 & 1u ? jit_nogrp(c, in, iw) : jit_slow_i(c, in, iw, x23);
     unsigned live = iw >> 8 & 0x3Fu, make = iw >> 16 & 0x3Fu;
+    if (!r && iw >> 31) { /* v0.22.14: los st que el JIT quiere en float: exactos, o se sale tras ella */
+        for (unsigned m = iw >> 22 & 0xFFu, p = 0; m; m >>= 1, p++) {
+            if ((m & 1) && !((double)(float)c->fp.st[p] == c->fp.st[p])) {
+                r = ((const JHdr *)((const uint8_t *)(in - (iw & 0xFFu)) - sizeof(JHdr)))->n - (iw & 0xFFu);
+                break;
+            }
+        }
+    }
     if (r) {
         if (live) {
             nz_to_flags(c, live, (uint32_t)c->jit_nz); /* sale: que no se pierdan */
@@ -1319,12 +1364,19 @@ static void emit_call(Em *e, const Block *b, unsigned i, const Vm *vm)
      * antes de la instrucción; su propia escritura viene después del salto) */
     if (e->fallback) {
         xc_store(e, e->xc_cd);
+        fk_store(e, &e->c_k0);
     } else {
         xc_flush(e);
+        InsnFn cf = b->in[i].fn;
+        if (cf == x_interp || cf == x_kcall) { /* puede ser cualquier cosa del x87 (o cambiar de hilo) */
+            fk_lose(e);
+        } else {
+            fk_flush(e);
+        }
     }
     intptr_t d = (intptr_t)(uintptr_t)(e->insn_rx + i) - (intptr_t)em_rx(e);
     E(e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | 1u);
-    movw(e, W9, i | (e->fallback ? 0x80000000u | (uint32_t)e->c_nzk << 16 | (uint32_t)e->c_nzl << 8 : (uint32_t)e->nzl << 8));
+    movw(e, W9, i | (e->fallback ? 0x80000000u | (uint32_t)(e->c_x87 && e->c_k1.on ? (e->c_k1.fs & e->c_k1.fl) : 0) << 22 | (uint32_t)e->c_nzk << 16 | (uint32_t)e->c_nzl << 8 : (uint32_t)e->nzl << 8));
     intptr_t bl = ((intptr_t)g_jit.slow_rx - (intptr_t)em_rx(e)) >> 2;
     E(e, 0x94000000u | ((uint32_t)bl & 0x3FFFFFFu)); /* bl la rutina común */
     uint32_t *go = fwd_cb(e, J_CBZ, X0);
@@ -1336,9 +1388,12 @@ static void emit_call(Em *e, const Block *b, unsigned i, const Vm *vm)
     }
     patch(e, go);
     if (e->fallback) {
+        if (e->c_x87) {
+            fk_reload(e, &e->c_k1);
+        }
         xc_load(e, e->xc_cl); /* lo que el camino rápido espera tener */
     } else {
-        e->xl = 0;
+        e->xl = e->xz = 0;
     }
     for (int k = 0; k < 2; k++) {
         if (e->fallback && (e->pc[k].est[(i >> 6) & 3] >> (i & 63) & 1)) {
@@ -1403,6 +1458,7 @@ static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t 
     for (unsigned k = 0; k < n; k++) {
         any = any || sites[k];
     }
+    any = any || e->force_cold;
     if (!any) {
         return; /* v0.22.14: la pila no tiene camino lento */
     }
@@ -1423,7 +1479,19 @@ static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t 
         e->cold[e->ncold].nzk = e->nzk;
         e->cold[e->ncold].nzl = e->nzl;
         e->cold[e->ncold].w9 = e->eip_w9;
+        e->cold[e->ncold].k0 = e->k0;
+        e->cold[e->ncold].k1 = e->k;
+        e->cold[e->ncold].x87 = fk_x87(&b->in[i]);
+        for (unsigned z = 0; z < e->nzero; z++) {
+            if (e->zero[z].cold == ~0u) {
+                e->zero[z].cold = e->ncold;
+            }
+        }
         e->ncold++;
+        return;
+    }
+    if (e->force_cold) {
+        e->full = true; /* no debería pasar: sus ceros necesitan el lento aparte */
         return;
     }
     uint32_t *done = fwd_b(e);
@@ -1434,6 +1502,9 @@ static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t 
     e->xc_cl = e->xl;
     e->c_nzk = e->nzk;
     e->c_nzl = e->nzl;
+    e->c_k0 = e->k0;
+    e->c_k1 = e->k;
+    e->c_x87 = fk_x87(&b->in[i]);
     e->fallback = true;
     emit_call(e, b, i, vm);
     e->fallback = false;
@@ -1455,6 +1526,14 @@ static void emit_colds(Em *e, const Block *b, const Vm *vm)
         e->xc_cl = e->cold[c].xl;
         e->c_nzk = e->cold[c].nzk;
         e->c_nzl = e->cold[c].nzl;
+        e->c_k0 = e->cold[c].k0;
+        e->c_k1 = e->cold[c].k1;
+        e->c_x87 = e->cold[c].x87;
+        for (unsigned z = 0; z < e->nzero; z++) {
+            if (e->zero[z].cold == c) {
+                e->zero[z].slow = e->p;
+            }
+        }
         e->fallback = true;
         emit_call(e, b, e->cold[c].i, vm);
         e->fallback = false;
@@ -1464,12 +1543,14 @@ static void emit_colds(Em *e, const Block *b, const Vm *vm)
         E(e, 0x14000000u | ((uint32_t)(e->cold[c].back - e->p) & 0x3FFFFFFu)); /* b de vuelta */
     }
     e->ncold = e->npool = 0;
+    emit_zeros(e);
     for (unsigned k = 0; k < e->ngmiss; k++) { /* v0.22.14: la comprobación de un grupo */
         patch(e, e->gmiss[k].at);
         xc_store(e, e->gmiss[k].xd);
+        fk_store(e, &e->gmiss[k].k);
         intptr_t d = (intptr_t)(uintptr_t)(e->insn_rx + e->gmiss[k].i) - (intptr_t)em_rx(e);
         E(e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | 1u); /* adr x1 */
-        movw(e, W9, e->gmiss[k].i | 0x40000000u | (uint32_t)e->gmiss[k].nzl << 8);
+        movw(e, W9, e->gmiss[k].i | 0x40000000u | (e->gmiss[k].x87 ? 1u << 22 : 0u) | (uint32_t)e->gmiss[k].nzl << 8);
         intptr_t bl = ((intptr_t)g_jit.slow_rx - (intptr_t)em_rx(e)) >> 2;
         E(e, 0x94000000u | ((uint32_t)bl & 0x3FFFFFFu));
         E(e, 0x51000400u); /* sub w0, w0, #1 */
@@ -1564,7 +1645,7 @@ static void xc_flush(Em *e)
 static void xc_drop(Em *e)
 {
     xc_flush(e);
-    e->xl = 0;
+    e->xl = e->xz = 0;
 }
 static void xc_need(Em *e, unsigned k)
 {
@@ -1580,6 +1661,7 @@ static void xc_wrote(Em *e, unsigned k)
 {
     e->xl |= (uint8_t)(1u << k);
     e->xd |= (uint8_t)(1u << k);
+    e->xz &= (uint8_t)~(1u << k);
     if (!e->xw_first) {
         e->xw_first = e->p - 1;
     }
@@ -1640,6 +1722,12 @@ static void strs_i(Em *e, int vt, int rn, uint32_t off)
     unsigned k, sub;
     if (xc_at(e, rn, off, &k, &sub)) {
         xc_need(e, k);
+        if (!sub && (e->xz >> k & 1)) { /* v0.22.14: arriba ya hay ceros */
+            E(e, 0x1E204000u | (uint32_t)vt << 5 | (uint32_t)XV(k)); /* fmov sk, st */
+            xc_wrote(e, k);
+            e->xz |= (uint8_t)(1u << k);
+            return;
+        }
         E(e, 0x6E000400u | ((sub / 4u) << 3 | 4u) << 16 | (uint32_t)vt << 5 | (uint32_t)XV(k)); /* mov vk.s[i], vt.s[0] */
         xc_wrote(e, k);
         return;
@@ -1993,6 +2081,9 @@ static void fallback_tail(Em *e, const Block *b, unsigned i, const Vm *vm, uint3
     e->xc_cl = e->xl;
     e->c_nzk = e->nzk;
     e->c_nzl = e->nzl;
+    e->c_k0 = e->k0;
+    e->c_k1 = e->k;
+    e->c_x87 = fk_x87(&b->in[i]);
     e->fallback = true;
     emit_call(e, b, i, vm);
     e->fallback = false;
@@ -2271,6 +2362,12 @@ static bool lf_neutral(const Insn *in)
            fp_flag_neutral(in);
 }
 
+static bool is_fcomi(const Insn *in)
+{
+    return in->fn == x_interp && (in->sz & (INTERP_MARK | INTERP_0F | 7u)) == INTERP_MARK && in->is_reg &&
+           (in->aop == 0xDB || in->aop == 0xDF) && (in->reg == 5 || in->reg == 6);
+}
+
 /* pisa todos los flags sin leerlos (alu sin adc/sbb, test; de cualquier
  * tamaño, también con memoria: su camino lento los calcula de cero) */
 static bool lf_writer_all(const Insn *in)
@@ -2289,6 +2386,9 @@ static bool lf_writer_all(const Insn *in)
     if (f == x_interp && (in->sz & (INTERP_MARK | INTERP_0F)) == (INTERP_MARK | INTERP_0F) &&
         (in->aop == 0x2E || in->aop == 0x2F) && !(in->sz & (INTERP_PF3 | INTERP_PF2))) {
         return true; /* v0.18.80: (u)comiss / (u)comisd: ZF PF CF y el resto a cero */
+    }
+    if (is_fcomi(in)) {
+        return true; /* v0.22.14 */
     }
     return f == x_test_eg || f == x_test_ei;
 }
@@ -2471,6 +2571,9 @@ static unsigned nzcv_kind(const Insn *in)
     if (f == x_interp && (in->sz & (INTERP_MARK | INTERP_0F)) == (INTERP_MARK | INTERP_0F) &&
         (in->aop == 0x2E || in->aop == 0x2F) && !(in->sz & (INTERP_P66 | INTERP_PF2 | INTERP_PF3))) {
         return LFK_FCMP; /* v0.18.86: (u)comiss */
+    }
+    if (is_fcomi(in)) {
+        return LFK_FCMP; /* v0.22.14 */
     }
     if (in->sz != 4 || (!in->is_reg && f == x_incdec)) {
         return 0;
@@ -2659,13 +2762,18 @@ static void jit_kill(Block *b)
 /* Un grupo de accesos no pudo ir directo (su página, o la que sigue, no es
  * RAM normal): sale antes de la instrucción i y el bloque se traduce otra vez
  * mirando cada acceso. */
-static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t i)
+static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t iw)
 {
+    uint32_t i = iw & 0xFFu;
     const JHdr *h = (const JHdr *)((const uint8_t *)(in - i) - sizeof(JHdr));
     BlockSlot *tab = c->blocks;
     for (Block *t = tab ? tab[(h->eip ^ (h->eip >> 16)) & (BLK_HASH - 1)].b : NULL; t; t = t->next) {
         if (t->eip == h->eip) {
-            t->nogrp = true;
+            if (iw >> 22 & 1u) { /* el x87 no estaba como al traducir: otra vez con lo de ahora */
+                t->x87miss++;
+            } else {
+                t->nogrp = true;
+            }
             jit_kill(t);
         }
     }
@@ -2748,6 +2856,7 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     if (f == x_kcall) { /* v0.18.68: la hora sin salir del JIT */
         e->lf_kind = 0;
         emit_kcall(e, b, i, vm);
+        e->k.on = e->fk_can = false; /* ya en memoria; el kernel pudo cambiar el x87 */
         return false; /* el EIP lo puso kfast (o paró) */
     }
     if (f == x_nop || f == x_lea || f == x_mov_ge || f == x_mov_eg || f == x_mov_ei || f == x_movx || f == x_push_r ||
@@ -2771,6 +2880,33 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     }
     if (emit_more(e, b, i, vm, jk)) {
         return f != x_jcc; /* el jcc pone el EIP él mismo */
+    }
+    if (e->fk_can || e->k.on) {
+        if (emit_x87k(e, b, i, vm)) {
+            return true;
+        }
+        if (f == x_interp && (!(in->sz & INTERP_MARK) || ((in->sz & INTERP_0F) && in->aop == 0xAE))) {
+            fk_lose(e); /* no se sabe qué hace con el x87 */
+        }
+        if (e->k.on && f == x_emms) {
+            fk_flush(e);
+            e->k.fl = 0;
+            e->k.ev = 0xFF;
+        }
+        if (e->k.on && fk_x87(in)) { /* por C, con todo en memoria */
+            int pop = fk_c_pop(in);
+            if (pop < 0) {
+                fk_lose(e);
+            } else {
+                fk_flush(e);
+                e->k0 = e->k;
+                e->k.fl = 0;
+                if (pop) {
+                    e->k.ev |= (uint8_t)(1u << e->k.ft);
+                    e->k.ft = (e->k.ft + 1) & 7u;
+                }
+            }
+        }
     }
     if (emit_x87(e, b, i, vm) || emit_sse(e, b, i, vm)) {
         return true;
@@ -3011,6 +3147,7 @@ static void emit_links(Em *e)
  * código de siempre de cada uno. Devuelve cuántas instrucciones tomó (0:
  * ninguna, no es una racha). */
 static int g_jit_no_runs = -1;
+static int g_jit_no_x87 = -1; /* v0.22.14, pruebas: CPU_SIN_X87=1 */
 static int g_jit_no_grp = -1; /* v0.22.14, pruebas: CPU_SIN_GRUPOS=1 */
 static int g_jit_no_nzmem = -1; /* v0.22.14, pruebas: CPU_SIN_NZ=1 */
 static int g_jit_xc = -1; /* v0.18.80: CPU_SIN_XMM=1 deja los xmm siempre en memoria */
@@ -3123,7 +3260,7 @@ uint32_t g_test_mark[BLK_MAX + 1]; /* pruebas: dónde empieza cada instrucción 
 
 static int g_jit_no_opt = -1; /* v0.22.14, pruebas: CPU_SIN_LIMPIAR=1 */
 /* Limpia el código de una instrucción y corrige lo que apunta a él. */
-static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned ne0, unsigned ng0)
+static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned ne0, unsigned ng0, unsigned nz0)
 {
     uint8_t map[OP_MAX + 1];
     uint32_t *end = e->p;
@@ -3141,6 +3278,10 @@ static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned
     }
     for (unsigned k = ng0; k < e->ngmiss; k++) {
         e->gmiss[k].at = seg + map[e->gmiss[k].at - seg];
+    }
+    for (unsigned k = nz0; k < e->nzero; k++) {
+        e->zero[k].at = seg + map[e->zero[k].at - seg];
+        e->zero[k].back = seg + map[e->zero[k].back - seg];
     }
     if (e->jcc_site) {
         e->jcc_site = seg + map[e->jcc_site - seg];
@@ -3165,6 +3306,10 @@ static bool jit_compile(Cpu *c, Block *b)
         /* la entrada: x19 = c, x20 = ram, x21 = tabla de páginas, x22 = code[],
          * x23 = presupuesto que queda */
         g_jit.enter_rx = em_rx(&s0);
+        E(&s0, 0x6DBC27E8u); /* stp d8, d9, [sp, #-64]! (v0.22.14: los st del x87) */
+        E(&s0, 0x6D012FEAu); /* stp d10, d11, [sp, #16] */
+        E(&s0, 0x6D0237ECu); /* stp d12, d13, [sp, #32] */
+        E(&s0, 0x6D033FEEu); /* stp d14, d15, [sp, #48] */
         E(&s0, 0xA9BA7BFDu); /* stp x29, x30, [sp, #-96]! */
         E(&s0, 0xA90153F3u); /* stp x19, x20, [sp, #16] */
         E(&s0, 0xA9025BF5u); /* stp x21, x22, [sp, #32] */
@@ -3201,6 +3346,10 @@ static bool jit_compile(Cpu *c, Block *b)
         E(&s0, 0xA9425BF5u); /* ldp x21, x22, [sp, #32] */
         E(&s0, 0xA94153F3u); /* ldp x19, x20, [sp, #16] */
         E(&s0, 0xA8C67BFDu); /* ldp x29, x30, [sp], #96 */
+        E(&s0, 0x6D433FEEu); /* ldp d14, d15, [sp, #48] */
+        E(&s0, 0x6D4237ECu); /* ldp d12, d13, [sp, #32] */
+        E(&s0, 0x6D412FEAu); /* ldp d10, d11, [sp, #16] */
+        E(&s0, 0x6CC427E8u); /* ldp d8, d9, [sp], #64 */
         E(&s0, 0xD65F03C0u); /* ret */
         /* los resolvedores de una salida fija: w9 = EIP (ya en c->eip), x14 =
          * su "b" (0: ninguno). El de otra página y el de la misma, en C */
@@ -3243,6 +3392,9 @@ static bool jit_compile(Cpu *c, Block *b)
     if (g_jit_lento < 0) {
         const char *l = getenv("CPU_JIT_LENTO");
         g_jit_lento = l ? atoi(l) : 0;
+    }
+    if (g_jit_no_x87 < 0) {
+        g_jit_no_x87 = getenv("CPU_SIN_X87") != NULL;
     }
     if (g_jit_no_opt < 0) {
         g_jit_no_opt = getenv("CPU_SIN_LIMPIAR") != NULL;
@@ -3303,7 +3455,17 @@ static bool jit_compile(Cpu *c, Block *b)
         /* v0.18.88: la memoria plana si la hay y no falló ningún tramo (entonces la pila podría no estar) */
         e.flat = g_jit_flat && c->vm->flat && c->vm->fslow && !c->vm->flat_fails;
         e.grp = e.flat && g_link_on && !b->nogrp && !g_jit_lento && !g_jit_no_grp;
-        e.xl = e.xd = 0;
+        {
+            unsigned nx = 0;
+            for (unsigned i = 0; i < b->n; i++) {
+                nx += fk_x87(&b->in[i]);
+            }
+            e.fk_can = nx >= 2 && g_link_on && b->x87miss < 3 && !g_jit_no_x87;
+            e.fk_top = c->fp.top;
+            e.fk_emp = c->fp.empty;
+            e.fk_cw = c->fpu_cw;
+        }
+        e.xl = e.xd = e.xz = 0;
         e.ea_mark = NULL;
         memset(e.pc, 0, sizeof(e.pc));
         e.pc_clock = 0;
@@ -3366,6 +3528,8 @@ static bool jit_compile(Cpu *c, Block *b)
             uint32_t *seg = e.p;
             unsigned np0 = e.npool, nc0 = e.ncold, ne0 = e.nexits, ng0 = e.ngmiss;
             e.eip_w9 = false;
+            unsigned nz0 = e.nzero;
+            e.force_cold = false;
             e.lf_dead = !g_jit_no_dead && lf_dead_src(&b->in[i]) && !fl_live_at[i];
             e.cf_dead = !g_jit_no_dead && !(fl_live_at[i] & FL_C);
             e.nzcv_only = !g_jit_no_dead && !e.lf_dead && nzcv_only_at(b, i, fl_tgt, fl_live_at, &e.nzcv_cc, e.nz_lvl, &nzu);
@@ -3399,6 +3563,10 @@ static bool jit_compile(Cpu *c, Block *b)
                 }
                 e.xc_locked = true;
             }
+            if (b->in[i].fn == x_jcc || (i + 1 == b->n && !fk_x87(&b->in[i])) || b->in[i].fn == x_kcall) {
+                fk_flush(&e); /* v0.22.14: puede salir del bloque */
+            }
+            e.k0 = e.k;
             e.xd_before = e.xd;
             e.xc_cd = e.xd;
             e.xc_cl = e.xl;
@@ -3416,7 +3584,7 @@ static bool jit_compile(Cpu *c, Block *b)
                 for (unsigned j = 0; j < run; j++) {
                     hp_after(&e, &b->in[i + j], seg);
                 }
-                seg_clean(&e, seg, np0, nc0, ne0, ng0);
+                seg_clean(&e, seg, np0, nc0, ne0, ng0, nz0);
                 i += run - 1;
                 stale = true;
                 e.lf_dead = false;
@@ -3463,7 +3631,7 @@ static bool jit_compile(Cpu *c, Block *b)
                     e.pc[k].live = false;
                 }
             }
-            seg_clean(&e, seg, np0, nc0, ne0, ng0);
+            seg_clean(&e, seg, np0, nc0, ne0, ng0, nz0);
             if (b->in[i].fn == x_jcc && i + 1 < b->n && !e.jcc_none) {
                 if (e.jcc_site) { /* b.cond directo: la salida pone el EIP del destino */
                     side_at[nside] = e.jcc_site;
@@ -3483,6 +3651,7 @@ static bool jit_compile(Cpu *c, Block *b)
 #endif
         e.xc_locked = false;
         xc_flush(&e); /* v0.18.80: los xmm cambiados, a memoria antes de salir */
+        fk_flush(&e);
         if (e.xc_bad) { /* no se pudo con los xmm en registros: otra vez sin eso */
             xc_off = true;
             attempt--;
