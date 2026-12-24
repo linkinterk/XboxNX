@@ -36,12 +36,15 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.22.0"
+#define APP_VER   "0.22.1"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
 static uint32_t g_shadow[UI_W * UI_H];
 static Framebuffer g_fb;
+static bool g_direct;  /* v0.20.0: el juego está directo en la ventana (Vulkan) */
+static void fb_open(void);
+static void fb_close(void);
 static bool g_fb_open; /* v0.20.0: con el juego directo en la ventana está cerrado */
 
 /* ---- registro del arranque del GPU (sd:/switch/XboxNX/gpu.txt) ---- */
@@ -397,6 +400,47 @@ static void cierre_anterior(void)
     }
 }
 
+/* v0.22.1: framebufferBegin cierra la app (diagAbort 0x2B59) si la ventana no
+ * da un búfer; pasó al volver de la pantalla directa de Vulkan. Esto es lo
+ * mismo, pero si falla abre la ventana otra vez y anota el error. NULL: este
+ * cuadro no se ve. */
+static u8 *win_begin(u32 *stride)
+{
+    static unsigned fallos, notas;
+    if (!g_fb_open) {
+        return NULL;
+    }
+    NWindow *w = nwindowGetDefault();
+    for (int i = 0; i < 2; i++) {
+        s32 slot = -1;
+        u64 conf = w->slots_configured;
+        s32 cur = w->cur_slot;
+        Result rc = nwindowDequeueBuffer(w, &slot, NULL);
+        if (R_SUCCEEDED(rc)) {
+            *stride = g_fb.stride;
+            fallos = 0;
+            return g_fb.buf_linear ? (u8 *)g_fb.buf_linear : (u8 *)g_fb.buf + (size_t)slot * g_fb.fb_size;
+        }
+        if (notas++ < 20) {
+            FILE *f = fopen("sdmc:/switch/XboxNX/pantalla.txt", "a");
+            if (f) {
+                fprintf(f, "v%s: la ventana no dio un búfer: %08X (preparados %llX, en uso %d, directo %d)\n", APP_VER,
+                        (unsigned)rc, (unsigned long long)conf, (int)cur, g_direct ? 1 : 0);
+                fclose(f);
+            }
+        }
+        if (++fallos > 8) {
+            return NULL; /* no insistir en cada cuadro */
+        }
+        fb_close();
+        fb_open();
+        if (!g_fb_open) {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
 /* Dibujar la pantalla y mandarla a la Switch. */
 static void present_body(void)
 {
@@ -406,7 +450,7 @@ static void present_body(void)
          * aparte y luego 3,7 MB más de memcpy por dibujo, por la caché L2 que
          * el núcleo 2 comparte con el juego) */
         u32 stride = 0;
-        u8 *dst = g_fb_open ? framebufferBegin(&g_fb, &stride) : NULL;
+        u8 *dst = win_begin(&stride);
         if (dst) {
             gfx_target((uint32_t *)(void *)dst, UI_W, UI_H, (int)(stride / 4));
         } else {
@@ -495,8 +539,6 @@ static void ui_thread_stop(void)
 
 /* ---- v0.20.0: el juego directo en la ventana (Vulkan etapa 2) ----
  * La ventana es de uno a la vez: el framebuffer de la app o el swapchain. */
-static bool g_direct;
-
 static void fb_open(void)
 {
     if (g_fb_open) {
@@ -560,6 +602,8 @@ static void direct_display(void)
     gpu_display(g_scale, g_ui.wide, dock ? 1920 : 1280, dock ? 1080 : 720);
 }
 
+static u64 g_cap_t; /* cuándo se pidió la captura */
+
 /* El contador de FPS del modo directo: una imagen chica, una vez por segundo. */
 static void direct_overlay(double fps, double spd)
 {
@@ -580,6 +624,10 @@ static void direct_overlay(double fps, double spd)
     last = now;
     shown = true;
     char t[64];
+    int cs = hw_capture_state();
+    if (g_cap_t && armTicksToNs(now - g_cap_t) < 20000000000ull && cs) { /* v0.22.1 */
+        snprintf(t, sizeof(t), "%s", cs == 3 ? "Cuadro guardado" : cs < 0 ? "No se pudo capturar" : "Capturando el cuadro...");
+    } else
     snprintf(t, sizeof(t), "%.1f FPS · juego al %.0f%%", fps, spd * 100.0);
     gfx_target(px, GPU_OV_W, GPU_OV_H, GPU_OV_W);
     gfx_clear(HEX(0x000000));
@@ -787,6 +835,28 @@ static void pad_to_xbox(PadState *pad, u64 h, NcPadState *ps)
     ps->ry = (int16_t)r.y;
 }
 
+/* v0.22.1: el cuadro que sigue, a volcados/cuadro_NNN (para tools/replay.c) */
+static char g_cap_dir[160];
+static bool capture_start(void)
+{
+    int cs = hw_capture_state();
+    if (g_run.state != RUN_ACTIVE || cs == 1 || cs == 2) {
+        return false;
+    }
+    struct stat sc;
+    mkdir("sdmc:/switch/XboxNX/volcados", 0777);
+    for (int i = 1; i < 1000; i++) {
+        snprintf(g_cap_dir, sizeof(g_cap_dir), "sdmc:/switch/XboxNX/volcados/cuadro_%03d", i);
+        if (stat(g_cap_dir, &sc) != 0) {
+            break;
+        }
+    }
+    mkdir(g_cap_dir, 0777);
+    hw_capture_arm(g_cap_dir);
+    g_cap_t = armGetSystemTick();
+    return true;
+}
+
 /* ---- v0.20.0: el menú encima del juego (− y + juntos) ---- */
 
 static bool opt_file(const char *name) /* ¿existe sd:/switch/XboxNX/<name>? */
@@ -958,23 +1028,14 @@ static void menu_build(int act)
         MENU_VAL(menu_add("Gráficos", false, false), "%s", gpu_info());
         MENU_VAL(menu_add("Versión", false, false), "%s", APP_VER);
         { /* v0.22.0: el cuadro para repetirlo en la PC, sin el volcado entero */
-            static char dir[160];
             int cs = hw_capture_state();
             bool puede = g_run.state == RUN_ACTIVE && cs != 1 && cs != 2;
-            r = menu_add("Capturar un cuadro (para depurar)", puede, true);
-            if (HIT && puede && act == 2) {
-                struct stat sc;
-                mkdir("sdmc:/switch/XboxNX/volcados", 0777);
-                for (int i = 1; i < 1000; i++) {
-                    snprintf(dir, sizeof(dir), "sdmc:/switch/XboxNX/volcados/cuadro_%03d", i);
-                    if (stat(dir, &sc) != 0) break;
-                }
-                mkdir(dir, 0777);
-                hw_capture_arm(dir);
+            r = menu_add("Capturar un cuadro (− y L3 al jugar)", puede, true);
+            if (HIT && act == 2 && capture_start()) {
                 cs = 1;
                 menu_close(); /* el cuadro que sigue */
             }
-            const char *nm = strrchr(dir, '/');
+            const char *nm = strrchr(g_cap_dir, '/');
             MENU_VAL(r, "%s%s", cs == 1 ? "esperando un cuadro" : cs == 2 ? "capturando..." : cs == 3 ? "guardado: volcados" :
                      cs < 0 ? "no se pudo (¿SD llena?)" : "pulsa A", cs == 3 && nm ? nm : "");
         }
@@ -1346,6 +1407,19 @@ int main(int argc, char **argv)
                     nc_pad_set(0, &ps);
                     k = 0;
                     dirty = true;
+                    break;
+                }
+                /* v0.22.1: − y L3 (apretar el stick izquierdo): capturar el
+                 * cuadro que sigue sin salir del juego */
+                static bool cap_held;
+                bool cap_now = (held & HidNpadButton_Minus) && (held & HidNpadButton_StickL);
+                if (cap_now && !cap_held && g_run.state == RUN_ACTIVE) {
+                    capture_start();
+                }
+                cap_held = cap_now;
+                if (cap_now) {
+                    nc_pad_set(0, &ps);
+                    k = 0;
                     break;
                 }
                 if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||

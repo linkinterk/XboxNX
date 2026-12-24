@@ -139,3 +139,7 @@ vez.
 Menú, Sistema, "Capturar un cuadro": al salir del menú guarda el cuadro
 siguiente en `volcados/cuadro_NNN` para repetirlo en la PC (`tools/replay.c`),
 sin el volcado entero. Es una copia de la RAM del juego: no publicarla.
+
+v0.22.1: volver de la pantalla directa ya no cierra la app si la ventana no da
+un búfer (la abre otra vez y anota el error en `pantalla.txt`). − y L3 mientras
+se juega capturan el cuadro sin salir de la pantalla directa.
