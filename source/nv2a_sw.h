@@ -22,7 +22,7 @@ typedef struct SwStats {
     uint64_t triangles;    /* dibujados */
     uint64_t pixels;       /* escritos */
     unsigned draws;        /* dibujos hechos */
-    unsigned skipped_ff;   /* dibujos con función fija (todavía no) */
+    unsigned ff_draws;     /* dibujos con la función fija (v0.20.9) */
     unsigned vs_errors;    /* programas que no se pudieron leer */
     unsigned vs_gpu_draws; /* 4c: dibujos con el vertex shader en el GPU */
     unsigned vs_untranslated; /* programas que no se pudieron pasar a GLSL */

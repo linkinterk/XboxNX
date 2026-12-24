@@ -6,6 +6,7 @@
 #include <time.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../source/cpu.h"
 #include "../source/kernel.h"
@@ -100,6 +101,7 @@ static void kcall(const char *name)
     g_fail++;
 }
 
+static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static Runner g_run;
 static LoadReport g_load;
 
@@ -834,9 +836,9 @@ static void io_tests(const char *iso)
             uint32_t rc8[8] = {ha, he, 0, 0, IOSB, WIN, 140000, SCRATCH + 0x3C0};
             call("NtSetEvent", he, 0, 0, 0, 0); /* señalado de antes: la lectura lo apaga */
             uint32_t r1 = (uint32_t)calln("NtReadFile", 8, rc8);
-            CHECK(r1 == 0x103u && rd(IOSB) == 0x103u); /* de verdad en segundo plano */
+            CHECK(r1 == 0x103u && rd(IOSB) == ST_SUCCESS && rd(IOSB + 4) == 140000); /* v0.20.9: la SD no se abre otra vez */
             uint32_t evobj = kob_lookup(&k, he, NULL);
-            CHECK(evobj && rd(evobj + 4) == 0); /* hasta que termine, sin señalar */
+            CHECK(evobj && rd(evobj + 4) == 1);
             {
                 /* y el del objeto archivo, si no hay evento */
                 uint32_t fo = kob_lookup(&k, ha, NULL);
@@ -920,7 +922,7 @@ static void io_tests(const char *iso)
             }
         }
         CHECK(bad == 0);
-        CHECK(pend > 0);
+        CHECK(pend == 60);
         {
             /* el disco: lecturas en segundo plano mientras el hilo principal
              * también lee la imagen (v0.18.71 compartía la posición del
@@ -960,15 +962,53 @@ static void io_tests(const char *iso)
             if (dbad) {
                 printf("disco en segundo plano: %d lecturas distintas\n", dbad);
             }
-            CHECK(dbad == 0);
+            CHECK(dbad == 0 && kio_async_count() > 0);
             calln("NtClose", 1, &hd);
             free(want);
             free(mine);
         }
-        printf("3c lecturas asíncronas: %d de 60 en segundo plano, %llu en total\n", pend,
+        printf("3c lecturas asíncronas: %d de 60 del disco duro, %llu del disco en segundo plano\n", pend,
                (unsigned long long)kio_async_count());
         calln("NtClose", 1, &ha);
         remove("build-test/hdd/Partition1/TDATA/async.bin");
+        { /* v0.20.9: lo que hace el instalador de la actualización, con las reglas de la SD */
+            uint32_t h1 = create("\\Device\\Harddisk0\\Partition1\\tdata\\$t", 0x100001u, 3, 0x4021, &st);
+            CHECK(st == ST_SUCCESS);
+            calln("NtClose", 1, &h1);
+            h1 = create("\\Device\\Harddisk0\\Partition1\\tdata\\$t\\cache.xcd", 0xC0100080u, 5, 0x40, &st);
+            CHECK(st == ST_SUCCESS);
+            vm_write(&vm, WIN, ref, 0x2000);
+            wr(SCRATCH + 0x3C0, 0x1600), wr(SCRATCH + 0x3C4, 0);
+            uint32_t ef[5] = {h1, IOSB, SCRATCH + 0x3C0, 8, 20};
+            CHECK(calln("NtSetInformationFile", 5, ef) == ST_SUCCESS);
+            wr(SCRATCH + 0x3C0, 0);
+            uint32_t w8[8] = {h1, he, 0, 0, IOSB, WIN, 0x1600, SCRATCH + 0x3C0};
+            CHECK(calln("NtWriteFile", 8, w8) == ST_SUCCESS);
+            wr(SCRATCH + 0x3C0, 0xA00);
+            uint32_t r8[8] = {h1, he, 0, 0, IOSB, WIN + 0x4000, 0x8200, SCRATCH + 0x3C0};
+            CHECK(calln("NtReadFile", 8, r8) == 0x103u && rd(IOSB) == ST_SUCCESS && rd(IOSB + 4) == 0xC00);
+            vm_read(&vm, WIN + 0x4000, tmp, 0xC00);
+            CHECK(!memcmp(tmp, ref + 0xA00, 0xC00));
+            /* otra vez abierto, a la vez: ve lo mismo, y cerrar uno deja el otro */
+            uint32_t h2 = create("\\Device\\Harddisk0\\Partition1\\tdata\\$t\\cache.xcd", 0x80100080u, 1, 0x60, &st);
+            CHECK(st == ST_SUCCESS);
+            calln("NtClose", 1, &h1);
+            r8[0] = h2;
+            CHECK(calln("NtReadFile", 8, r8) == ST_SUCCESS && rd(IOSB + 4) == 0xC00);
+            /* renombrar la carpeta con el archivo abierto dentro */
+            uint32_t hd = create("\\Device\\Harddisk0\\Partition1\\tdata\\$t", 0x110000u, 1, 0x4021, &st);
+            CHECK(st == ST_SUCCESS);
+            static const char nn[] = "\\Device\\Harddisk0\\Partition1\\tdata\\$u";
+            vm_write(&vm, SCRATCH + 0x440, nn, sizeof(nn));
+            wr(SCRATCH + 0x400, 0), wr(SCRATCH + 0x404, 0);
+            wr(SCRATCH + 0x408, (uint32_t)(sizeof(nn) - 1) | (uint32_t)sizeof(nn) << 16), wr(SCRATCH + 0x40C, SCRATCH + 0x440);
+            uint32_t rn[5] = {hd, IOSB, SCRATCH + 0x400, 16, 10};
+            CHECK(calln("NtSetInformationFile", 5, rn) == ST_SUCCESS);
+            calln("NtClose", 1, &hd);
+            CHECK(calln("NtReadFile", 8, r8) == ST_SUCCESS && rd(IOSB + 4) == 0xC00);
+            calln("NtClose", 1, &h2);
+            CHECK(remove("build-test/hdd/Partition1/TDATA/$u/cache.xcd") == 0 && rmdir("build-test/hdd/Partition1/TDATA/$u") == 0);
+        }
         free(ref);
         free(tmp);
     }
@@ -1636,9 +1676,49 @@ static void hw_tests(void)
             hw_mmio(&k, NV + 0x800044u, 4, true, &v);
             v = at + n * 4;
             hw_mmio(&k, NV + 0x800040u, 4, true, &v);
-            CHECK(sw_stats()->skipped_ff == 2 && sw_stats()->triangles == 2 && sw_stats()->pixels == 16 * 8);
+            CHECK(sw_stats()->ff_draws == 2 && sw_stats()->triangles == 2 && sw_stats()->pixels == 16 * 8);
             CHECK(fb[5 * 64 + 9] == 0xFFFF0000u && fb[11 * 64 + 23] == 0xFFFF0000u);
             CHECK(fb[3 * 64 + 9] == 0xFF336699u && fb[5 * 64 + 25] == 0xFF336699u);
+        }
+        { /* v0.20.9: la función fija: matriz compuesta y desplazamiento; con luz, y con el color del vértice */
+            for (int luz = 0; luz < 3; luz++) {
+                uint32_t q[160], x0 = 34 + 8 * (uint32_t)luz;
+                unsigned n = 0;
+#define FQ(x) (q[n++] = fbits(x))
+                q[n++] = (1u << 18) | 0x1E94, q[n++] = 0;
+                q[n++] = (16u << 18) | 0x0680;
+                static const float cm[16] = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2}; /* w = 2: x e y quedan igual */
+                for (int i = 0; i < 16; i++) FQ(cm[i]);
+                q[n++] = (4u << 18) | 0x0A20, FQ((float)x0), FQ(20), FQ(0), FQ(0);
+                q[n++] = (1u << 18) | 0x0314, q[n++] = luz > 0;
+                q[n++] = (1u << 18) | 0x0298, q[n++] = 0;
+                q[n++] = (1u << 18) | 0x03B4, FQ(1);
+                q[n++] = (3u << 18) | 0x0A10, FQ(0), FQ(1), FQ(0);              /* ambiente: verde */
+                q[n++] = (1u << 18) | 0x03BC, q[n++] = luz == 2;               /* y una luz del infinito, azul */
+                q[n++] = (3u << 18) | 0x100C, FQ(0), FQ(0), FQ(1);
+                q[n++] = (3u << 18) | 0x1034, FQ(0), FQ(0), FQ(1);
+                q[n++] = (12u << 18) | 0x0580, FQ(1), FQ(0), FQ(0), FQ(0), FQ(0), FQ(1), FQ(0), FQ(0), FQ(0), FQ(0), FQ(1), FQ(0);
+                q[n++] = (4u << 18) | (0x1A00 + 32), FQ(0), FQ(0), FQ(1), FQ(0); /* la normal */
+                q[n++] = (1u << 18) | (0x1940 + 12), q[n++] = 0xFF0000FFu;     /* v3: rojo */
+                q[n++] = (1u << 18) | 0x17FC, q[n++] = 7;
+                static const float xy[4][2] = {{0, 0}, {6, 0}, {6, 6}, {0, 6}};
+                for (int i = 0; i < 4; i++) {
+                    q[n++] = (4u << 18) | 0x1A00, FQ(xy[i][0]), FQ(xy[i][1]), FQ(0), FQ(1);
+                }
+                q[n++] = (1u << 18) | 0x17FC, q[n++] = 0;
+#undef FQ
+                CHECK(n <= 160);
+                uint32_t at = PB + 0x1400;
+                memcpy(vm.ram + at, q, n * 4);
+                v = at;
+                hw_mmio(&k, NV + 0x800044u, 4, true, &v);
+                v = at + n * 4;
+                hw_mmio(&k, NV + 0x800040u, 4, true, &v);
+                static const uint32_t want[3] = {0xFFFF0000u, 0xFF00FF00u, 0xFF00FFFFu};
+                CHECK(fb[22 * 64 + x0 + 2] == want[luz] && fb[22 * 64 + x0 + 7] == 0xFF336699u);
+                if (fb[22 * 64 + x0 + 2] != want[luz]) printf("función fija %d: %08X\n", luz, fb[22 * 64 + x0 + 2]);
+            }
+            CHECK(sw_stats()->ff_draws == 5);
         }
         /* la pantalla: AvSetDisplayMode con ese búfer, 64 píxeles de ancho */
         hw_set_display(&k, 0x1E, 256, SURF + 0x1000);

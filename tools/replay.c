@@ -287,7 +287,7 @@ int main(int argc, char **argv)
     const SwStats *st = sw_stats();
     fprintf(stderr, "%zu métodos, %u dibujos, %llu triángulos, %llu píxeles, sin destino %u, vs con error %u, ff %u\n", n,
             st->draws, (unsigned long long)st->triangles, (unsigned long long)st->pixels, st->no_target, st->vs_errors,
-            st->skipped_ff);
+            st->ff_draws);
     if (getenv("GPU")) {
         const GpuStats *g = gpu_stats();
         fprintf(stderr, "GPU: %u dibujos, %u a la CPU; vs en el GPU %u (%u programas, %u sin compilar, %u sin traducir)\n",

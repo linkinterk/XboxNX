@@ -189,6 +189,7 @@ static void io_log(Runner *r, unsigned ord, const KCall *kc, uint32_t ret, uint3
     case 187: case 210: break;                 /* NtClose, NtQueryFullAttributesFile */
     /* las que se llaman miles de veces */
     case 23: case 99: case 107: case 119: case 126: case 125: case 128: case 129: case 143: case 145: case 149: case 153:
+    case 15: case 17: case 151: case 180: case 225:
     case 159: case 160: case 161: case 173: case 175: case 181: case 221: case 222: case 234: case 235: case 238:
     case 246: case 250: case 252: case 277: case 279: case 289: case 294: return;
     default:

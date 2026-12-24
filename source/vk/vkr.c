@@ -317,6 +317,8 @@ struct VkrContext {
     pthread_cond_t pj_cond;
     struct PipeEntry *pj_head, *pj_tail;
     int pj_started, pj_quit, pj_done;
+    pthread_t pj_th, warm_th;   /* XboxNX: joined in vkr_destroy (see there) */
+    int warm_join;
     /* The driver's pipeline cache (Switch: on the SD card, see pcache_load):
      * pcache holds what earlier runs saved and is only looked in; new
      * pipelines go to the current chunk, pdelta[pdelta_cur], whose own file
@@ -731,6 +733,56 @@ static int pcache_write(const char *path, const void *data, size_t n)
 
 /* A new, empty chunk at the first index with neither a chunk of this run nor
  * a file of an earlier one; 0 when there is none. */
+/* XboxNX: every VkDeviceMemory still held, so that vkr_destroy gives all of it
+ * back (the offscreen targets and a few buffers live as long as the context). */
+static pthread_mutex_t s_mem_lock = PTHREAD_MUTEX_INITIALIZER;
+static VkDeviceMemory *s_mem;
+static size_t s_mem_n, s_mem_cap;
+static VkResult mem_alloc(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *cb, VkDeviceMemory *m)
+{
+    VkResult r = vkAllocateMemory(d, ai, cb, m);
+    if (r != VK_SUCCESS)
+        return r;
+    pthread_mutex_lock(&s_mem_lock);
+    if (s_mem_n == s_mem_cap) {
+        size_t nc = s_mem_cap ? s_mem_cap * 2 : 256;
+        VkDeviceMemory *p = (VkDeviceMemory *)realloc(s_mem, nc * sizeof *p);
+        if (p)
+            s_mem = p, s_mem_cap = nc;
+    }
+    if (s_mem_n < s_mem_cap)
+        s_mem[s_mem_n++] = *m;
+    pthread_mutex_unlock(&s_mem_lock);
+    return r;
+}
+static void mem_free(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *cb)
+{
+    if (!m)
+        return;
+    pthread_mutex_lock(&s_mem_lock);
+    for (size_t i = s_mem_n; i-- > 0;)
+        if (s_mem[i] == m) {
+            s_mem[i] = s_mem[--s_mem_n];
+            break;
+        }
+    pthread_mutex_unlock(&s_mem_lock);
+    vkFreeMemory(d, m, cb);
+}
+static void mem_free_rest(VkDevice d)
+{
+    for (size_t i = 0; i < s_mem_n; i++)
+        vkFreeMemory(d, s_mem[i], NULL);
+    free(s_mem);
+    s_mem = NULL;
+    s_mem_n = s_mem_cap = 0;
+}
+#define vkAllocateMemory mem_alloc
+#define vkFreeMemory mem_free
+
+#if defined(__SWITCH__)
+static void pr_destroy_swap(VkrContext *c);
+#endif
+
 static int pcache_new_chunk(VkrContext *c)
 {
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -2045,14 +2097,12 @@ static void *pipe_worker(void *arg)
  * pipeline, or at start when the pipeline cache is to be written whole. */
 static int pj_start(VkrContext *c)
 {
-    pthread_t th;
     if (c->pj_started)
         return 1;
     pthread_mutex_init(&c->pj_lock, NULL);
     pthread_cond_init(&c->pj_cond, NULL);
-    if (pthread_create(&th, NULL, pipe_worker, c) != 0)
+    if (pthread_create(&c->pj_th, NULL, pipe_worker, c) != 0)
         return 0;
-    pthread_detach(th);
     c->pj_started = 1;
     return 1;
 }
@@ -2194,17 +2244,16 @@ static void *pcache_warm(void *arg)
  * thread never makes one (vsh_prog_index makes them as draws need them). */
 static void warm_start(VkrContext *c)
 {
-    pthread_t th;
     c->warm_started = 1;
     if (!s_pcache_path[0] || !s_mf_warm || !c->pcache) {
         c->warm_done = 1;
         return;
     }
-    if (pthread_create(&th, NULL, pcache_warm, c) != 0) {
+    if (pthread_create(&c->warm_th, NULL, pcache_warm, c) != 0) {
         c->warm_done = 1;
         return;
     }
-    pthread_detach(th);
+    c->warm_join = 1;
 }
 
 static struct PipeEntry *pipe_entry(VkrContext *c, const uint32_t *key)
@@ -3275,8 +3324,11 @@ void vkr_destroy(VkrContext *c)
     if (!c) return;
     if (c->warm_started) {              /* h2nx: the warm-up thread stops between pipelines */
         __atomic_store_n(&c->warm_quit, 1, __ATOMIC_RELEASE);
-        while (!__atomic_load_n(&c->warm_done, __ATOMIC_ACQUIRE))
-            sched_yield();
+        /* XboxNX: joined, not only done: on the Switch a thread's stack goes
+         * back to the heap when it is joined, and the homebrew menu that
+         * loads next uses that same heap. */
+        if (c->warm_join)
+            pthread_join(c->warm_th, NULL);
     }
     free_target(c);
     vkDeviceWaitIdle(c->dev);
@@ -3289,6 +3341,7 @@ void vkr_destroy(VkrContext *c)
         while (!c->pj_done)
             pthread_cond_wait(&c->pj_cond, &c->pj_lock);
         pthread_mutex_unlock(&c->pj_lock);
+        pthread_join(c->pj_th, NULL);
     }
     pcache_save(c, 1);
     if (s_pcache_ctx == c)
@@ -3350,6 +3403,17 @@ void vkr_destroy(VkrContext *c)
         if (c->fr[i].pfence) vkDestroyFence(c->dev, c->fr[i].pfence, NULL);
     }
     vkDestroyCommandPool(c->dev, c->pool, NULL);
+    for (int i = 0; i < VKR_FRAMES; i++) {
+        if (c->fr[i].oq) vkDestroyQueryPool(c->dev, c->fr[i].oq, NULL);
+        if (c->fr[i].qp) vkDestroyQueryPool(c->dev, c->fr[i].qp, NULL);
+        if (c->gt.qp[i]) vkDestroyQueryPool(c->dev, c->gt.qp[i], NULL);
+    }
+    mem_free_rest(c->dev);
+#if defined(__SWITCH__)
+    pr_destroy_swap(c);
+    if (c->surf) vkDestroySurfaceKHR(c->inst, c->surf, NULL);
+    c->surf = VK_NULL_HANDLE;
+#endif
     vkDestroyDevice(c->dev, NULL);
     vkDestroyInstance(c->inst, NULL);
     free(c);

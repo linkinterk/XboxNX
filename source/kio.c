@@ -33,6 +33,9 @@
 
 #include "disc.h"
 #include "kernel.h"
+#ifdef XBOXNX_NO_GL
+#include "../tests/switch_fs.h" /* las reglas de la SD de la Switch, en las pruebas */
+#endif
 
 /* ---- escrituras en segundo plano ----
  * En la Switch cada NtWriteFile a la SD tardaba ~10 ms (Halo 2 copia el mapa
@@ -747,11 +750,93 @@ static KFile *file_new(void)
 
 static void rc_drop_path(const char *host);
 
+/* v0.20.9: en la Switch, un archivo abierto para escribir no se puede abrir
+ * otra vez (ni para leer), y en el Xbox sí. Por eso los que abren el mismo
+ * archivo comparten el FILE del primero (se cierra con el último), y nadie
+ * más lo abre por su nombre mientras tanto (el lector en segundo plano daba
+ * "error de disco" y la actualización de Halo 2 se cortaba). */
+
+static KFile *host_opened(const char *host)
+{
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (g_files[i].used && g_files[i].fp && !strcasecmp(g_files[i].host, host)) {
+            return &g_files[i];
+        }
+    }
+    return NULL;
+}
+
+static void fp_release(KFile *f)
+{
+    bool other = false;
+    for (int i = 0; i < MAX_FILES; i++) {
+        other |= &g_files[i] != f && g_files[i].used && g_files[i].fp == f->fp;
+    }
+    if (!other) {
+        fclose(f->fp);
+    }
+    f->fp = NULL;
+}
+
+/* v0.20.9: la Switch no renombra un archivo abierto (ni la carpeta que lo
+ * tiene), y el Xbox renombra justo el que tiene abierto: cerrarlos, renombrar
+ * y abrirlos otra vez con el nombre que tengan. */
+static uint32_t rename_open(KFile *f, const char *host, const char *path, bool exists)
+{
+    char from[320], fpath[300];
+    snprintf(from, sizeof(from), "%s", f->host);
+    snprintf(fpath, sizeof(fpath), "%s", f->path);
+    if (!strcmp(from, host)) {
+        return ST_SUCCESS;
+    }
+    if (exists && strcasecmp(from, host) && host_opened(host)) {
+        return ST_ACCESS_DENIED; /* el que se iba a reemplazar está abierto */
+    }
+    aio_drain();
+    rc_drop_path(from);
+    rc_drop_path(host);
+    size_t n = strlen(from), pn = strlen(fpath);
+    bool shut[MAX_FILES] = {false};
+    for (int i = 0; i < MAX_FILES; i++) {
+        KFile *g = &g_files[i];
+        if (g->used && g->fp && !strncasecmp(g->host, from, n) && (!g->host[n] || g->host[n] == '/')) {
+            shut[i] = true;
+            rc_drop_path(g->host);
+        }
+    }
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (shut[i] && g_files[i].fp) {
+            fp_release(&g_files[i]);
+        }
+    }
+    if (exists && strcasecmp(from, host)) {
+        remove(host);
+    }
+    bool ok = rename(from, host) == 0;
+    for (int i = 0; i < MAX_FILES; i++) {
+        KFile *g = &g_files[i];
+        if (ok && g->used && g->kind == F_HOST && !strncasecmp(g->host, from, n) && (!g->host[n] || g->host[n] == '/')) {
+            char t[640];
+            snprintf(t, sizeof(t), "%s%s", host, g->host + n);
+            snprintf(g->host, sizeof(g->host), "%.319s", t);
+            if (!strncasecmp(g->path, fpath, pn)) {
+                snprintf(t, sizeof(t), "%s%s", path, g->path + pn);
+                snprintf(g->path, sizeof(g->path), "%.299s", t);
+            }
+        }
+        if (shut[i]) {
+            KFile *o = host_opened(g->host);
+            g->fp = o ? o->fp : fopen(g->host, "r+b");
+        }
+    }
+    return ok ? ST_SUCCESS : ST_ACCESS_DENIED;
+}
+
 static void file_drop(Kernel *k, KFile *f)
 {
     if (f->fp) {
         aio_drain();
-        fclose(f->fp);
+        fp_release(f);
     }
     if (f->del && f->kind == F_HOST) {
         rc_drop_path(f->host);
@@ -1014,7 +1099,20 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
             } else {
                 *info = 1;
             }
-            fp = fopen(host, mode);
+            KFile *o = host_opened(host);
+            if (o) {
+                aio_drain_id(host_id(host));
+                fp = o->fp;
+                if (mode[0] == 'w') { /* empezar de cero, sin cerrarlo */
+                    fflush(fp);
+                    if (ftruncate(fileno(fp), 0) != 0) {
+                        return ST_ACCESS_DENIED;
+                    }
+                    rc_drop_path(host);
+                }
+            } else {
+                fp = fopen(host, mode);
+            }
             if (!fp) {
                 return ST_ACCESS_DENIED;
             }
@@ -1023,7 +1121,7 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
         }
         f = file_new();
         if (!f) {
-            if (fp) {
+            if (fp && !host_opened(host)) {
                 fclose(fp);
             }
             return ST_INSUFFICIENT_RESOURCES;
@@ -1879,9 +1977,9 @@ static uint64_t NtReadFile(KCall *c)
         n = (uint32_t)(size - off < len ? size - off : len);
         /* v0.18.71: si hace falta la SD y el juego espera un aviso, en segundo plano */
         if (async && (c->a[1] || c->a[2] || f->kind == F_DISC)) {
+            /* solo el disco: los del disco duro ya están abiertos aquí (v0.20.9) */
             uint32_t slot = 0, s_va = c->a[5];
             uint64_t abs = 0, fsz = 0;
-            const char *hp = NULL;
             bool can = false;
             if (f->kind == F_DISC && k->disc) {
                 if (g_rc.disc != k->disc) {
@@ -1892,16 +1990,9 @@ static uint64_t NtReadFile(KCall *c)
                 abs = xdisc_abs(k->disc, &f->disc) + off;
                 fsz = g_rc.disc_size;
                 can = fsz && off + n <= f->disc.size && abs + n <= fsz;
-            } else if (f->kind == F_HOST && f->fp && f->host[0]) {
-                fflush(f->fp);
-                slot = rc_slot(f->host, true);
-                hp = f->host;
-                abs = off;
-                fsz = size;
-                can = slot != 0;
             }
             if (can && rc_missing(slot, abs, n) &&
-                ard_submit(k, c->a, slot, hp, f->kind == F_DISC ? k->disc : NULL, abs, s_va, n, fsz)) {
+                ard_submit(k, c->a, slot, NULL, k->disc, abs, s_va, n, fsz)) {
                 k->reads++;
                 k->bytes_read += n;
                 io_moved(f, named, off + n);
@@ -2188,6 +2279,11 @@ static uint64_t NtSetInformationFile(KCall *c)
     case 4:  /* FileBasicInformation (tiempos: no se guardan) */
         break;
     case 20: /* FileEndOfFileInformation */
+        if (f->kind == F_HOST && f->fp) { /* v0.20.9: después de lo que falta escribir, y sin bloques viejos */
+            aio_drain_id(host_id(f->host));
+            fflush(f->fp);
+            rc_drop_path(f->host);
+        }
         if (f->kind != F_HOST || !f->fp || !f->can_write || ftruncate(fileno(f->fp), (off_t)v) != 0) {
             st = ST_ACCESS_DENIED;
         } else {
@@ -2228,18 +2324,7 @@ static uint64_t NtSetInformationFile(KCall *c)
         } else if (exists && !in[0]) {
             st = ST_OBJECT_NAME_COLLISION;
         } else {
-            if (f->fp) {
-                fflush(f->fp);
-            }
-            if (exists) {
-                remove(host);
-            }
-            if (rename(f->host, host) != 0) {
-                st = ST_ACCESS_DENIED;
-            } else {
-                snprintf(f->host, sizeof(f->host), "%s", host);
-                snprintf(f->path, sizeof(f->path), "%s", path);
-            }
+            st = rename_open(f, host, path, exists);
         }
         break;
     }

@@ -9,6 +9,7 @@
 
 #if defined(XBOXNX_VULKAN)
 bool gvk_wanted(void);
+void gvk_exit(void);
 bool gvk_init(GpuStats *st);
 void gvk_set_ram(uint8_t *ram, uint32_t size);
 bool gvk_draw(const GpuDraw *d);

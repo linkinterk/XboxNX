@@ -242,6 +242,20 @@ bool gvk_init(GpuStats *st)
     return true;
 }
 
+/* v0.20.9: al salir de la app. Antes no se cerraba nada: los hilos de vkr y la
+ * memoria de la GPU quedaban vivos, y el menú homebrew caía al abrirse. */
+void gvk_exit(void)
+{
+    if (!V) {
+        return;
+    }
+    collect();
+    vkr_present_release(V);
+    s_live = 0;
+    vkr_destroy(V);
+    V = NULL;
+}
+
 void gvk_set_ram(uint8_t *ram, uint32_t size)
 {
     g_ram = ram;

@@ -75,6 +75,8 @@ int main(void)
     gvk_reset();
     gvk_direct(false);
     CHECK((*(uint32_t *)(void *)(ram + FB) & 0xFFFFFF) == 0x333333);
+    gvk_exit(); /* v0.20.9: cierra todo, y dos veces no rompe */
+    gvk_exit();
     printf(fails ? "%d fallas\n" : "todo bien\n", fails);
     return fails != 0;
 }

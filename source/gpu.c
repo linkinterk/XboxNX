@@ -920,6 +920,10 @@ static void teardown(void)
 static void impl_exit(void)
 {
     if (g_vk) {
+#if defined(XBOXNX_VULKAN)
+        gvk_exit();
+#endif
+        G.ready = G.on = false;
         return;
     }
     if (G.dpy == EGL_NO_DISPLAY) {

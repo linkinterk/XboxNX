@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.8"
+#define APP_VER   "0.20.9"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1819,6 +1819,19 @@ int main(int argc, char **argv)
     fb_close();
     plExit();
     sampler_mark_clean(g_end_copy); /* la caja negra: esta vez salió bien (la SD sigue montada hasta después de main) */
+    /* v0.20.9: volver al menú homebrew también cuando se abrió con un acceso
+     * directo (sin decir qué sigue, ese cierra todo) */
+    if (envHasNextLoad()) {
+        static const char *const menus[] = {"sdmc:/hbmenu.nro", "sdmc:/switch/hbmenu.nro", "sdmc:/switch/hbmenu/hbmenu.nro",
+                                            "sdmc:/switch/sphaira/sphaira.nro", "sdmc:/switch/sphaira.nro"};
+        for (unsigned i = 0; i < sizeof(menus) / sizeof(menus[0]); i++) {
+            struct stat sm;
+            if (stat(menus[i], &sm) == 0) {
+                envSetNextLoad(menus[i], menus[i]);
+                break;
+            }
+        }
+    }
     crash_step("después de main (libnx/Mesa al terminar)");
     return 0;
 }

@@ -1420,8 +1420,8 @@ static void draw_xbox_screen(const UiState *s)
             const __typeof__(sw->last) *L = &sw->last;
             char e[720];
             int ly = 40;
-            snprintf(e, sizeof(e), "Software: %llu triángulos, %llu píxeles · sin shader %u · sin destino %u (motivo %u: fmt %X pitch %X clip %X %X) · shader con error %u · se muestra %08X",
-                     (unsigned long long)sw->triangles, (unsigned long long)sw->pixels, sw->skipped_ff, sw->no_target,
+            snprintf(e, sizeof(e), "Software: %llu triángulos, %llu píxeles · función fija %u · sin destino %u (motivo %u: fmt %X pitch %X clip %X %X) · shader con error %u · se muestra %08X",
+                     (unsigned long long)sw->triangles, (unsigned long long)sw->pixels, sw->ff_draws, sw->no_target,
                      sw->no_target_why, (unsigned)sw->surf_format, (unsigned)sw->surf_pitch, (unsigned)sw->clip_h,
                      (unsigned)sw->clip_v, sw->vs_errors, (unsigned)hw_scanout());
             if (ovl) {

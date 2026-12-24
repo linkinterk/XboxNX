@@ -21,6 +21,7 @@
 
 #include "workers.h"
 #include "gpu.h"
+#include "nv2a_ff.h"
 #include "vsh/nv2a_vsh_disassembler.h"
 #include "vsh/nv2a_vsh_emulator.h"
 
@@ -53,6 +54,7 @@ static struct {
     float consts[192 * 4];
     unsigned cload, cword;
     uint32_t xform_mode;
+    FfState ff; /* v0.20.9: la función fija */
     /* atributos de los vértices */
     float cur[16][4];
     uint32_t va_off[16], va_fmt[16];
@@ -1599,6 +1601,11 @@ static bool prog_parse(void)
 
 static void transform(const float in[16][4], OutVert *o)
 {
+    if ((S.xform_mode & 3) != 2) {
+        FfOut f = {o->pos, o->col[0], o->col[1], {o->tex[0], o->tex[1], o->tex[2], o->tex[3]}, &o->fog};
+        ff_vertex(&S.ff, S.consts + 59 * 4, S.light_ctl, S.fog_gen, in, &f);
+        return;
+    }
     vsh_xform(&S.prog, S.consts, in, (float *)(void *)o);
 }
 
@@ -2297,10 +2304,8 @@ static void draw_(void)
         return;
     }
     S.st.draws++;
-    if ((S.xform_mode & 3) != 2) {
-        S.st.skipped_ff++;
-        return;
-    }
+    bool ff = (S.xform_mode & 3) != 2;
+    S.st.ff_draws += ff;
     Target t;
     if (!target(&t)) {
         S.st.no_target++;
@@ -2310,7 +2315,9 @@ static void draw_(void)
         }
         return;
     }
-    run_program(); /* la clave del programa puesto */
+    if (!ff) {
+        run_program(); /* la clave del programa puesto */
+    }
     g_akill = 0;
     for (int s = 0; s < 4; s++) {
         g_tex_mode[s] = (S.shader_prog >> (5 * s)) & 0x1F;
@@ -2322,10 +2329,10 @@ static void draw_(void)
             }
         }
     }
-    if (gpu_enabled() && gpu_try_vs(&t)) {
+    if (!ff && gpu_enabled() && gpu_try_vs(&t)) {
         return; /* los vértices los transformó el GPU */
     }
-    if (!prog_parse()) {
+    if (!ff && !prog_parse()) {
         return; /* programa inválido */
     }
     if (g_nidx) {
@@ -2652,6 +2659,7 @@ static void sw_method_(uint32_t m, uint32_t v)
     if (m >= 0x0AA0 && m < 0x0AC0) { S.a_ocw[(m - 0x0AA0) / 4] = v; return; }
     if (m >= 0x0AC0 && m < 0x0AE0) { S.c_icw[(m - 0x0AC0) / 4] = v; return; }
     if (m >= 0x1E40 && m < 0x1E60) { S.c_ocw[(m - 0x1E40) / 4] = v; return; }
+    if (ff_method(&S.ff, m, v)) { return; }
     if (m >= 0x0A20 && m < 0x0A30) { S.consts[59 * 4 + (m - 0x0A20) / 4] = f32(v); return; }
     if (m >= 0x0AF0 && m < 0x0B00) { S.consts[58 * 4 + (m - 0x0AF0) / 4] = f32(v); return; }
     if (m >= 0x0B00 && m < 0x0B80) { /* SET_TRANSFORM_PROGRAM */

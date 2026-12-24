@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.9
+
+- **La actualización de Xbox Live**: la descarga se cortaba al segundo. En la Switch un archivo abierto para escribir no se puede abrir otra vez para leer, y el lector en segundo plano lo hacía: el actualizador recibía "error de disco". Ahora todos los que abren un archivo comparten el mismo, y se puede renombrar abierto, como en el Xbox.
+- **Letras y botones que no se veían**: los vértices sin vertex program ("función fija" del NV2A) no se dibujaban. Ahora sí: posición, mezcla de huesos, luces, materiales, coordenadas de textura generadas y niebla. Lo usan el actualizador y juegos de los primeros años. El brillo especular es aproximado.
+- **Al salir se vuelve al menú homebrew**: con Vulkan, la GPU, sus hilos y su memoria quedaban sin cerrar y podía cerrarse todo.
+- Las pruebas de la PC usan las reglas de archivos de la SD de la Switch.
+
 ## 0.20.8
 
 - Versión de diagnóstico para la descarga de la actualización de Halo 2. La consola ya entra a Insignia y empieza a bajarla, pero el actualizador corta la descarga y su texto no se ve.
