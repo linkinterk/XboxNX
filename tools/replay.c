@@ -53,6 +53,8 @@ static void color_clear(uint32_t flags)
     }
 }
 
+static void *g_estado;
+
 int main(int argc, char **argv)
 {
     if (argc < 4) {
@@ -131,8 +133,7 @@ int main(int argc, char **argv)
             return 1;
         }
         fclose(fe);
-        sw_state_set(st);
-        free(st);
+        g_estado = st;
     }
     unsigned draws = 0;
     uint32_t tex_fmt[4] = {0}, tex_off[4] = {0}, shader = 0, cctl = 0, prim = 0;
@@ -148,6 +149,9 @@ int main(int argc, char **argv)
     }
 #endif
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &rt0);
+    if (g_estado) { /* v0.22.2: cada vuelta empieza con el estado del cuadro */
+        sw_state_set(g_estado);
+    }
     static const bool bulk = true; /* v0.18.92: los tramos de índices y vértices en línea de una vez, como hw.c */
     static uint32_t *bw;
     if (!bw) {
@@ -230,7 +234,11 @@ int main(int argc, char **argv)
     if (reps > 1) {
         fprintf(stderr, "vuelta %d: %.2f ms de CPU del hilo principal\n", rep,
                 (rt1.tv_sec - rt0.tv_sec) * 1e3 + (rt1.tv_nsec - rt0.tv_nsec) / 1e6);
+        if (getenv("GPU")) { /* con Vulkan: así sabe cuál es la pantalla */
+            gpu_flush_surface_async(dst);
+        }
         gpu_end_frame();
+        sw_frame_end();
     }
     }
     fprintf(stderr, "visibilidad: %u píxeles pasaron Z\n", (unsigned)sw_zpass_result());

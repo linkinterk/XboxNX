@@ -137,6 +137,36 @@ int main(int argc, char **argv)
         CHECK(dif == 0);
         g_cambia = false;
     }
+    { /* v0.22.2: dos pasadas como Halo 2: la profundidad se escribe dibujando en
+       * otro destino y en la pantalla solo pasa lo que tiene la misma (EQUAL) */
+        uint32_t *pant = (uint32_t *)(void *)(ram + FA);
+        static const uint32_t z0[][2] = {{0x198, 1}, {0x214, 0x02800000}, {0x394, 0}, {0x398, 0x4B7FFFFF}, {0x30C, 1}, {0x354, 0x203}, {0x35C, 1},
+            {0x210, 0x03000000}, {0x1D8C, 0xFFFFFF00}, {0x1D98, (W - 1) << 16}, {0x1D9C, (H - 1) << 16}, {0x1D94, 3}};
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
+        for (unsigned i = 0; i < sizeof z0 / sizeof z0[0]; i++) sw_method(z0[i][0], z0[i][1]);
+        int z_lit = 0, z_ref = 0;
+        for (int pasada = 0; pasada < 3; pasada++) { /* 2: lo mismo sin profundidad, la referencia */
+            if (pasada == 2) {
+                gpu_flush_surface(FA);
+                for (int i = 0; i < W * H; i++) z_lit += (pant[i] & 0xFFFFFF) != 0x203040;
+                gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
+                sw_method(0x30C, 0);
+            }
+            if (pasada == 1) sw_method(0x210, FA), sw_method(0x354, 0x202), sw_method(0x35C, 0);
+            sw_method(0x17FC, 5);
+            for (int y = 0; y < GY; y++) for (int x = 0; x < GX; x++) {
+                unsigned q = (unsigned)(y * (GX + 1) + x), r = q + 1, c = q + GX + 1, d = c + 1;
+                sw_method(0x1800, q | r << 16), sw_method(0x1800, c | r << 16), sw_method(0x1800, d | c << 16);
+            }
+            sw_method(0x17FC, 0);
+        }
+        gpu_flush_surface(FA);
+        gpu_end_frame();
+        sw_frame_end();
+        for (int i = 0; i < W * H; i++) z_ref += (pant[i] & 0xFFFFFF) != 0x203040;
+        printf("dos pasadas con la misma profundidad: %d píxeles de %d\n", z_lit, z_ref);
+        CHECK(z_ref > W * H / 2 && z_lit == z_ref);
+    }
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);
     CHECK(gpu_stats()->vs_progs == 1 && gpu_stats()->vs_known == (argc > 1));
     gpu_exit();

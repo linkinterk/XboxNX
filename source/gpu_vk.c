@@ -223,6 +223,12 @@ bool gvk_init(GpuStats *st)
     if (!getenv("H2NX_VK_PIPECACHE")) {
         setenv("H2NX_VK_PIPECACHE", "sdmc:/switch/XboxNX/vk_pipeline.cache", 1);
     }
+    /* v0.22.2: sin MSAA (vkr trae 4x; h2nx también lo apaga al arrancar). Los
+     * destinos aparte van a una muestra, y una profundidad solo se comparte
+     * entre destinos con las mismas: con 4x en la pantalla, lo que Halo 2 dibuja
+     * en dos pasadas (la luz aparte y el color con profundidad EQUAL) no salía:
+     * el tranvía de Cairo Station, el cuerpo de los personajes. */
+    setenv("RECOMP_MSAA", "1", 1);
     V = vkr_create();
     if (!V) {
         return false;

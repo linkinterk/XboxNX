@@ -143,3 +143,9 @@ sin el volcado entero. Es una copia de la RAM del juego: no publicarla.
 v0.22.1: volver de la pantalla directa ya no cierra la app si la ventana no da
 un búfer (la abre otra vez y anota el error en `pantalla.txt`). − y L3 mientras
 se juega capturan el cuadro sin salir de la pantalla directa.
+
+v0.22.2: con Vulkan faltaba todo lo que Halo 2 dibuja en dos pasadas (el tranvía
+de Cairo Station, el cuerpo de los personajes): vkr arrancaba con MSAA 4x y la
+profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx.
+`tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
+REPETIR=3`).
