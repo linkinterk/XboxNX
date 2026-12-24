@@ -4112,7 +4112,8 @@ static struct {
 static void q_wake_consumer(void)
 {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&Q.cons_wait, __ATOMIC_SEQ_CST)) {
+    /* v0.22.13: uno solo lo despierta (ver pb_kick en hw.c) */
+    if (__atomic_load_n(&Q.cons_wait, __ATOMIC_SEQ_CST) && __atomic_exchange_n(&Q.cons_wait, 0, __ATOMIC_SEQ_CST)) {
         qm_lock(&Q.m);
         qc_signal(&Q.more);
         qm_unlock(&Q.m);

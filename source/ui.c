@@ -936,18 +936,19 @@ static void resumen_tick(const UiState *s, double fps, double spd)
              g_mips = RDELTA(gs->mipmaps, p_mips);
     p_draws = gs->draws, p_ups = gs->uploads, p_upb = gs->upload_bytes, p_nstex = gs->ns_tex, p_nscall = gs->ns_call,
     p_mips = gs->mipmaps;
-    char pfs[200];
+    char pfs[240];
     {
         static uint64_t p_busy, p_wait, p_t;
         uint64_t runs, busy, waits, waited, now = prof_now_ns();
         hw_pfifo_stats(&runs, &busy, &waits, &waited);
         double span = p_t && now > p_t ? (double)(now - p_t) : 30e9;
         if (hw_pfifo_on()) {
-            static uint64_t p_sk, p_wk;
+            static uint64_t p_sk, p_wk, p_pace;
             uint64_t sk = r->k ? r->k->skip_busy_total : 0;
-            snprintf(pfs, sizeof(pfs), "su hilo %.0f%% ocupado, el juego lo esperó %.0f ms (y siguió sin esperarlo %.0f ms suyos), despertarlo %u veces",
+            snprintf(pfs, sizeof(pfs), "su hilo %.0f%% ocupado, el juego lo esperó %.0f ms (y siguió sin esperarlo %.0f ms suyos), despertarlo %u veces · frenado %.0f ms",
                      100.0 * (double)RDELTA(busy, p_busy) / span, RDELTA(waited, p_wait) / 1e6, RDELTA(sk, p_sk) / 1e6,
-                     (unsigned)RDELTA(hw_pfifo_wakes(), p_wk));
+                     (unsigned)RDELTA(hw_pfifo_wakes(), p_wk), RDELTA(hw_paced_ns(), p_pace) / 1e6);
+            p_pace = hw_paced_ns();
             p_sk = sk;
             p_wk = hw_pfifo_wakes();
         } else {

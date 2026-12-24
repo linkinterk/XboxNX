@@ -326,7 +326,11 @@ static void pb_kick(Kernel *k)
         return;
     }
     __atomic_store_n(&PF.kick, 1, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&PF.sleep, __ATOMIC_SEQ_CST)) { /* solo si duerme (v0.22.12) */
+    /* v0.22.13: solo si duerme, y solo quien lo encuentra dormido. Al despertar,
+     * el candado pasa a su nombre: si el sonido (con más prioridad) ocupaba el
+     * núcleo 1, sleep seguía en 1 y el aviso siguiente esperaba ese candado
+     * 200-400 us, varias veces por cuadro. */
+    if (__atomic_load_n(&PF.sleep, __ATOMIC_SEQ_CST) && __atomic_exchange_n(&PF.sleep, 0, __ATOMIC_SEQ_CST)) {
         pf_lock(&PF.m);
         PF.wakes++;
         pfc_all(&PF.more);
@@ -1449,6 +1453,38 @@ void hw_port_out(void *kernel, uint16_t port, int size, uint32_t value)
 
 /* ================================================================ tiempo */
 
+/* v0.22.13: que el juego no corra más rápido que un Xbox. Antes nunca llegaba
+ * al 100%; quieto en Cairo ya iba al 106%. En cada vblank, si el tiempo del
+ * juego va delante del de verdad, se duerme la diferencia. Si va atrasado más
+ * de dos cuadros no intenta recuperarlo (no habrá tirones rápidos después). */
+static struct { bool on; uint64_t real, guest, slept; } g_pace;
+void hw_set_pace(bool on) { g_pace.on = on, g_pace.real = 0; }
+uint64_t hw_paced_ns(void) { return g_pace.slept; }
+
+static void pace_vblank(uint64_t guest)
+{
+    if (!g_pace.on) {
+        return;
+    }
+    uint64_t now = prof_now_ns();
+    if (!g_pace.real || guest < g_pace.guest) {
+        g_pace.real = now, g_pace.guest = guest;
+        return;
+    }
+    int64_t ahead = (int64_t)(guest - g_pace.guest) - (int64_t)(now - g_pace.real);
+    if (ahead < -33000000 || ahead > 100000000) { /* atrasado, suspendido o un salto grande: desde aquí */
+        g_pace.real = now, g_pace.guest = guest;
+    } else if (ahead > 500000) {
+#ifdef __SWITCH__
+        svcSleepThread(ahead);
+#else
+        struct timespec ts = {0, (long)ahead};
+        nanosleep(&ts, NULL);
+#endif
+        g_pace.slept += prof_now_ns() - now;
+    }
+}
+
 void hw_tick(Kernel *k)
 {
     if (!g_hw.nv) {
@@ -1458,6 +1494,7 @@ void hw_tick(Kernel *k)
         uint64_t missed = (k->now_ns - g_hw.next_vblank) / FRAME_NS;
         g_hw.next_vblank += (missed + 1) * FRAME_NS;
         g_hw.st.vblanks++;
+        pace_vblank(k->now_ns);
         nv_st(NV_PCRTC_INTR_0, nv_ld(NV_PCRTC_INTR_0) | 1);
     }
     if (g_hw.alarm_on && k->now_ns >= g_hw.alarm_due) {

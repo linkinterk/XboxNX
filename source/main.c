@@ -36,7 +36,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.22.12"
+#define APP_VER   "0.22.13"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -258,6 +258,7 @@ static u64 run_guarded(u64 budget)
 
 static void start_run(void)
 {
+    hw_set_pace(true); /* v0.22.13: nunca más rápido que un Xbox */
     load_into_memory();
     if (!g_load.ok) {
         return; /* se queda en la pantalla de memoria con el error */

@@ -3,6 +3,7 @@
  * (hilos, esperas, tiempo, temporizadores y DPC con código x86 de verdad).
  */
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@
 #include "../source/nv2a_sw.h"
 #include "../source/apu/apu.h"
 #include "../source/runner.h"
+#include "../source/prof.h"
 #include "../source/dump.h"
 
 /* v0.18.79: con el push buffer en su hilo (XBOXNX_PFIFO_HILO=1), cada escritura
@@ -1379,6 +1381,28 @@ static void hw_tests(void)
     CHECK(k.now_ns >= 16000000u);
     printf("3e hardware: %u ISR, %u DPC, %.1f ms virtuales, fin: %s\n", k.isrs_run, k.dpcs_run, k.now_ns / 1e6,
            g_run.end);
+
+    { /* v0.22.13: con el juego por delante, cada vblank espera al tiempo de verdad; atrasado, no */
+        uint64_t n0 = k.now_ns, t0 = prof_now_ns(), p0 = hw_paced_ns();
+        hw_set_pace(true);
+        for (int i = 0; i < 30; i++) {
+            k.now_ns += 16683350u;
+            hw_tick(&k);
+        }
+        uint64_t real = prof_now_ns() - t0;
+        CHECK(real > 440000000u && real < 700000000u && hw_paced_ns() > p0);
+        struct timespec ts = {0, 120000000};
+        nanosleep(&ts, NULL); /* un tirón de 120 ms: luego no lo recupera corriendo */
+        t0 = prof_now_ns();
+        for (int i = 0; i < 6; i++) {
+            k.now_ns += 16683350u;
+            hw_tick(&k);
+        }
+        CHECK(prof_now_ns() - t0 > 60000000u);
+        hw_set_pace(false);
+        printf("  ritmo: 30 vblanks en %.0f ms de verdad\n", real / 1e6);
+        k.now_ns = n0 + 36 * 16683350u;
+    }
 
     /* AC97: el códec listo, el SigmaTel, y un descriptor de 480 muestras que se consume en 10 ms */
     uint32_t v = 0;

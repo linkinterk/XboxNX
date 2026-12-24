@@ -150,6 +150,9 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.13: el aviso al push buffer ya no espera el candado del hilo que acaba de
+despertar, y el juego no pasa del 100% de la velocidad de un Xbox.
+
 v0.22.12 (velocidad): el hilo del push buffer se queda atento 0,2 ms antes de dormir
 (despertarlo en cada dibujo costaba al juego del 14 al 19% de su tiempo) y los
 registros del sonido ya no despiertan al hilo del audio.
