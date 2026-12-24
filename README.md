@@ -150,6 +150,13 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.14 (velocidad, combate): el traductor de x86 a ARM64 hace lo mismo con casi la
+mitad de instrucciones (de 6,1 a 3,2 por cada una del Xbox, medido con el paso
+real de Halo 2): los campos de un mismo objeto con una sola comprobación, las
+comparaciones sin pasar por memoria, saltos directos entre bloques, el x87 en
+registros y sin copias de más. Corregido: `acos(1)` daba NaN (los flags que
+devuelve una función se perdían), lo que pudo causar el cierre de 0x3813C4.
+
 v0.22.13: el aviso al push buffer ya no espera el candado del hilo que acaba de
 despertar, y el juego no pasa del 100% de la velocidad de un Xbox.
 

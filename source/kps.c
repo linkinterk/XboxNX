@@ -1501,6 +1501,64 @@ static uint64_t KeRaiseIrqlToSynchLevel(KCall *c)
 
 static uint64_t KeGetCurrentIrql(KCall *c) { return rd8(c->k, K_KPCR_VA + PCR_IRQL); }
 
+/* v0.22.14: las de prioridad y las secciones críticas sin disputa (en un
+ * combate de Halo 2, unas 8000 por segundo) se contestan sin salir del JIT;
+ * hacen lo mismo que las de arriba. false: que vaya la normal. */
+bool kps_fast_call(Kernel *k, Cpu *c, unsigned ord, uint32_t *ret, uint32_t *pop)
+{
+    uint8_t *irql = vm_host(k->vm, K_KPCR_VA + PCR_IRQL);
+    if (!irql) {
+        return false;
+    }
+    *ret = 0;
+    *pop = 0;
+    switch (ord) {
+    case 160: /* KfRaiseIrql (CL) */
+        *ret = *irql;
+        *irql = (uint8_t)c->r[R_ECX];
+        return true;
+    case 161: /* KfLowerIrql (CL) */
+        *irql = (uint8_t)c->r[R_ECX];
+        return true;
+    case 129: /* KeRaiseIrqlToDpcLevel */
+        *ret = *irql;
+        *irql = 2;
+        return true;
+    case 277:
+    case 294: { /* RtlEnter / RtlLeaveCriticalSection */
+        uint32_t cs = vm_rd32(k->vm, c->r[R_ESP] + 4), m = me(k);
+        if (!vm_host(k->vm, cs) || !vm_host(k->vm, cs + CS_OWNER + 3)) {
+            return false;
+        }
+        int32_t lock = (int32_t)rd(k, cs + CS_LOCK);
+        uint32_t rec = rd(k, cs + CS_REC);
+        if (ord == 277) {
+            if (lock + 1 == 0) {
+                wr(k, cs + CS_OWNER, m);
+                rec = 0;
+            } else if (rd(k, cs + CS_OWNER) != m) {
+                return false; /* la tiene otro: hay que esperar */
+            }
+            wr(k, cs + CS_LOCK, (uint32_t)(lock + 1));
+            wr(k, cs + CS_REC, rec + 1);
+        } else {
+            if (rec == 1 && lock - 1 >= 0) {
+                return false; /* otro la espera: hay que despertarlo */
+            }
+            wr(k, cs + CS_REC, rec - 1);
+            wr(k, cs + CS_LOCK, (uint32_t)(lock - 1));
+            if (rec == 1) {
+                wr(k, cs + CS_OWNER, 0);
+            }
+        }
+        *pop = 4;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
 /* ---- Interlocked (fastcall) ---- */
 
 static uint64_t InterlockedIncrement(KCall *c)

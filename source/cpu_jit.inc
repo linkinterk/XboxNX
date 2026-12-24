@@ -2778,7 +2778,11 @@ static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t iw)
         }
     }
     c->eip = in->start;
-    c->st_nogrp++;
+    if (iw >> 22 & 1u) {
+        c->st_x87miss++;
+    } else {
+        c->st_nogrp++;
+    }
     return h->n - i + 1;
 }
 
@@ -2835,6 +2839,7 @@ static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
         for (Block *t = ((BlockSlot *)c->blocks)[k].b; t; t = t->next) {
             if (t->n && t->jit && t->eip <= hi && t->in[t->n - 1].start >= lo) {
                 jit_kill(t);
+                c->st_flret++;
             }
         }
     }

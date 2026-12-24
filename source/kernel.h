@@ -288,6 +288,9 @@ void ksys_register(Kernel *k);
 /* Hora del sistema del Xbox (FILETIME). */
 uint64_t kps_system_time(const Kernel *k);
 uint64_t kps_system_time_at(const Kernel *k, uint64_t now_ns);
+/* v0.22.14: KfRaise/LowerIrql, KeRaiseIrqlToDpcLevel y RtlEnter/LeaveCriticalSection
+ * sin disputa, sin salir del JIT. false: la normal. */
+bool kps_fast_call(Kernel *k, Cpu *c, unsigned ord, uint32_t *ret, uint32_t *pop);
 /* Espera un objeto (para las funciones de otros módulos que bloquean). */
 uint64_t kps_wait_one(KCall *c, uint32_t object, const char *what);
 

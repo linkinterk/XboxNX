@@ -1194,7 +1194,8 @@ static unsigned flat_check(Vm *m, uint32_t lo, uint32_t hi)
     unsigned bad = 0;
     for (uint32_t v = lo; v < hi; v++) {
         uint32_t e = m->pt[v];
-        uint8_t fs = m->fslow[v];
+        uint8_t fs = m->fslow[v] & 3u, nx = v + 1 < 1u << 20 ? m->fslow[v + 1] & 3u : 3u;
+        bad += m->fslow[v] >> 2 != (fs | nx); /* v0.22.14: los de esta página y la que sigue */
         if (!e) {
             bad += fs != (VM_FS_RD | VM_FS_WR);
             continue;
@@ -1235,19 +1236,21 @@ static void flat_tests(void)
     CHECK(v == 0x11223344u);
     memcpy(m.flat + 0xD0007FFCu, "\x78\x56\x34\x12", 4);
     CHECK(vm_rd32(&m, 0xD0007FFCu) == 0x12345678u);
-    CHECK(m.fslow[(A >> 12)] == 0 && m.fslow[(A >> 12) + 32] == (VM_FS_RD | VM_FS_WR));
-    CHECK(m.fslow[0xFD000] == (VM_FS_RD | VM_FS_WR));   /* registros de la GPU: siempre lento */
+    CHECK((m.fslow[(A >> 12)] & 3u) == 0 && (m.fslow[(A >> 12) + 32] & 3u) == (VM_FS_RD | VM_FS_WR));
+    CHECK((m.fslow[0xFD000] & 3u) == (VM_FS_RD | VM_FS_WR));   /* registros de la GPU: siempre lento */
     /* código: escribir va por el camino lento; leer no */
     uint32_t p = vm_phys(&m, A + 0x3000) / VM_PAGE;
     vm_set_code(&m, p);
-    CHECK(m.fslow[(A >> 12) + 3] == VM_FS_WR && m.fslow[0x80000 + p] == VM_FS_WR);
+    CHECK((m.fslow[(A >> 12) + 3] & 3u) == VM_FS_WR && (m.fslow[0x80000 + p] & 3u) == VM_FS_WR);
+    uint32_t vg = m.vgen[(A >> 12) + 3], vm8 = m.vgen[0x80000 + p];
     vm_touch(&m, p);
-    CHECK(m.fslow[(A >> 12) + 3] == 0 && m.fslow[0x80000 + p] == 0);
+    CHECK(m.vgen[(A >> 12) + 3] == vg + 1 && m.vgen[0x80000 + p] == vm8 + 1); /* v0.22.14 */
+    CHECK((m.fslow[(A >> 12) + 3] & 3u) == 0 && (m.fslow[0x80000 + p] & 3u) == 0);
     vm_set_code(&m, p);
     /* sacar el medio de un tramo: lo de los lados sigue visto */
     vm_unmap(&m, A + 0x8000, 0x4000);
-    CHECK(m.fslow[(A >> 12) + 8] == (VM_FS_RD | VM_FS_WR) && m.fslow[(A >> 12) + 12] == 0);
-    CHECK(m.fslow[(A >> 12) + 3] == VM_FS_WR); /* sigue siendo código */
+    CHECK((m.fslow[(A >> 12) + 8] & 3u) == (VM_FS_RD | VM_FS_WR) && (m.fslow[(A >> 12) + 12] & 3u) == 0);
+    CHECK((m.fslow[(A >> 12) + 3] & 3u) == VM_FS_WR); /* sigue siendo código */
     CHECK(vm_wr32(&m, A + 0xC000, 0xCAFEF00Du));
     memcpy(&v, m.flat + A + 0xC000, 4);
     CHECK(v == 0xCAFEF00Du);
@@ -1668,6 +1671,40 @@ int main(int argc, char **argv)
     CHECK(kernel_real_count(&k) >= 40);
 
     /* ---- contigua ---- */
+    { /* v0.22.14: las que se contestan sin salir del JIT hacen lo mismo que las normales */
+        static Cpu fc;
+        fc.vm = &vm;
+        const uint32_t CS = SCRATCH + 0x300, ST = SCRATCH + 0x380;
+        unsigned fast = 0;
+        for (unsigned n = 0; n < 4 * 3 * 2 * 2; n++) {
+            uint32_t st[3] = {(uint32_t)((int)(n & 3) - 1), n / 4 % 3, n / 12 % 2 ? 5u : 0u}, got[4], ret, pop;
+            unsigned ord = n / 24 ? 294 : 277;
+            wr(CS, 0);
+            wr(CS + 4, 0);
+            memcpy(vm_host(&vm, CS + 0x10), st, 12);
+            wr(ST, 0x1234);
+            wr(ST + 4, CS);
+            fc.r[R_ESP] = ST;
+            bool ok = kps_fast_call(&k, &fc, ord, &ret, &pop);
+            memcpy(got, vm_host(&vm, CS + 0x10), 12);
+            got[3] = rd(CS + 4);
+            memcpy(vm_host(&vm, CS + 0x10), st, 12);
+            if (!ok) {
+                CHECK(!memcmp(got, st, 12) && !got[3]);
+                continue;
+            }
+            fast++;
+            call(ord == 277 ? "RtlEnterCriticalSection" : "RtlLeaveCriticalSection", CS, 0, 0, 0, 0);
+            CHECK(!memcmp(got, vm_host(&vm, CS + 0x10), 12) && got[3] == rd(CS + 4) && pop == 4 && ret == 0);
+        }
+        CHECK(fast >= 20);
+        uint32_t ret, pop;
+        fc.r[R_ECX] = 7;
+        CHECK(kps_fast_call(&k, &fc, 160, &ret, &pop) && pop == 0);
+        CHECK(kps_fast_call(&k, &fc, 129, &ret, &pop) && ret == 7);
+        fc.r[R_ECX] = 0;
+        CHECK(kps_fast_call(&k, &fc, 161, &ret, &pop) && call("KeGetCurrentIrql", 0, 0, 0, 0, 0) == 0);
+    }
     uint32_t free0 = vm_free_pages(&vm);
     uint32_t a = (uint32_t)call("MmAllocateContiguousMemory", 0x1000, 0, 0, 0, 0);
     CHECK(a >= 0x80000000u && a < 0x84000000u && !(a & 0xFFF));

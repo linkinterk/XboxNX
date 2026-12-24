@@ -1009,7 +1009,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
         fprintf(f, "%s · %.1f FPS (mín %.1f) · juego %.0f%% · hilo del juego: CPU %u%% kernel %u%% audio %u%% GPU %u%% · "
                    "buscar bloque %.1f%% (decodificar %.1f%%) · JIT vaciado %u · bloques %llu (%llu compartiendo) · "
                    "hilo GPU %.0f%% · leídas al momento %llu (%.0f ms; textura %llu software %llu todo %llu tamaño %llu sin lugar %llu) · "
-                   "esperando a la GPU %.1f%% · lecturas %llu (%.1f ms c/u) · hora rápida %.0f/s · C desde el JIT %.0fk/s · "
+                   "esperando a la GPU %.1f%% · lecturas %llu (%.1f ms c/u) · hora rápida %.0f/s · C desde el JIT %.0fk/s · rehechos %u (memoria), %u (x87), %u (flags) · prioridad rápida %llu · "
                    "pantalla %u ms · decodificados %llu (%.1f us c/u) · sonido: %.0f cuadros/s, ocupado %.0f%%, atrasado %.0f ms, "
                    "saltados %llu (voces %.0f%%) · caché de lecturas: %.0f MB de la RAM y %.0f MB de la SD (%.0f MB guardados) · "
                    "esperas acortadas %llu (por la hora %llu) · lecturas en segundo plano %llu · "
@@ -1023,7 +1023,8 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 (unsigned long long)js.chained, 100.0 * (double)busy / (dt * 1e9), (unsigned long long)sfl, sflns / 1e6,
                 (unsigned long long)why[0], (unsigned long long)why[1], (unsigned long long)why[2],
                 (unsigned long long)why[3], (unsigned long long)why[4], 100.0 * (double)wait / (dt * 1e9), (unsigned long long)rd,
-                rd ? rdns / 1e6 / (double)rd : 0.0, (double)kf / dt, (double)cc / dt / 1000.0, s->ui_ms,
+                rd ? rdns / 1e6 / (double)rd : 0.0, (double)kf / dt, (double)cc / dt / 1000.0,
+                c->st_nogrp, c->st_x87miss, c->st_flret, (unsigned long long)r->kfast_ps, s->ui_ms,
                 (unsigned long long)dn, dn ? (double)dtk / tps * 1e6 / (double)dn : 0.0, (double)af / dt,
                 100.0 * (double)abusy / (dt * 1e9), as->lag_ns / 1e6, (unsigned long long)askip,
                 100.0 * (double)avp / (dt * 1e9), rch / 1048576.0, rcm / 1048576.0, rc_ram / 1048576.0,

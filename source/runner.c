@@ -220,6 +220,18 @@ static bool kernel_fast(Cpu *c, unsigned ord)
     if (!k || ord >= K_ORDINAL_MAX || !k->impl[ord]) {
         return false;
     }
+    { /* v0.22.14: prioridad y secciones críticas sin disputa */
+        uint32_t v, pop4, at = c->r[R_ESP];
+        if (kps_fast_call(k, c, ord, &v, &pop4)) {
+            c->r[R_EAX] = v;
+            c->r[R_EDX] = 0;
+            c->eip = vm_rd32(c->vm, at);
+            c->r[R_ESP] = at + 4 + pop4;
+            r->counts[ord]++;
+            r->kfast_ps++;
+            return true;
+        }
+    }
     uint64_t now = k->now_ns + (c->icount + 1 - c->clock_icount) * (c->ns_per_instr ? c->ns_per_instr : 1);
     uint32_t esp = c->r[R_ESP], back, pop;
     uint64_t ret;
