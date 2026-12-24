@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.6"
+#define APP_VER   "0.20.7"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1523,6 +1523,11 @@ int main(int argc, char **argv)
                 } else if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
                     (tx >= 0 && ui_run_touch(&g_ui, tx, ty))) {
                     g_ui.run_screen = false;
+                    if (g_game.other && g_run.state == RUN_ACTIVE) {
+                        /* v0.20.7: un actualizador que parece pegado: en qué está */
+                        dump_text(&g_run, "sdmc:/switch/XboxNX/parada.txt");
+                        snprintf(g_ui.toast, sizeof(g_ui.toast), "En qué está el programa: switch/XboxNX/parada.txt (X: volver a la pantalla)");
+                    }
                     dirty = true;
                 } else {
                     if (tx >= 0) {

@@ -112,9 +112,12 @@ static void reschedule(Runner *r, bool preempt)
         /* a DISPATCH_LEVEL o más no se cambia de hilo; las interrupciones sí */
         if (kps_interrupt(r->k, &r->cpu)) {
             r->cpu.stop = CPU_RUNNING;
+        } else {
+            r->k->held = true; /* cuando baje el IRQL */
         }
         return;
     }
+    r->k->held = false;
     if (kps_schedule(r->k, &r->cpu, preempt)) {
         r->cpu.stop = CPU_RUNNING;
         return;
@@ -506,6 +509,12 @@ RunState runner_slice(Runner *r, uint64_t max)
                 k->irq_kick = 0;
                 if (r->quantum_left && kps_interrupt(k, &r->cpu)) {
                     r->cpu.stop = CPU_RUNNING;
+                }
+            }
+            if (k->lower_now) {
+                k->lower_now = false;
+                if (!k->in_isr && !k->in_dpc && *vm_host(r->cpu.vm, K_KPCR_VA + 0x24) < 2) {
+                    r->quantum_left = 0;
                 }
             }
             if (r->cpu.idle) {

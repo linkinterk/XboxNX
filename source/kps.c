@@ -1479,9 +1479,23 @@ static uint64_t KfRaiseIrql(KCall *c) /* fastcall: CL = NewIrql */
     return old;
 }
 
+/* v0.20.7: al bajar de DISPATCH_LEVEL corren los DPC en cola y, si el turno
+ * ya había vencido, otro hilo. Antes solo se miraba al final del turno: un
+ * bucle que lo agotaba siempre con el IRQL alto (el XNet del update.xbe de
+ * Halo 2: sube, llama al kernel, baja) dejaba sin CPU a todo lo demás. */
+static void irql_lowered(Kernel *k, uint8_t old, uint8_t now)
+{
+    if (old >= 2 && now < 2 && (k->held || k->ndpc) && !k->in_isr && !k->in_dpc) {
+        k->lower_now = true;
+        k->irq_kick = 1; /* cpu_run vuelve en el próximo bloque */
+    }
+}
+
 static uint64_t KfLowerIrql(KCall *c)
 {
+    uint8_t old = rd8(c->k, K_KPCR_VA + PCR_IRQL);
     wr8(c->k, K_KPCR_VA + PCR_IRQL, (uint8_t)c->a[0]);
+    irql_lowered(c->k, old, (uint8_t)c->a[0]);
     return 0;
 }
 
@@ -1517,9 +1531,12 @@ bool kps_fast_call(Kernel *k, Cpu *c, unsigned ord, uint32_t *ret, uint32_t *pop
         *ret = *irql;
         *irql = (uint8_t)c->r[R_ECX];
         return true;
-    case 161: /* KfLowerIrql (CL) */
+    case 161: { /* KfLowerIrql (CL) */
+        uint8_t old = *irql;
         *irql = (uint8_t)c->r[R_ECX];
+        irql_lowered(k, old, *irql);
         return true;
+    }
     case 129: /* KeRaiseIrqlToDpcLevel */
         *ret = *irql;
         *irql = 2;

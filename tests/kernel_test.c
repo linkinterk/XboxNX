@@ -257,6 +257,52 @@ static void thread_tests(void)
     printf("3b hilos: %u cambios, %llu ns virtuales, fin: %s\n", k.switches, (unsigned long long)k.now_ns,
            g_run.end);
 
+    /* v0.20.7: un hilo que sube el IRQL, llama al kernel y lo baja, sin
+     * parar: el turno le vence siempre arriba. El DPC en cola y el otro hilo
+     * tienen que correr igual (antes, nunca). */
+    for (int slow = 0; slow < 2; slow++) {
+        g_pc = 0;
+        uint32_t dpc = here();
+        b1(0xC7); b1(0x05); d4(SCRATCH + 0x20); d4(1); /* mov [S+20], 1 */
+        b1(0xC2); b1(0x10); b1(0x00);                  /* ret 16 */
+        uint32_t other = here();
+        b1(0xC7); b1(0x05); d4(SCRATCH + 0x24); d4(1);
+        b1(0x31); b1(0xC0); b1(0xC2); b1(0x04); b1(0x00);
+        main_va = here();
+        push(0); push(dpc); push(SCRATCH + 0x40);
+        kcall("KeInitializeDpc");
+        push(0); push(0); push(0); push(0); push(other); push(0); push(0); push(0x4000); push(0); push(SCRATCH);
+        kcall("PsCreateSystemThreadEx");
+        kcall("KeRaiseIrqlToDpcLevel");
+        push(0); push(0); push(SCRATCH + 0x40);
+        kcall("KeInsertQueueDpc");
+        b1(0x31); b1(0xC9); /* xor ecx, ecx */
+        kcall("KfLowerIrql");
+        uint32_t loop = here();
+        kcall("KeRaiseIrqlToDpcLevel");
+        for (int i = 0; i < 4; i++) {
+            push(SCRATCH + 0x60);
+            kcall("KeResetEvent");
+        }
+        b1(0x31); b1(0xC9);
+        kcall("KfLowerIrql");
+        b1(0xA1); d4(SCRATCH + 0x20);             /* mov eax, [S+20] */
+        b1(0x23); b1(0x05); d4(SCRATCH + 0x24);   /* and eax, [S+24] */
+        b1(0x85); b1(0xC0); b1(0x0F); b1(0x84);   /* test eax, eax; jz loop */
+        d4(loop - (here() + 4));
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        wr(SCRATCH + 0x20, 0);
+        wr(SCRATCH + 0x24, 0);
+        if (slow) {
+            g_run.cpu.kfast = NULL; /* la normal, sin la rápida */
+        }
+        CHECK(runner_slice(&g_run, 40000000) == RUN_SYSTEM_STOP);
+        CHECK(rd(SCRATCH + 0x20) == 1 && rd(SCRATCH + 0x24) == 1);
+        printf("3b IRQL alto (%s): %u llamadas hasta que corrieron el DPC y el otro hilo\n", slow ? "normal" : "rápida", g_run.ncalls);
+    }
+
     /* 1') etapa 5: KeQuerySystemTime sin salir de cpu_run: dos lecturas, la
      *     segunda más tarde, y la pila y la vuelta bien */
     g_pc = 0;

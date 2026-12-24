@@ -204,6 +204,9 @@ typedef struct Kernel {
     unsigned ndpc;
     bool in_dpc;
     volatile uint8_t irq_kick;   /* el hardware levantó una interrupción: que la CPU vuelva pronto */
+    /* v0.20.7: held: el turno venció con el IRQL alto (no se podía cambiar de
+     * hilo); lower_now: ya bajó y hay algo pendiente (un DPC o ese turno) */
+    bool held, lower_now;
     bool cpu_not_thread; /* la CPU tiene lo de un DPC que ya volvió: no guardarlo en el hilo */
     KCtx dpc_saved;              /* contexto interrumpido por el DPC */
     uint32_t dpc_stack_top;

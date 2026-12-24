@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.7
+
+- El actualizador de Halo 2 se quedaba congelado con la imagen en pantalla. Un programa que sube la prioridad, llama al kernel y la baja sin parar podía dejar sin turno al video y a los demás hilos. Ahora lo pendiente corre en cuanto baja la prioridad, como en un Xbox. Vale para todos los juegos.
+- Al salir de la pantalla de un actualizador, `parada.txt` guarda en qué estaba.
+
 ## 0.20.6
 
 - El actualizador de Halo 2 se apagaba solo: comprueba que las letras sean las del menú del Xbox. XboxNX busca primero las originales en el disco del jugador (los juegos de Xbox Live traen instaladores de ese menú) y, si no están, hace que acepte la suya. El cambio es solo en la memoria; el disco no se toca.
