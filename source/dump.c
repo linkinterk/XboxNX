@@ -8,7 +8,11 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#ifdef __SWITCH__
 #include "crash.h"
+#else
+#define crash_step(s) ((void)0)
+#endif
 #include "kernel.h"
 
 static bool write_file(const char *dir, const char *name, const void *p, size_t len)

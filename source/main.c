@@ -962,7 +962,7 @@ static void menu_build(int act)
             int cs = hw_capture_state();
             bool puede = g_run.state == RUN_ACTIVE && cs != 1 && cs != 2;
             r = menu_add("Capturar un cuadro (para depurar)", puede, true);
-            if (HIT && puede && d > 0) {
+            if (HIT && puede && act == 2) {
                 struct stat sc;
                 mkdir("sdmc:/switch/XboxNX/volcados", 0777);
                 for (int i = 1; i < 1000; i++) {
@@ -972,9 +972,10 @@ static void menu_build(int act)
                 mkdir(dir, 0777);
                 hw_capture_arm(dir);
                 cs = 1;
+                menu_close(); /* el cuadro que sigue */
             }
             const char *nm = strrchr(dir, '/');
-            MENU_VAL(r, "%s%s", cs == 1 ? "listo: sal del menú y juega" : cs == 2 ? "capturando..." : cs == 3 ? "guardado: volcados" :
+            MENU_VAL(r, "%s%s", cs == 1 ? "esperando un cuadro" : cs == 2 ? "capturando..." : cs == 3 ? "guardado: volcados" :
                      cs < 0 ? "no se pudo (¿SD llena?)" : "pulsa A", cs == 3 && nm ? nm : "");
         }
         snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "El idioma y la región los lee el juego al arrancar.");
