@@ -178,6 +178,7 @@ GPL-3.0-or-later (ver [COPYING](COPYING)). XboxNX se apoya en el trabajo de:
 
 - [hakuX](https://github.com/rfandango/hakuX) de rfandango (GPL-3.0-or-later), base del port; audio y USB.
 - [xemu](https://xemu.app), de donde vienen partes de hakuX, y su DSP56300, de Hatari.
+- [Liberation Sans](https://github.com/liberationfonts) (SIL OFL 1.1, ver [licencia](docs/OFL-Liberation.txt)): la letra de reserva para los programas de Xbox Live; formato según [xboxdevwiki](https://xboxdevwiki.net/Xtf).
 - [h2nx](https://github.com/dukeflywalker/h2nx) (GPL-3.0) y SSX3NX: el núcleo de Vulkan (`source/vk`, ver [PROVENANCE](source/vk/PROVENANCE.md)).
 - xboxrecomp-toolkit, de sp00nz (MIT): la tarjeta de red, el enlace y el enrutador.
 - `nv2a_vsh_cpu` (dominio público) y stb_truetype (dominio público o MIT).

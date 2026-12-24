@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.4"
+#define APP_VER   "0.20.5"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -335,6 +335,7 @@ static bool relaunch_apply(void)
     }
     if (ok) {
         kio_set_d(dir);
+        kio_dash_fonts(&g_kernel);
         g_kernel.boot_page = g_next_page;
     }
     return !ok;
@@ -1634,6 +1635,11 @@ int main(int argc, char **argv)
                 g_run.ns += spent;
                 if (g_run.relaunch) {
                     relaunch();
+                } else if (g_run.state != RUN_ACTIVE) {
+                    /* v0.20.5: paró solo: el motivo a la vista, y en parada.txt */
+                    dump_text(&g_run, "sdmc:/switch/XboxNX/parada.txt");
+                    g_ui.run_screen = false;
+                    snprintf(g_ui.toast, sizeof(g_ui.toast), "El programa se detuvo: el motivo quedó en switch/XboxNX/parada.txt");
                 }
                 int cs = hw_capture_state();
                 if (cs != g_cap_seen) {

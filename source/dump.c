@@ -150,6 +150,51 @@ static void text(FILE *f, const Runner *r)
     }
 }
 
+bool dump_text(const Runner *r, const char *path)
+{
+    remove(path);
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        return false;
+    }
+    text(f, r);
+    const Cpu *c = &r->cpu;
+    Vm *vm = c->vm;
+    uint32_t lo = r->k->xbe_base, hi = lo + (lo ? vm_rd32(vm, lo + 0x10C) : 0), done[24];
+    unsigned nd = 0;
+    fprintf(f, "\nCÓDIGO (XBE %08X-%08X, entrada %08X)\n", lo, hi, r->entry);
+    for (int j = -1; j < 256 && nd < 24; j++) {
+        uint32_t a = j < 0 ? (c->stop == CPU_RUNNING ? c->eip : c->stop_eip) : vm_rd32(vm, c->r[R_ESP] + 4 * (uint32_t)j);
+        if (a < lo + 0x1000 || a >= hi || !vm_host(vm, a) || !vm_host(vm, a - 6)) {
+            continue;
+        }
+        /* en la pila, solo lo que parece una vuelta: detrás hay un call */
+        const uint8_t *p = vm_host(vm, a - 6);
+        bool call = (a & 0xFFF) < 6 || p[1] == 0xE8 || (p[0] == 0xFF && p[1] == 0x15) || (p[4] == 0xFF && (p[5] & 0x38) == 0x10) ||
+                    (p[3] == 0xFF && (p[4] & 0x38) == 0x10);
+        bool rep = false;
+        for (unsigned i = 0; i < nd; i++) {
+            rep |= a - done[i] + 128 < 256;
+        }
+        if (rep || (j >= 0 && !call)) {
+            continue;
+        }
+        done[nd++] = a;
+        for (uint32_t b = (a & ~31u) - (j < 0 ? 1024 : 512); b < a + (j < 0 ? 512 : 128); b += 32) {
+            if (b < lo || !vm_host(vm, b)) {
+                continue;
+            }
+            fprintf(f, "%08X", b);
+            for (uint32_t i = 0; i < 32; i++) {
+                fprintf(f, "%s%02X", i & 3 ? "" : " ", *vm_host(vm, b + i));
+            }
+            fprintf(f, "\n");
+        }
+        fprintf(f, "--\n");
+    }
+    return fclose(f) == 0;
+}
+
 bool dump_state(const Runner *r, const XDisc *disc, const char *dir, char *msg, size_t n)
 {
     mkdir(dir, 0777);

@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.5
+
+- El actualizador de Halo 2 se caía al dibujar su texto: usa una letra que el menú del Xbox guarda en su disco duro. Si no la tienes, XboxNX pone una propia, hecha de Liberation Sans (licencia libre SIL OFL). Si tienes la tuya en `Partition2`, no se toca.
+- Si un programa se detiene solo, ahora se ve el motivo en pantalla y queda en `parada.txt`, sin la memoria del juego.
+
 ## 0.20.4
 
 - **Los juegos ya pueden pasar a otro ejecutable**, como en un Xbox (`XLaunchNewImage`). Antes, al elegir «Obtener la actualización» en Halo 2, el juego se quedaba pegado: quería reiniciarse en su `update.xbe`. Ahora lo abre desde tu disco y, cuando la actualización queda instalada, arranca la versión nueva desde el disco duro.

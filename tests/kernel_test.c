@@ -1879,6 +1879,7 @@ int main(int argc, char **argv)
     {
         /* el volcado (botón − en la Switch): RAM, páginas y estado en texto */
         char msg[160];
+        CHECK(dump_text(&g_run, "build-test/parada.txt") && !system("grep -q '^CÓDIGO' build-test/parada.txt"));
         CHECK(dump_state(&g_run, NULL, "build-test/volcado", msg, sizeof(msg)));
         {
             /* v0.18.89: cada volcado en su carpeta con identificador.txt */

@@ -47,6 +47,44 @@ static void test_sha1(void)
     CHECK(memcmp(d, want2, 20) == 0);
 }
 
+static uint32_t u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint16_t u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
+
+/* v0.20.5: la letra de reserva, leída como la lee el conversor de XboxDev, contando de las dos maneras */
+static void test_xtf(void)
+{
+    CHECK(!system("rm -rf build-test/hdd_lanza/Partition2; mkdir -p build-test/hdd_lanza/Partition2; echo mia > build-test/hdd_lanza/Partition2/xbox.xtf"));
+    kio_dash_fonts(&k);
+    CHECK(!system("test $(cat build-test/hdd_lanza/Partition2/xbox.xtf) = mia && ! test -e build-test/hdd_lanza/Partition2/Xbox.xtf"
+                  " && cmp build-test/hdd_lanza/Partition2/HGGothicM.xtf 'build-test/hdd_lanza/Partition2/fonts/XBox Book.xtf'"));
+    static uint8_t b[2u << 20];
+    FILE *f = fopen("build-test/hdd_lanza/Partition2/HGGothicM.xtf", "rb");
+    uint32_t len = f ? (uint32_t)fread(b, 1, sizeof(b), f) : 0;
+    CHECK(f && fclose(f) == 0 && len > 100000 && !memcmp(b, "XTF0", 4) && u32(b + 4) == 32);
+    uint32_t s = 8 + 32, n = u32(b + s + 8), r = u32(b + s + 12), m = s + u32(b + s), g0 = m + n * 28, tot = 0;
+    for (uint32_t i = 0; i < r; i++) tot += u16(b + s + 16 + i * 4 + 2);
+    CHECK(tot == n && u32(b + s) == 16 + 4 * r && u32(b + s + 4) == 0);
+    unsigned llenas = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t v = u32(b + m + i * 28 + 24);
+        CHECK(v >= g0 && g0 + v + 4 <= len);
+        uint16_t ni = u16(b + v), nv = u16(b + v + 2);
+        uint32_t sz = 4 + ni * 2u + nv * 8u;
+        CHECK(ni % 6 == 0 && g0 + v + sz <= len && !memcmp(b + v, b + g0 + v, sz));
+        for (unsigned j = 0; j < ni; j++) CHECK(u16(b + v + 4 + j * 2) < nv);
+        for (unsigned j = 0; j < nv * 2u; j++) {
+            float x;
+            memcpy(&x, b + v + 4 + ni * 2u + j * 4, 4);
+            CHECK(x > -1.f && x < 2.f);
+        }
+        float w;
+        memcpy(&w, b + m + i * 28 + 16, 4);
+        CHECK(w >= 0 && w < 1.5f);
+        llenas += ni != 0;
+    }
+    CHECK(llenas > 320);
+}
+
 int main(int argc, char **argv)
 {
     bool bad = argc > 2 && !strcmp(argv[2], "--bad-sha");
@@ -156,6 +194,7 @@ int main(int argc, char **argv)
         CHECK(!kio_launch_path(&k, "\\Device\\Harddisk0\\Partition2\\xboxdash.xbe", dir, sizeof(dir), &disc, file, sizeof(file)));
         CHECK(!kio_launch_path(&k, "", dir, sizeof(dir), &disc, file, sizeof(file)));
         CHECK(kio_launch_path(&k, to, dir, sizeof(dir), &disc, file, sizeof(file)) && !disc && !strcmp(strrchr(dir, '\\'), "\\$u"));
+        test_xtf();
         CHECK(game_use_xbe(&g, NULL, file) && g.xbe.version == 0x803 && game_xbe_src(&g) != &g.disc);
         CHECK(game_use_xbe(&g, NULL, file) && g.base_xbe.version == v0); /* dos veces: la base sigue siendo la del disco */
         snprintf(k.boot_path, sizeof(k.boot_path), "%s", to);

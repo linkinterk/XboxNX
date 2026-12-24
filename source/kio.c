@@ -532,6 +532,88 @@ static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap
     return 1;
 }
 
+/* ---- v0.20.5: las letras del menú del Xbox ----
+ * El update.xbe de Halo 2 (y otros programas de Xbox Live) dibuja su texto con
+ * los .xtf que el menú del Xbox deja en su disco duro (C:, la partición 2).
+ * XboxNX no trae ese menú, y sin la letra el programa se caía. Si el jugador
+ * no tiene la suya, se le deja una hecha de una fuente libre (tools/mkxtf.py).
+ * Formato (xboxdevwiki.net/Xtf): "XTF0", largo y nombre, GLYPHSET, por letra
+ * sus medidas y dónde está su dibujo, y los dibujos (triángulos).
+ * La documentación no dice desde dónde se cuenta ese "dónde": del principio
+ * del archivo o de los dibujos. Los dibujos van en tramos repetidos, para que
+ * las dos cuentas den en la misma letra. */
+#include "xtf_font.inc"
+
+static bool is_xtf(const char *p)
+{
+    size_t l = strlen(p);
+    return l > 4 && !strcasecmp(p + l - 4, ".xtf");
+}
+
+static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static uint8_t *xtf_build(size_t *len)
+{
+    const uint32_t nl = 32, n = sizeof(k_xtf_met) / 28, G = 8 + nl + sizeof(k_xtf_gset) + sizeof(k_xtf_met);
+    uint8_t *f = calloc(1, G + 4 * sizeof(k_xtf_dat) + 4 * G);
+    if (!f) {
+        return NULL;
+    }
+    memcpy(f, "XTF0", 4);
+    f[4] = (uint8_t)nl;
+    strcpy((char *)f + 8, "XboxNX Sans");
+    memcpy(f + 8 + nl, k_xtf_gset, sizeof(k_xtf_gset));
+    uint8_t *m = f + 8 + nl + sizeof(k_xtf_gset);
+    memcpy(m, k_xtf_met, sizeof(k_xtf_met));
+    uint32_t block = G, at = 0; /* cada tramo: G bytes, y detrás su copia */
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t o = le32(m + i * 28 + 24), e = i + 1 < n ? le32(k_xtf_met + (i + 1) * 28 + 24) : (uint32_t)sizeof(k_xtf_dat);
+        if (at + (e - o) > G) {
+            block += 2 * G;
+            at = 0;
+        }
+        uint32_t v = block + at;
+        memcpy(f + v, k_xtf_dat + o, e - o);
+        memcpy(f + v + G, k_xtf_dat + o, e - o);
+        for (int j = 0; j < 4; j++) {
+            m[i * 28 + 24 + (uint32_t)j] = (uint8_t)(v >> (8 * j));
+        }
+        at += e - o;
+    }
+    *len = block + 2 * G;
+    return f;
+}
+
+static bool xtf_write(const char *host)
+{
+    size_t n;
+    uint8_t *f = xtf_build(&n);
+    FILE *o = f ? fopen(host, "wb") : NULL;
+    bool ok = o && fwrite(f, 1, n, o) == n;
+    if (o) {
+        ok &= fclose(o) == 0;
+        if (!ok) {
+            remove(host);
+        }
+    }
+    free(f);
+    return ok;
+}
+
+void kio_dash_fonts(Kernel *k)
+{
+    static const char *const names[] = {"HGGothicM.xtf", "XBox Book.xtf", "Xbox.xtf",
+                                        "fonts\\HGGothicM.xtf", "fonts\\XBox Book.xtf", "fonts\\Xbox.xtf"};
+    char p[400];
+    snprintf(p, sizeof(p), "%s/Partition2/fonts", k->hdd_root);
+    mkdirs(p);
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (host_path(k, 2, names[i], p, sizeof(p)) == 0) {
+            xtf_write(p);
+        }
+    }
+}
+
 /* Sectores crudos que deben durar: los de configuración (partición 0) y la
  * cabeza de cada partición de caché, en raw-partitionN.bin. */
 static void raw_io(Kernel *k, int part, uint64_t off, uint8_t *buf, uint32_t len, bool write)
@@ -839,6 +921,9 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
         }
         if (exists && disposition == FILE_CREATE) {
             return ST_OBJECT_NAME_COLLISION;
+        }
+        if (!exists && dev == 2 && disposition == FILE_OPEN && is_xtf(host)) {
+            exists = xtf_write(host); /* v0.20.5: una letra del menú del Xbox */
         }
         if (!exists && (disposition == FILE_OPEN || disposition == FILE_OVERWRITE)) {
             return ST_OBJECT_NAME_NOT_FOUND;
