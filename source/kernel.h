@@ -219,6 +219,10 @@ typedef struct Kernel {
     char last_fail[72];          /* la última que falló, con su código */
     uint64_t bytes_read;
     /* sistema (ksys.c) */
+    /* v0.20.4: la página de XLaunchNewImage que dejó el ejecutable anterior y
+     * su ruta ("\\Device\\CdRom0;update.xbe"); boot_path vacía: el disco */
+    const uint8_t *boot_page;
+    char boot_path[200];
     const struct XDisc *xbe_src;                   /* v0.20.3: de dónde se lee (NULL: disc) */
     uint32_t xbe_base, xbe_sector, xbe_size;  /* el XBE en memoria y en el disco */
     uint64_t boot_filetime;      /* hora real al arrancar (100 ns desde 1601) */
@@ -247,6 +251,11 @@ bool kernel_is_partial(unsigned ordinal);
 /* Lo que el kernel deja listo al cargar el juego: XeImageFileName (la ruta
  * del XBE, como hakuX: \Device\CdRom0\default.xbe). */
 bool kernel_title_loaded(Kernel *k, const char *image_path);
+/* v0.20.4: la ruta de un reinicio, partida: qué es D:, y el archivo: del disco
+ * (*disc, out: su nombre) o del disco duro (out: su ruta en la SD). false si no existe. */
+bool kio_launch_path(Kernel *k, const char *path, char *dir, size_t dcap, bool *disc, char *out, size_t cap);
+/* D: con el que arranca un ejecutable. */
+void kio_set_d(const char *dir);
 
 /* kmm.c: memoria */
 void kmm_register(Kernel *k);
@@ -359,8 +368,6 @@ const char *kernel_eeprom_decrypt(uint8_t *e);
 /* v0.23.0: la identidad para la red (ksys.c) */
 bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6]);
 bool kernel_live_ready(const char *hdd_root);
-/* v0.20.3: el default.xbe de la actualización que pide Xbox Live (Halo 2: 1.5), ya comprobado, en out */
-bool kernel_title_update(const char *hdd_root, uint32_t title, char *out, size_t cap);
 const char *kernel_live_info(void);
 const char *kernel_live_hint(void); /* si faltan las claves: qué archivos hay (solo nombres) */
 const char *kernel_language_name(unsigned language);

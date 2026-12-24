@@ -69,7 +69,9 @@ typedef struct Runner {
     /* HalReturnToFirmware: lo que el juego dejó en LaunchDataPage */
     bool has_launch;
     uint32_t launch_type, launch_title;
-    char launch_path[96];
+    char launch_path[200];
+    bool relaunch;             /* v0.20.4: hay que seguir con launch_path */
+    uint8_t launch_page[VM_PAGE];
 } Runner;
 
 /* Registro de E/S de archivos (para el volcado): las últimas RUN_IO_LOG. */

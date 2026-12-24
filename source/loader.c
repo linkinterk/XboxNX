@@ -172,7 +172,19 @@ bool loader_load(Vm *vm, Kernel *k, const Game *g, LoadReport *r)
     k->xbe_sector = g->xbe_file.sector;
     k->xbe_size = g->xbe_file.size;
     k->xbe_src = game_xbe_src(g);
-    kernel_title_loaded(k, "\\Device\\CdRom0\\default.xbe");
+    kernel_title_loaded(k, k->boot_path[0] ? k->boot_path : "\\Device\\CdRom0\\default.xbe");
+    if (k->boot_page) {
+        /* v0.20.4: LaunchDataPage sobrevive al reinicio: ahí lee el nuevo
+         * ejecutable para qué lo abrieron */
+        KCall c = {.k = k, .vm = vm};
+        c.a[0] = VM_PAGE;
+        uint32_t slot = kernel_data_va(k, "LaunchDataPage"), va = slot && k->impl[165] ? (uint32_t)k->impl[165](&c) : 0;
+        if (!va || !vm_write(vm, va, k->boot_page, VM_PAGE)) {
+            fail(r, "Sin memoria para los datos del reinicio", NULL);
+            return false;
+        }
+        vm_wr32(vm, slot, va);
+    }
     vm_read(vm, x->entry, r->entry_bytes, sizeof(r->entry_bytes));
     r->ram_used_kb = vm->pages_used * (VM_PAGE / 1024);
     r->ok = true;

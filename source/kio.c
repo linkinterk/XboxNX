@@ -2852,6 +2852,34 @@ void kio_set_media(Kernel *k, const XDisc *disc, const char *hdd_root)
     mkdirs(k->hdd_root);
 }
 
+bool kio_launch_path(Kernel *k, const char *path, char *dir, size_t dcap, bool *disc, char *out, size_t cap)
+{
+    char p[200];
+    snprintf(p, sizeof(p), "%s", path);
+    /* "carpeta;archivo": D: es lo de antes del ';'. Sin ';', la carpeta. */
+    char *semi = strchr(p, ';'), *cut = semi ? semi : strrchr(p, '\\');
+    if (!cut) {
+        return false;
+    }
+    snprintf(dir, dcap, "%.*s", (int)(cut - p), p);
+    *cut = '\\';
+    const char *rel;
+    int dev = device_of(p, &rel);
+    if (dev == -1) {
+        while (*rel == '\\') {
+            rel++;
+        }
+        *disc = true;
+        snprintf(out, cap, "%s", rel);
+        return *rel != 0;
+    }
+    *disc = false;
+    aio_drain(); /* lo que falte escribir de lo que se va a leer */
+    return dev >= 1 && *rel && host_path(k, dev, rel, out, cap) == 1;
+}
+
+void kio_set_d(const char *dir) { link_set("\\??\\D:", dir); }
+
 void kio_register(Kernel *k)
 {
     aio_init();

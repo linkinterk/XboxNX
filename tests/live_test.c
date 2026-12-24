@@ -87,25 +87,6 @@ int main(int argc, char **argv)
     CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves faltan") && strstr(kernel_live_hint(), "eeprom.bin (256)") && !strstr(kernel_live_hint(), "="), "la pista");
     CHECK(!system("mv build-test/sd/x.tit build-test/sd/h2nx/x.tit"), "mover");
     CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves bien"), "claves otra vez");
-    /* la actualización: la del juego de h2nx, comprobada y copiada */
-    {
-        static uint8_t u[70000];
-        char o[360];
-        for (unsigned i = 0; i < sizeof(u); i++) u[i] = (uint8_t)(i * 7 + i / 256);
-        CHECK(!system("mkdir -p build-test/sd/h2nx/game"), "game");
-        u[69999] ^= 1;
-        put("build-test/sd/h2nx/game/default.xbe", u, sizeof(u));
-        CHECK(!kernel_title_update(ROOT, 0x4D530064u, o, sizeof(o)), "aceptó otro ejecutable");
-        u[69999] ^= 1;
-        put("build-test/sd/h2nx/game/default.xbe", u, sizeof(u));
-        put("build-test/sd/XboxNX/actualizacion_4D530064.xbe", u, 500); /* una cortada de antes */
-        CHECK(!kernel_title_update(ROOT, 0x4D530001u, o, sizeof(o)), "la dio a otro juego");
-        for (int i = 0; i < 2; i++) { /* la segunda, ya sin h2nx */
-            CHECK(kernel_title_update(ROOT, 0x4D530064u, o, sizeof(o)) && strstr(o, "XboxNX/actualizacion_4D530064.xbe"), "la actualización");
-            CHECK(!system("cmp build-test/sd/XboxNX/actualizacion_4D530064.xbe build-test/sd/h2nx/game/default.xbe || ! test -e build-test/sd/h2nx/game"), "la copia");
-            CHECK(!system("rm -rf build-test/sd/h2nx/game && ! ls build-test/sd/XboxNX/*.tmp 2>/dev/null"), "sobró algo");
-        }
-    }
     /* sin h2nx todo sigue: quedó copiado, igual byte a byte */
     CHECK(!system("rm -rf build-test/sd/h2nx build-test/sd/XboxNX/hdd_live && cmp build-test/sd/XboxNX/eeprom_live.bin "
                   "build-test/eeprom_consola.bin && ! ls build-test/sd/XboxNX/*.tmp 2>/dev/null"), "la copia de la EEPROM");

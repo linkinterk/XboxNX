@@ -18,6 +18,8 @@ int net_mode(void);
 /* Un juego arranca (hw_init) o termina. dir: donde va red.txt ("" ninguno). */
 void net_set_log(const char *path);
 void net_attach(struct Kernel *k);
+/* v0.20.4: el próximo net_attach sigue el mismo red.txt (el juego se reinició solo) */
+void net_log_keep(void);
 void net_detach(void);
 void net_exit(void);
 bool net_on(void); /* con un juego en marcha y la red encendida */

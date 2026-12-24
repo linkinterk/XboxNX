@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.4
+
+- **Los juegos ya pueden pasar a otro ejecutable**, como en un Xbox (`XLaunchNewImage`). Antes, al elegir «Obtener la actualización» en Halo 2, el juego se quedaba pegado: quería reiniciarse en su `update.xbe`. Ahora lo abre desde tu disco y, cuando la actualización queda instalada, arranca la versión nueva desde el disco duro.
+- La actualización la baja cada jugador de Insignia con su propio disco original. XboxNX no trae archivos de Microsoft, no cambia la imagen del disco y ya no toma la 1.5 de h2nx.
+- `reinicios.txt` anota a qué ejecutable pasa el juego.
+
 ## 0.20.3
 
 - Insignia pide Halo 2 actualizado a la versión 1.5. Con la red en modo Insignia, XboxNX usa el ejecutable 1.5 que ya trae tu copia de h2nx (`switch/h2nx/game/default.xbe`): lo comprueba, lo copia a su carpeta y no cambia nada en h2nx ni en la imagen del disco. Sin Insignia se sigue usando el del disco.

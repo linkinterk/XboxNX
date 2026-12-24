@@ -28,8 +28,10 @@ typedef struct Game {
     uint16_t max_ordinal;     /* el ordinal más alto que pide */
     unsigned nroot;
     GameRootEntry root[GAME_MAX_ROOT];
-    /* v0.20.3: el default.xbe de una actualización, en vez del del disco
-     * (que sigue siendo D:); lo del disco queda en base_* */
+    /* v0.20.4: el juego puede pasar a otro ejecutable (XLaunchNewImage): otro
+     * del disco, o uno del disco duro (upd: en upd_file). Lo de default.xbe
+     * queda en base_*. */
+    bool other;
     bool upd;
     XDisc upd_file;
     XDiscFile base_file;
@@ -43,8 +45,9 @@ bool game_open(Game *g, const char *path);
 void game_close(Game *g);
 /* De dónde se lee el ejecutable (xbe_file). */
 const XDisc *game_xbe_src(const Game *g);
-/* Cambia el ejecutable por el del archivo; debe ser del mismo juego. NULL: el del disco. */
-bool game_use_update(Game *g, const char *path);
+/* El ejecutable que sigue: uno del disco (name) o un archivo de la SD (host);
+ * los dos NULL: default.xbe del disco. Si no sirve, queda default.xbe. */
+bool game_use_xbe(Game *g, const char *name, const char *host);
 
 /* Versión del XDK con la que se compiló (de XAPILIB), o 0. */
 unsigned game_xdk_build(const Game *g);

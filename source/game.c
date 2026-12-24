@@ -111,34 +111,41 @@ static int read_xbe(const XDisc *d, const XDiscFile *xf, XbeInfo *x, char *err, 
 
 const XDisc *game_xbe_src(const Game *g) { return g->upd ? &g->upd_file : &g->disc; }
 
-bool game_use_update(Game *g, const char *path)
+bool game_use_xbe(Game *g, const char *name, const char *host)
 {
-    if (g->upd) {
-        xdisc_close(&g->upd_file);
+    if (g->other) {
+        if (g->upd) {
+            xdisc_close(&g->upd_file);
+        }
         g->xbe_file = g->base_file;
         g->xbe = g->base_xbe;
-        g->upd = false;
+        g->other = g->upd = false;
     }
-    if (!path || g->xbe_rc != XBE_OK) {
-        return !path;
+    if (g->xbe_rc != XBE_OK || (!name && !host)) {
+        return g->xbe_rc == XBE_OK;
     }
     static XbeInfo x;
     XDisc d;
     XDiscFile f;
     char err[128];
-    if (!xdisc_open_file(&d, path, &f)) {
+    if (host ? !xdisc_open_file(&d, host, &f) : !xdisc_find(&g->disc, name, &f) || (f.attr & 0x10)) {
         return false;
     }
-    if (read_xbe(&d, &f, &x, err, sizeof(err)) != XBE_OK || x.title_id != g->xbe.title_id) {
-        xdisc_close(&d);
+    if (read_xbe(host ? &d : &g->disc, &f, &x, err, sizeof(err)) != XBE_OK) {
+        if (host) {
+            xdisc_close(&d);
+        }
         return false;
     }
     g->base_file = g->xbe_file;
     g->base_xbe = g->xbe;
-    g->upd_file = d;
+    if (host) {
+        g->upd_file = d;
+        g->upd = true;
+    }
     g->xbe_file = f;
     g->xbe = x;
-    g->upd = true;
+    g->other = true;
     return true;
 }
 

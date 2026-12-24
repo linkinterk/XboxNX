@@ -136,6 +136,10 @@ static void read_launch(Runner *r)
         return;
     }
     r->has_launch = true;
+    if (!vm_read(r->cpu.vm, page, r->launch_page, VM_PAGE)) {
+        r->has_launch = false;
+        return;
+    }
     r->launch_type = vm_rd32(r->cpu.vm, page);
     r->launch_title = vm_rd32(r->cpu.vm, page + 4);
     unsigned i = 0;
@@ -397,9 +401,10 @@ static void kernel_call(Runner *r)
     if (ord == 49) { /* HalReturnToFirmware */
         rec->real = true;
         read_launch(r);
-        if (r->has_launch && (strstr(r->launch_path, "dash.xbe") || strstr(r->launch_path, "dashupdate"))) {
-            finish(r, RUN_SYSTEM_STOP, "El juego quiso abrir el menú del Xbox para actualizarse o por la cuenta%s (%u)", "",
-                   vm_rd32(c->vm, esp + 4));
+        uint32_t how = vm_rd32(c->vm, esp + 4);
+        if (r->has_launch && r->launch_path[0] && (how == 1 || how == 2)) { /* HalRebootRoutine, HalQuickRebootRoutine */
+            r->relaunch = true;
+            finish(r, RUN_SYSTEM_STOP, "El juego pasa a otro ejecutable%s (%u)", "", how);
             return;
         }
         finish(r, RUN_SYSTEM_STOP, "El juego pidió volver al menú del Xbox (HalReturnToFirmware%s %u)", "",

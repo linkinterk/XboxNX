@@ -88,7 +88,7 @@ inventa ni la reparte. Estos archivos van en `sd:/switch/XboxNX/`:
 Si ya usas h2nx en línea en la misma SD, XboxNX los copia de ahí la primera vez, con
 tus perfiles de Halo 2. En la carpeta de h2nx solo lee.
 
-- **Halo 2 tiene que ser la versión 1.5.** Insignia la exige. XboxNX la toma de tu copia de h2nx (`switch/h2nx/game/default.xbe`), la comprueba y la guarda como `actualizacion_4D530064.xbe`. Solo se usa en modo Insignia. El arreglo del tranvía de la campaña es para la versión del disco: para la campaña, juega sin Insignia.
+- **Halo 2 tiene que ser la versión 1.5.** Insignia la exige y la reparte: al iniciar sesión, elige «Obtener la actualización». Se usa tu disco original, sin cambios, y la actualización queda en `hdd_live/Partition1/TDATA/4d530064/$u`. *Experimental.* El arreglo del tranvía de la campaña es para la versión del disco: para la campaña, juega sin Insignia.
 - **Tus partidas de siempre no se tocan.** Insignia usa su propio disco (`hdd_live`), porque esas claves cambian la firma de las partidas.
 - Sin una EEPROM válida, nada sale a Internet.
 - **No compartas esos tres archivos ni los volcados** (`volcados/`): identifican tu consola y tu cuenta.

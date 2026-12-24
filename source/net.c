@@ -136,7 +136,8 @@ static uint32_t now_ms(void)
  * SD: lo escribe el hilo de la red (log_flush). */
 static char g_logb[8192];
 static size_t g_logn;
-static bool g_log_new;
+static bool g_log_new, g_log_keep;
+void net_log_keep(void) { g_log_keep = true; }
 static pthread_mutex_t g_logm = PTHREAD_MUTEX_INITIALIZER;
 static void __attribute__((format(printf, 1, 2))) nlog(const char *fmt, ...)
 {
@@ -1564,6 +1565,8 @@ void net_attach(Kernel *k)
 {
     net_detach();
     nic_reset();
+    bool keep = g_log_keep;
+    g_log_keep = false;
     N.mode = N.want;
     if (N.mode == NET_OFF) {
         return;
@@ -1571,7 +1574,7 @@ void net_attach(Kernel *k)
     N.lines = N.sent = N.got = N.links = N.inet_out = N.inet_in = N.npeer = 0;
     N.state = 0;
     N.quit = false;
-    g_log_new = true;
+    g_log_new = !keep;
     g_nseen = 0;
     g_cip = 0;
     for (int i = 0; i < MAX_UDP; i++) {

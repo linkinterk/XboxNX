@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.3"
+#define APP_VER   "0.20.4"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -277,6 +277,69 @@ static void start_run(void)
     g_ui.screen = UI_RUN;
 }
 
+/* ---- v0.20.4: XLaunchNewImage ----
+ * El juego puede pasar a otro ejecutable: deja una página (la ruta y sus
+ * datos) y reinicia el Xbox. Así Halo 2 abre su update.xbe para bajar la
+ * actualización de Xbox Live, y luego la versión 1.5 ya instalada en el disco
+ * duro, con el juego todavía en D:. */
+static uint8_t g_next_page[VM_PAGE];
+static char g_next_path[200];
+static bool g_next;
+
+static void relaunch(void)
+{
+    static u64 first;
+    static int n;
+    u64 now = armTicksToNs(armGetSystemTick());
+    if (!n || now - first > 60000000000ull) {
+        first = now;
+        n = 0;
+    }
+    g_run.relaunch = false;
+    FILE *f = fopen("sdmc:/switch/XboxNX/reinicios.txt", "a");
+    if (f) {
+        fprintf(f, "v%s: %08X pide abrir \"%s\" (tipo %u)%s\n", APP_VER, (unsigned)g_run.launch_title, g_run.launch_path,
+                (unsigned)g_run.launch_type, n >= 8 ? ": demasiados seguidos, se deja" : "");
+        fclose(f);
+    }
+    if (++n > 8) {
+        return;
+    }
+    memcpy(g_next_page, g_run.launch_page, sizeof(g_next_page));
+    snprintf(g_next_path, sizeof(g_next_path), "%s", g_run.launch_path);
+    g_next = true;
+    net_log_keep();
+    bool screen = g_ui.run_screen;
+    start_run();
+    if (g_load.ok) {
+        g_ui.run_screen = screen;
+        snprintf(g_ui.toast, sizeof(g_ui.toast), "El juego abrió %.80s", strrchr(g_next_path, '\\') ? strrchr(g_next_path, '\\') + 1 : g_next_path);
+    }
+}
+
+/* Con el kernel nuevo listo: el ejecutable, D: y la página. true si no está. */
+static bool relaunch_apply(void)
+{
+    if (!g_next) {
+        return false;
+    }
+    g_next = false;
+    char dir[200], file[400];
+    bool disc;
+    bool ok = kio_launch_path(&g_kernel, g_next_path, dir, sizeof(dir), &disc, file, sizeof(file)) &&
+              game_use_xbe(&g_game, disc ? file : NULL, disc ? NULL : file);
+    snprintf(g_kernel.boot_path, sizeof(g_kernel.boot_path), "%s", g_next_path);
+    char *semi = strchr(g_kernel.boot_path, ';');
+    if (semi) {
+        *semi = '\\';
+    }
+    if (ok) {
+        kio_set_d(dir);
+        g_kernel.boot_page = g_next_page;
+    }
+    return !ok;
+}
+
 /* Etapa 2a: memoria del Xbox limpia, kernel y el juego cargado. */
 #define HDD_ROOT "sdmc:/switch/XboxNX/hdd"
 static void load_into_memory(void)
@@ -301,13 +364,10 @@ static void load_into_memory(void)
          * consola cambian la firma de las partidas, y las tuyas no se tocan */
         bool live = net_mode() == NET_LIVE && kernel_live_ready(HDD_ROOT);
         kio_set_media(&g_kernel, &g_game.disc, live ? HDD_ROOT "_live" : HDD_ROOT);
-        /* v0.20.3: Insignia pide el juego actualizado (Halo 2: 1.5); sin
-         * conexión sigue el del disco */
-        char upd[360];
-        game_use_update(&g_game, NULL);
-        if (live && kernel_title_update(HDD_ROOT, g_game.xbe.title_id, upd, sizeof(upd))) {
-            game_use_update(&g_game, upd);
-        }
+        game_use_xbe(&g_game, NULL, NULL);
+        if (relaunch_apply()) {
+            snprintf(g_load.error, sizeof(g_load.error), "El juego pidió abrir %.90s, y no está", g_kernel.boot_path);
+        } else
         if (loader_load(&g_vm, &g_kernel, &g_game, &g_load)) {
             net_set_log("sdmc:/switch/XboxNX/red.txt");
             net_attach(&g_kernel);
@@ -1572,6 +1632,9 @@ int main(int argc, char **argv)
                 u64 budget = g_ui.run_screen ? 60000000ull : 150000000ull;
                 u64 spent = run_guarded(budget);
                 g_run.ns += spent;
+                if (g_run.relaunch) {
+                    relaunch();
+                }
                 int cs = hw_capture_state();
                 if (cs != g_cap_seen) {
                     g_cap_seen = cs;
