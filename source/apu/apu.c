@@ -299,10 +299,10 @@ void apu_write(Kernel *k, uint32_t off, int size, uint32_t v)
     route(&off, &rd, &wr);
     wr(d, off, v, 4);
     g_stats.writes++;
+    /* v0.22.12: sin despertar al hilo de los cuadros. Solo le importa la hora
+     * (apu_tick ya le avisa); con cada escritura de DirectSound despertaba,
+     * no tenía nada que hacer y se volvía a dormir, con el candado de paso. */
     pthread_mutex_unlock(&g_mx);
-    if (g_sleeping) {
-        pthread_cond_signal(&g_cv); /* quizá los cuadros siguen ahora */
-    }
 }
 
 /* ---- cuadros ---- */

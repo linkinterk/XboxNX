@@ -204,6 +204,9 @@ static struct {
     int kick;           /* hay trabajo nuevo (PUT, ISR, flip) */
     int busy;           /* recorriendo el push buffer */
     int hold;           /* el juego necesita que no corra (volcado, reinicio) */
+    int sleep;          /* v0.22.12: el hilo duerme en more (hay que despertarlo) */
+    int idle_w;         /* cuántos esperan en idle (con m) */
+    uint64_t wakes;     /* veces que hubo que despertarlo */
     bool quit;
     PfMutex m;
     PfCond more, idle;
@@ -218,19 +221,54 @@ static struct {
 static void pb_run_(Kernel *k);
 static uint64_t pf_now(void) { return prof_now_ns(); }
 
+/* v0.22.12: esperar en idle, contándose (el hilo solo avisa si hay alguien) */
+static void pf_wait_idle(void)
+{
+    PF.idle_w++;
+    pfc_wait(&PF.idle, &PF.m);
+    PF.idle_w--;
+}
+
+/* v0.22.12: el juego avisa en cada dibujo (~600 por cuadro) y el hilo termina
+ * antes del siguiente: dormirse y despertar cada vez costaba al juego del 14
+ * al 19% de su tiempo. Se queda atento un momento antes de dormir. */
+#define PF_SPIN_NS 200000u
+static void pf_spin(void)
+{
+    uint64_t t0 = pf_now();
+    do {
+        for (int i = 0; i < 24; i++) {
+            if (__atomic_load_n(&PF.kick, __ATOMIC_ACQUIRE) || __atomic_load_n(&PF.hold, __ATOMIC_RELAXED) ||
+                __atomic_load_n(&PF.quit, __ATOMIC_RELAXED)) {
+                return;
+            }
+#if defined(__aarch64__)
+            __asm__ volatile("yield");
+#endif
+        }
+    } while (pf_now() - t0 < PF_SPIN_NS);
+}
+
 static void pf_loop(void)
 {
     pf_lock(&PF.m);
     for (;;) {
-        while ((!PF.kick || PF.hold || !PF.k) && !PF.quit) {
-            pfc_wait(&PF.more, &PF.m);
+        while ((!__atomic_load_n(&PF.kick, __ATOMIC_SEQ_CST) || PF.hold || !PF.k) && !PF.quit) {
+            /* primero sleep y luego mirar kick otra vez; pb_kick al revés: uno de los dos ve al otro */
+            __atomic_store_n(&PF.sleep, 1, __ATOMIC_SEQ_CST);
+            if (!__atomic_load_n(&PF.kick, __ATOMIC_SEQ_CST) || PF.hold || !PF.k) {
+                pfc_wait(&PF.more, &PF.m);
+            }
+            __atomic_store_n(&PF.sleep, 0, __ATOMIC_SEQ_CST);
         }
         if (PF.quit) {
             break;
         }
-        PF.kick = 0;
         Kernel *k = PF.k;
+        /* busy antes de quitar kick (hw_pfifo_busy mira los dos sin candado);
+         * el intercambio hace visible el PUT que se escribió antes del aviso */
         __atomic_store_n(&PF.busy, 1, __ATOMIC_SEQ_CST);
+        __atomic_exchange_n(&PF.kick, 0, __ATOMIC_SEQ_CST);
         pf_unlock(&PF.m);
         uint64_t t0 = pf_now();
         pb_run_(k);
@@ -238,7 +276,12 @@ static void pf_loop(void)
         PF.runs++;
         pf_lock(&PF.m);
         __atomic_store_n(&PF.busy, 0, __ATOMIC_SEQ_CST);
-        pfc_all(&PF.idle);
+        if (PF.idle_w) {
+            pfc_all(&PF.idle);
+        }
+        pf_unlock(&PF.m);
+        pf_spin();
+        pf_lock(&PF.m);
     }
     pf_unlock(&PF.m);
 }
@@ -282,10 +325,13 @@ static void pb_kick(Kernel *k)
         pb_run(k);
         return;
     }
-    pf_lock(&PF.m);
-    PF.kick = 1;
-    pfc_all(&PF.more);
-    pf_unlock(&PF.m);
+    __atomic_store_n(&PF.kick, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&PF.sleep, __ATOMIC_SEQ_CST)) { /* solo si duerme (v0.22.12) */
+        pf_lock(&PF.m);
+        PF.wakes++;
+        pfc_all(&PF.more);
+        pf_unlock(&PF.m);
+    }
 }
 
 void hw_pfifo_hold(bool on)
@@ -297,11 +343,11 @@ void hw_pfifo_hold(bool on)
     if (on) {
         /* primero lo pendiente (para que lo que el juego ya pidió esté hecho) */
         while (!PF.hold && PF.k && (__atomic_load_n(&PF.busy, __ATOMIC_SEQ_CST) || PF.kick)) {
-            pfc_wait(&PF.idle, &PF.m);
+            pf_wait_idle();
         }
         PF.hold++;
         while (__atomic_load_n(&PF.busy, __ATOMIC_SEQ_CST)) {
-            pfc_wait(&PF.idle, &PF.m);
+            pf_wait_idle();
         }
     } else if (PF.hold > 0) {
         PF.hold--;
@@ -352,6 +398,8 @@ bool hw_pfifo_busy(void)
     return pf_on() && (__atomic_load_n(&PF.busy, __ATOMIC_SEQ_CST) || __atomic_load_n(&PF.kick, __ATOMIC_SEQ_CST));
 }
 
+uint64_t hw_pfifo_wakes(void) { return PF.wakes; }
+
 uint64_t hw_pfifo_wait(uint64_t max_ns)
 {
     if (!hw_pfifo_busy()) {
@@ -360,7 +408,9 @@ uint64_t hw_pfifo_wait(uint64_t max_ns)
     uint64_t t0 = pf_now();
     pf_lock(&PF.m);
     if (PF.busy || PF.kick) {
+        PF.idle_w++;
         pfc_wait_ns(&PF.idle, &PF.m, max_ns);
+        PF.idle_w--;
     }
     pf_unlock(&PF.m);
     uint64_t dt = pf_now() - t0;
