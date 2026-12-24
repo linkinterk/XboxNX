@@ -36,7 +36,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.0"
+#define APP_VER   "0.21.0"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -894,6 +894,12 @@ static void menu_build(int act)
         r = menu_add("Pantalla directa", fv, false);
         if (HIT && fv) opt_file_set("vulkan_directo.txt", fd = !fd);
         MENU_VAL(r, "%s%s", fd ? "sí" : "no", fd != dr && fv ? " (al reabrir XboxNX)" : "");
+        static int sv0 = -1; /* v0.21.0: como estaba al abrir (gpu_vk.c lo lee ahí) */
+        bool sv = opt_file("sin_vertices_gpu.txt");
+        if (sv0 < 0) sv0 = sv;
+        r = menu_add("Vértices en la gráfica", fv, false);
+        if (HIT && fv) opt_file_set("sin_vertices_gpu.txt", sv = !sv);
+        MENU_VAL(r, "%s%s", sv ? "no" : "sí", (int)sv != sv0 && fv ? " (al reabrir XboxNX)" : "");
 #else
         (void)vk;
         MENU_VAL(menu_add("Vulkan", false, false), "solo en XboxNX_vulkan.nro");

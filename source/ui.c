@@ -1057,6 +1057,13 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 }
             }
         }
+        if (gpu_vulkan()) { /* v0.21.0 */
+            static unsigned p_vsd, p_vsw, p_vdr;
+            unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);
+            p_vsd = gs->vs_draws, p_vsw = gs->vs_wait, p_vdr = gs->draws;
+            fprintf(f, "Vulkan · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir)\n",
+                    a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad);
+        }
         fclose(f);
     }
     fps_sum = spd_sum = 0, n = 0, fps_min = 1e9;

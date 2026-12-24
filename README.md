@@ -109,3 +109,19 @@ propia, no los publiques.
 llegó el juego, además de las funciones del kernel que le faltaron.
 
 Pruebas: `tests/mkeeprom.py` con `kernel_test`, y `tests/vk_direct_test.c` (a mano).
+
+## v0.21.0 — los vértices en la gráfica con Vulkan
+
+Hasta ahora, con Vulkan, la CPU transformaba cada vértice. Ahora cada vertex
+program del juego se pasa a SPIR-V en la consola (`source/vsh_spv.c`) y lo corre
+la gráfica. Mientras un programa nuevo se compila, ese dibujo lo hace la CPU: se
+ve igual y el juego no se detiene. Los programas quedan en
+`sdmc:/switch/XboxNX/vk_programas.bin` y sus pipelines se preparan al abrir, así
+que la segunda vez que se juega hay menos espera.
+
+Viene encendido con `vulkan_render.txt`. Si algo se ve mal: menú, Pantalla,
+"Vértices en la gráfica" en "no" (o crear `sin_vertices_gpu.txt`) y reabrir.
+
+Pruebas (a mano, con lavapipe): `tests/vk_vsh_test.c`, programas al azar contra
+el emulador de la CPU, y `tests/vk_e2e_test.c`, de los métodos del NV2A a la
+imagen.

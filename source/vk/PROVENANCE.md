@@ -24,7 +24,9 @@ uniform block), not copied.
 ## En XboxNX
 
 `vkr.c`, `vkr.h`, `vkr_thread.h` vienen de h2nx (`nx/vk/`, dukeflywalker/h2nx,
-GPL-3.0), copiados el 2026-12-19; el único cambio es `#include "log_vkr.h"`.
-Los `*_spv.h`, `spec_frag_gen.h`, `pipe_list_gen.h` y `vsh_progs_gen.h` son
+GPL-3.0), copiados el 2026-12-19; los cambios de XboxNX en `vkr.c` van marcados con "XboxNX".
+Los `*_spv.h`, `spec_frag_gen.h`, y `pipe_list_gen.h` son
 los que genera su CMakeLists.txt (glslc sobre sus `shaders/`), sin programas
-de vértices de ningún juego (`VSH_PROGS_N 0`). `../gpu_vk.c` es de XboxNX.
+de vértices de ningún juego: desde v0.21.0 `../vsh_spv.c` los hace en la consola
+sobre `shaders/xnx_vsh.vert` (`vsh_spv_tpl.h`, de `tools/gen_vsh_spv.py`), que
+sigue la salida de `xbox_vsh.vert` de h2nx. `../gpu_vk.c` es de XboxNX.

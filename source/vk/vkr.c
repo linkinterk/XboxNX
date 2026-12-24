@@ -25,7 +25,22 @@ extern uint32_t nwindowGetDimensions(struct NWindow *nw, uint32_t *width, uint32
 #include "xbox_frag_tags_spv.h"
 #include "xbox_frag_wdepth_tags_spv.h"
 #include "xbox_vsh_vert_spv.h"
-#include "vsh_progs_gen.h"              /* k_vsh_progs, VSH_PROGS_N: the compiled vertex programs */
+/* XboxNX v0.21.0: en vez de la tabla fija de h2nx (vsh_progs_gen.h), los
+ * programas del juego se registran mientras corre (vkr_vsh_register), cada uno
+ * con su SPIR-V (vsh_spv.c). El índice no cambia; s_dyn_n se publica después
+ * de llenar la entrada, porque los hilos que compilan la leen. */
+#define VSH_DYN_MAX 1024
+static struct { uint32_t hash, consts; } s_dyn[VSH_DYN_MAX];
+static int s_dyn_n;
+static int dyn_n(void) { return __atomic_load_n(&s_dyn_n, __ATOMIC_ACQUIRE); }
+static int dyn_find(uint32_t hash)
+{
+    int i, n = dyn_n();
+    for (i = 0; i < n; i++)
+        if (s_dyn[i].hash == hash)
+            return i;
+    return -1;
+}
 #include "pipe_list_gen.h"              /* k_pipe_list, PIPE_LIST_N: pipelines known when this was built */
 #include "spec_frag_gen.h"             /* k_spec_frag: their pixel shaders, specialized at build time */
 #include "crt_vert_spv.h"
@@ -260,10 +275,8 @@ struct VkrContext {
     VkShaderModule vs, fs, fs_wdepth, vs_vsh;  /* fs_wdepth: W-buffered draws */
     /* The game's vertex programs compiled one by one (vsh_progs_gen.h):
      * modules made on first use; RECOMP_VSH_COMPILED=0 keeps the interpreter. */
-    VkShaderModule vs_prog[VSH_PROGS_N + 1];
-    VkShaderModule vs_vsh_open, vs_prog_open[VSH_PROGS_N + 1];  /* h2nx: without the near plane (near_open) */
-    int vs_prog_on, vs_prog_last;
-    uint32_t vs_prog_last_hash;
+    VkShaderModule vs_prog[VSH_DYN_MAX];
+    VkShaderModule vs_vsh_open;     /* h2nx: without the near plane (near_open) */
     uint64_t vs_prog_draws, vs_interp_draws;
     int vc_on;                      /* RECOMP_VKR_VCACHE: vertex spans kept between frames */
     uint64_t vc_hits, vc_copies, vc_saved, vc_copied, vc_checked;   /* per report: spans, bytes */
@@ -805,8 +818,8 @@ static void mf_note(const uint32_t *key)
         return;
     memcpy(r + 1, key, PCACHE_KEY_WORDS * sizeof *key);
     r[0] = 0;
-    if (key[5] >= 2 && key[5] - 2 < (uint32_t)VSH_PROGS_N) {
-        r[0] = k_vsh_progs[key[5] - 2].hash;
+    if (key[5] >= 2 && key[5] - 2 < (uint32_t)dyn_n()) {
+        r[0] = s_dyn[key[5] - 2].hash;
         r[1 + 5] = 2;
     }
     pthread_mutex_lock(&s_mf_lock);
@@ -824,8 +837,8 @@ static int mf_listed(const uint32_t *key)
     int found = 0;
     memcpy(r + 1, key, PCACHE_KEY_WORDS * sizeof *key);
     r[0] = 0;
-    if (key[5] >= 2 && key[5] - 2 < (uint32_t)VSH_PROGS_N) {
-        r[0] = k_vsh_progs[key[5] - 2].hash;
+    if (key[5] >= 2 && key[5] - 2 < (uint32_t)dyn_n()) {
+        r[0] = s_dyn[key[5] - 2].hash;
         r[1 + 5] = 2;
     }
     pthread_mutex_lock(&s_mf_lock);
@@ -845,11 +858,9 @@ static void mf_key(const VkrContext *c, const uint32_t *r, uint32_t *key)
 {
     memcpy(key, r + 1, PCACHE_KEY_WORDS * sizeof *key);
     if (key[5] >= 2) {
-        int i;
-        for (i = 0; i < VSH_PROGS_N; i++)
-            if (k_vsh_progs[i].hash == r[0])
-                break;
-        key[5] = i < VSH_PROGS_N && c->vs_prog_on > 0 && c->vs_prog[i] ? 2u + (uint32_t)i : 1u;
+        int i = dyn_find(r[0]);
+        (void)c;
+        key[5] = i >= 0 ? 2u + (uint32_t)i : 1u;
     }
 }
 
@@ -1518,7 +1529,6 @@ static int make_layout(VkrContext *c)
          * interprets the combiners (spec_words) */
         const char *e = getenv("RECOMP_VKR_SPEC");
         c->spec = !(e && *e == '0');
-        c->vs_prog_on = -1;             /* vsh_prog_index reads RECOMP_VSH_COMPILED */
         /* RECOMP_VKR_SPEC_SYNC=1: compile them on the spot (the draw waits) */
         c->spec_sync = getenv("RECOMP_VKR_SPEC_SYNC") != NULL;
     }
@@ -1830,7 +1840,7 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
     if (gpu_vsh >= 2)                   /* a compiled program (get_pipeline) */
         stg[0].module = c->vs_prog[gpu_vsh - 2];
     if ((key[7] & 128u) && gpu_vsh)     /* h2nx: no near plane (get_pipeline) */
-        stg[0].module = gpu_vsh >= 2 ? c->vs_prog_open[gpu_vsh - 2] : c->vs_vsh_open;
+        stg[0].module = gpu_vsh >= 2 ? c->vs_prog[gpu_vsh - 2] : c->vs_vsh_open;
     if (key[7] & 64u)                   /* h2nx: a signed bump texture (get_pipeline) */
         stg[1].module = c->fs_sbump[w_buffer];
     if (key[7] & 16u)
@@ -2063,6 +2073,8 @@ static void warm_work(VkrContext *c, uint32_t n)
         memcpy(r, s_mf[i], sizeof r);
         pthread_mutex_unlock(&s_mf_lock);
         mf_key(c, r, key);
+        if (key[5] == 1)                /* XboxNX: un programa que no está: el intérprete no se usa */
+            continue;
         {
             /* Run 89, an empty cache on the console: all 908 came back as "in the cache" at 40 ms each
              * and nothing was written. NVK compiles there whatever the flag says, so one that took as long
@@ -2177,32 +2189,14 @@ static void *pcache_warm(void *arg)
 /* At the first pipeline: everything a pipeline needs exists by then. The
  * compiled vertex programs' modules are made here, once, so the warm-up
  * thread never makes one (vsh_prog_index makes them as draws need them). */
-static int vsh_prog_index(VkrContext *c, uint32_t hash);
-
-/* Compiled vertex program i's modules: as it is, and without the near plane. */
-static int prog_modules(VkrContext *c, int i)
-{
-    if (!c->vs_prog_open[i])
-        c->vs_prog_open[i] = shader(c, k_vsh_progs[i].open, k_vsh_progs[i].open_len);
-    if (c->vs_prog_open[i] && !c->vs_prog[i])
-        c->vs_prog[i] = shader(c, k_vsh_progs[i].spv, k_vsh_progs[i].len);
-    return c->vs_prog[i] != VK_NULL_HANDLE;
-}
-
 static void warm_start(VkrContext *c)
 {
     pthread_t th;
-    int i;
     c->warm_started = 1;
     if (!s_pcache_path[0] || !s_mf_warm || !c->pcache) {
         c->warm_done = 1;
         return;
     }
-    (void)vsh_prog_index(c, 0);         /* reads RECOMP_VSH_COMPILED */
-    if (c->vs_prog_on > 0)
-        for (i = 0; i < VSH_PROGS_N; i++)
-            if (!c->vs_prog[i])
-                prog_modules(c, i);
     if (pthread_create(&th, NULL, pcache_warm, c) != 0) {
         c->warm_done = 1;
         return;
@@ -2270,39 +2264,19 @@ add:
 /* Pipeline for one blend/write-mask/combiner combination (depth state is
  * dynamic): the specialized one once it is compiled, until then (or if it
  * failed) the interpreting one. */
-/* The compiled shader of a vertex program: its index in k_vsh_progs, or -1
- * (not collected, or RECOMP_VSH_COMPILED=0): the interpreter draws it. */
-static int vsh_prog_index(VkrContext *c, uint32_t hash)
+/* XboxNX v0.21.0: un programa nuevo (hash: 0 no vale). Su índice, para
+ * vkr_draw_vsh con nins 0 y prog_hash = índice; -1: no hay lugar, o el módulo
+ * no se pudo hacer. */
+int vkr_vsh_register(VkrContext *c, uint32_t hash, const uint32_t *spv, size_t bytes, uint32_t consts)
 {
-    int i;
-    if (c->vs_prog_on < 0) {
-        const char *e = getenv("RECOMP_VSH_COMPILED");
-        c->vs_prog_on = VSH_PROGS_N > 0 && !(e && *e == '0');
-        c->vs_prog_last = -1;
-        fprintf(stderr, "[VKR] vertex programs: %d compiled%s (RECOMP_VSH_COMPILED)\n", VSH_PROGS_N,
-                c->vs_prog_on ? ", the rest interpreted" : VSH_PROGS_N ? " but not used" : ", all interpreted");
-    }
-    if (!c->vs_prog_on)
+    int i = dyn_n();
+    if (!hash || i >= VSH_DYN_MAX || dyn_find(hash) >= 0)
         return -1;
-    if (c->vs_prog_last >= 0 && c->vs_prog_last_hash == hash)
-        return c->vs_prog_last;
-    {   /* h2nx: the table is in order of the hash (tools/gen_vsh_shaders.py) */
-        int lo = 0, hi = VSH_PROGS_N;
-        while (lo < hi) {
-            int mid = (lo + hi) / 2;
-            if (k_vsh_progs[mid].hash < hash)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        i = lo;
-    }
-    if (i >= VSH_PROGS_N || k_vsh_progs[i].hash != hash)
+    if (!(c->vs_prog[i] = shader(c, (const unsigned char *)spv, bytes)))
         return -1;
-    if (!c->vs_prog[i] && !prog_modules(c, i))
-        return -1;
-    c->vs_prog_last = i;
-    c->vs_prog_last_hash = hash;
+    s_dyn[i].hash = hash;
+    s_dyn[i].consts = consts < 1 ? 1 : consts > 192 ? 192 : consts;
+    __atomic_store_n(&s_dyn_n, i + 1, __ATOMIC_RELEASE);
     return i;
 }
 
@@ -2412,7 +2386,11 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
      * program with the same fragment specialization if that one is built,
      * else the pipeline that interprets both, made on the spot. */
     if (key[5] >= 2) {
-        key[5] = 1;
+        /* XboxNX: ni el intérprete ni esperar: el que llama lo dibuja con los
+         * vértices de la CPU mientras el hilo compila (gpu_vk.c) */
+        return VK_NULL_HANDLE;
+    }
+    if (0) {
         if ((p = pipe_ready(c, key))) {
             c->pipe_kind = 0;           /* combiners specialized; vertex program interpreted */
             c->n_draw_interp--;
@@ -3317,8 +3295,9 @@ void vkr_destroy(VkrContext *c)
     vkDestroyShaderModule(c->dev, c->fs_wdepth, NULL);
     vkDestroyShaderModule(c->dev, c->vs_vsh, NULL);
     vkDestroyShaderModule(c->dev, c->vs_vsh_open, NULL);
-    for (int i = 0; i < VSH_PROGS_N; i++)
-        if (c->vs_prog_open[i]) vkDestroyShaderModule(c->dev, c->vs_prog_open[i], NULL);
+    for (int i = 0; i < dyn_n(); i++)
+        if (c->vs_prog[i]) vkDestroyShaderModule(c->dev, c->vs_prog[i], NULL);
+    s_dyn_n = 0;
     vkDestroyPipelineLayout(c->dev, c->layout, NULL);
     vkDestroyDescriptorSetLayout(c->dev, c->dsl, NULL);
     if (c->crt_pipe) vkDestroyPipeline(c->dev, c->crt_pipe, NULL);
@@ -5136,7 +5115,7 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
         memcpy(b->sq, sq, sizeof sq); b->have_sq = 1;
     }
     /* h2nx: the depth clip (SET_CLIP_MIN/MAX), xbox_vsh.vert's planes 1-2 */
-    pcz[0] = st->clip_min; pcz[1] = st->clip_max; pcz[2] = (float)st->clip_mode; pcz[3] = 0.0f;
+    pcz[0] = st->clip_min; pcz[1] = st->clip_max; pcz[2] = (float)st->clip_mode; pcz[3] = (float)st->vs_flags;
     if (!b->have_pcz || memcmp(b->pcz, pcz, sizeof pcz)) {
         vkCmdPushConstants(c->cmd, c->layout, VK_SHADER_STAGE_VERTEX_BIT, 64, 16, pcz);
         memcpy(b->pcz, pcz, sizeof pcz); b->have_pcz = 1;
@@ -5495,7 +5474,7 @@ static int draw_vsh_any(VkrContext *c, const float *in, uint32_t nverts, uint32_
                         const float (*consts)[4], uint32_t consts_gen, const uint32_t *idx, uint32_t nidx,
                         const VkrDrawState *st)
 {
-    uint32_t const_n = vsh_const_count(c, prog, nins, prog_hash);
+    uint32_t const_n = nins ? vsh_const_count(c, prog, nins, prog_hash) : 1;
     uint32_t vb, ib, ub, end, po, co, ho = 0;
     uint32_t hdr_abs[100], vdst[16], vrel[16], vkept = 0;   /* raw: see the layout below */
     /* raw: 8 spare bytes, the shader reads whole words past an odd end */
@@ -5505,9 +5484,10 @@ static int draw_vsh_any(VkrContext *c, const float *in, uint32_t nverts, uint32_
     int fresh;
 
     {
-        int vi = vsh_prog_index(c, prog_hash);
+        int vi = nins ? -1 : (int)prog_hash;    /* XboxNX: nins 0, un programa de vkr_vsh_register */
+        if (vi >= 0) const_n = s_dyn[vi].consts;
         pipe = get_pipeline(c, st, vi >= 0 ? 2 + vi : 1);
-        if (vi >= 0) c->vs_prog_draws++; else c->vs_interp_draws++;
+        if (vi >= 0 && pipe) c->vs_prog_draws++; else c->vs_interp_draws++;
     }
     if (!pipe) return 0;
     if (light_waits(c, st, nidx))

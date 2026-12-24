@@ -12,6 +12,10 @@ bool gvk_wanted(void);
 bool gvk_init(GpuStats *st);
 void gvk_set_ram(uint8_t *ram, uint32_t size);
 bool gvk_draw(const GpuDraw *d);
+/* v0.21.0: los vertex programs en la GPU (como impl_vs_state/prepare de gpu.c;
+ * src: las palabras del programa en hexadecimal) */
+int gvk_vs_state(uint64_t key);
+bool gvk_vs_prepare(uint64_t key, const char *src);
 bool gvk_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1, int y1, uint32_t argb, unsigned mask);
 bool gvk_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
                     unsigned flags);

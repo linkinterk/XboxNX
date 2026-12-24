@@ -2057,10 +2057,11 @@ static void pre_step(void)
 
 static int impl_vs_state(uint64_t key)
 {
+#if defined(XBOXNX_VULKAN)
     if (g_vk) {
-        (void)key;
-        return 2; /* etapa 1 de Vulkan: la CPU transforma */
+        return gvk_vs_state(key);
     }
+#endif
     if (!G.on) {
         return 2;
     }
@@ -2070,10 +2071,15 @@ static int impl_vs_state(uint64_t key)
 
 static bool impl_vs_prepare(uint64_t key, const char *src)
 {
+#if defined(XBOXNX_VULKAN)
     if (g_vk) {
-        (void)key, (void)src;
-        return false;
+        bool ok = gvk_vs_prepare(key, src);
+        if (src || ok) {
+            vt_set(key, ok ? 2 : 3);
+        }
+        return ok;
     }
+#endif
     if (!G.on) {
         return false;
     }

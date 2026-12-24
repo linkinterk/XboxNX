@@ -43,6 +43,7 @@ typedef struct {
      * clip_mode 0 none, 1 in clip w (the title w-buffers), 2 in screen z */
     int      clip_mode;
     float    clip_min, clip_max;
+    int      vs_flags;              /* XboxNX: xnx_vsh.vert: 1 no specular colour, 2 its alpha is 1 */
     int      near_open;             /* h2nx: ZCLAMP: nothing is cut at the near plane (vertex programs) */
     /* h2nx: polygon offset (SET_POLY_OFFSET_FILL_ENABLE, SET_POLYGON_OFFSET_SCALE_FACTOR
      * and _BIAS) as Vulkan's depth bias: zbias_units in the depth buffer's least
@@ -157,6 +158,9 @@ int vkr_draw(VkrContext *c, const VkrVertex *v, uint32_t nverts,
 /* The same with the NV2A vertex program run on the GPU: in is nverts x nin
  * float4 program inputs, prog nins x 8 words (toolkit nv2a_vsh_export),
  * consts the 192 constants (float[192][4]). */
+/* XboxNX v0.21.0: ver vkr.c. Con el índice que da, vkr_draw_vsh(..., prog NULL,
+ * nins 0, prog_hash = índice, ...); da 0 mientras su pipeline se compila. */
+int vkr_vsh_register(VkrContext *c, uint32_t hash, const uint32_t *spv, size_t bytes, uint32_t consts);
 int vkr_draw_vsh(VkrContext *c, const float *in, uint32_t nverts, uint32_t nin,
                  const uint32_t *prog, uint32_t nins, uint32_t prog_hash,
                  const float (*consts)[4], uint32_t consts_gen, const uint32_t *idx, uint32_t nidx,

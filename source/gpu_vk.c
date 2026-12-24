@@ -24,6 +24,8 @@
 #if defined(XBOXNX_VULKAN)
 
 #include "gpu_vk.h"
+#include "vsh_spv.h"
+#include "vsh_xform.h"
 #include "gfx.h"
 #include "vk/vkr.h"
 
@@ -144,6 +146,8 @@ static bool vk_option(const char *file, const char *env)
 
 bool gvk_wanted(void) { return vk_option("vulkan_render.txt", "XBOXNX_VULKAN_RENDER"); }
 
+static void vs_load(void);
+
 static void to_ram(uint32_t pa, uint32_t pitch, const uint8_t *px)
 {
     uint32_t w = vkr_width(V), h = vkr_height(V);
@@ -224,6 +228,7 @@ bool gvk_init(GpuStats *st)
         return false;
     }
     fprintf(stderr, "[VK] vkr listo\n");
+    vs_load();
     return true;
 }
 
@@ -552,17 +557,218 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
     u->stage_program = prog;
 }
 
+/* ------------------------------------------- los vertex programs (v0.21.0)
+ *
+ * Cada programa del juego se pasa a SPIR-V una vez (vsh_spv.c) y vkr hace sus
+ * pipelines en otro hilo. Mientras uno se compila, ese dibujo lo transforma la
+ * CPU aquí mismo: se ve igual y el juego no se para. Las palabras de cada
+ * programa quedan en la SD (vk_programas.bin): la próxima vez, vkr compila sus
+ * pipelines al arrancar, antes de que hagan falta. */
+typedef struct {
+    uint64_t key;
+    Nv2aVshProgram prog;
+    uint16_t mask;
+    int idx; /* el de vkr; -1: no se pudo */
+} VsProg;
+#define VS_MAX 1024
+#define VS_HASH 4096
+static VsProg s_vs[VS_MAX];
+static unsigned s_nvs;
+static uint16_t s_vsh[VS_HASH]; /* índice + 1 en s_vs */
+static bool s_vs_off;
+static float s_vsc[192 * 4];
+static uint32_t s_vsc_gen;
+#define VS_FILE_MAGIC 0x31505658u /* "XVP1" */
+
+static VsProg *vs_find(uint64_t key)
+{
+    for (unsigned i = (unsigned)(key >> 1) % VS_HASH; s_vsh[i]; i = (i + 1) % VS_HASH) {
+        if (s_vs[s_vsh[i] - 1].key == key) {
+            return &s_vs[s_vsh[i] - 1];
+        }
+    }
+    return NULL;
+}
+
+/* la misma cuenta que run_program de nv2a_sw.c */
+static uint64_t vs_key_of(const uint32_t *w, unsigned n)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned i = 0; i < n * 4; i++) {
+        h = (h ^ w[i]) * 1099511628211ull;
+    }
+    return h | 1;
+}
+
+static VsProg *vs_add(uint64_t key, const uint32_t *w, unsigned n)
+{
+    if (s_nvs >= VS_MAX) {
+        return NULL;
+    }
+    VsProg *p = &s_vs[s_nvs++];
+    memset(p, 0, sizeof *p);
+    p->key = key;
+    p->idx = -1;
+    unsigned i = (unsigned)(key >> 1) % VS_HASH;
+    while (s_vsh[i]) {
+        i = (i + 1) % VS_HASH;
+    }
+    s_vsh[i] = (uint16_t)s_nvs;
+    if (nv2a_vsh_parse_program(&p->prog, w, n) == NV2AVPR_SUCCESS) {
+        size_t len = 0;
+        unsigned consts = 0;
+        uint32_t *spv = vsh_spv(&p->prog, &len, &p->mask, &consts);
+        if (spv) {
+            p->idx = vkr_vsh_register(V, (uint32_t)(key ^ key >> 32), spv, len, consts);
+            free(spv);
+        }
+    }
+    if (p->idx >= 0) {
+        g_st->vs_progs++;
+    } else {
+        g_st->vs_bad++;
+    }
+    return p;
+}
+
+static const char *vs_file(void)
+{
+    const char *e = getenv("XBOXNX_VK_PROGRAMAS");
+    return e ? e : "sdmc:/switch/XboxNX/vk_programas.bin";
+}
+
+static void vs_load(void)
+{
+    s_vs_off = vk_option("sin_vertices_gpu.txt", "XBOXNX_SIN_VERTICES_GPU");
+    FILE *f = s_vs_off ? NULL : fopen(vs_file(), "rb");
+    if (!f) {
+        return;
+    }
+    uint32_t n, w[136 * 4];
+    bool ok = fread(&n, 4, 1, f) == 1 && n == VS_FILE_MAGIC;
+    while (ok && fread(&n, 4, 1, f) == 1) {
+        ok = n && n <= 136 && fread(w, 16, n, f) == n;
+        if (ok) {
+            uint64_t key = vs_key_of(w, n);
+            if (!vs_find(key)) {
+                vs_add(key, w, n);
+            }
+        }
+    }
+    fclose(f);
+    g_st->vs_known = s_nvs;
+    if (!ok) { /* cortado a medias: se empieza otra vez */
+        remove(vs_file());
+    }
+    fprintf(stderr, "[VK] %u vertex programs guardados\n", s_nvs);
+}
+
+static void vs_save(const uint32_t *w, uint32_t n)
+{
+    FILE *f = fopen(vs_file(), "ab");
+    if (!f) {
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    if (ftell(f) == 0) {
+        uint32_t m = VS_FILE_MAGIC;
+        fwrite(&m, 4, 1, f);
+    }
+    uint32_t rec[1 + 136 * 4];
+    rec[0] = n;
+    memcpy(rec + 1, w, (size_t)n * 16);
+    fwrite(rec, 4 + (size_t)n * 16, 1, f);
+    fclose(f);
+}
+
+int gvk_vs_state(uint64_t key)
+{
+    if (!V || s_vs_off) {
+        return 2;
+    }
+    VsProg *p = vs_find(key);
+    return !p ? 0 : p->idx >= 0 ? 1 : 2;
+}
+
+bool gvk_vs_prepare(uint64_t key, const char *src)
+{
+    if (!V || s_vs_off) {
+        return false;
+    }
+    VsProg *p = vs_find(key);
+    if (!p && src) {
+        uint32_t w[136 * 4];
+        size_t l = strlen(src);
+        if (!l || l % 32 || l > 136 * 32) {
+            return false;
+        }
+        for (size_t i = 0; i < l / 8; i++) {
+            char t[9] = {0};
+            memcpy(t, src + i * 8, 8);
+            w[i] = (uint32_t)strtoul(t, NULL, 16);
+        }
+        p = vs_add(key, w, (unsigned)(l / 32));
+        if (p && p->idx >= 0) {
+            vs_save(w, (uint32_t)(l / 32));
+        }
+    }
+    return p && p->idx >= 0;
+}
+
+static float *s_pk;
+static uint32_t s_pkn;
+
+/* El dibujo (índices en s_idx) con su programa en la GPU. 0: su pipeline no
+ * está todavía, que lo transforme la CPU (vs_cpu). */
+static int vs_draw(const GpuDraw *d, const VsProg *p, VkrDrawState *st, const float *pk, uint32_t nv, uint32_t nidx)
+{
+    if (memcmp(s_vsc, d->vs_consts, sizeof s_vsc)) {
+        memcpy(s_vsc, d->vs_consts, sizeof s_vsc);
+        s_vsc_gen++;
+    }
+    st->vs_flags = !d->spec ? 1 : d->spec_a1 ? 2 : 0;
+    uint32_t k = (uint32_t)__builtin_popcount(p->mask);
+    return vkr_draw_vsh(V, pk, nv, k ? k : 1, NULL, 0, (uint32_t)p->idx, (const float (*)[4])(const void *)s_vsc,
+                        s_vsc_gen, s_idx, nidx, st);
+}
+
+/* pk: los vértices con las entradas de mask juntas. s_tv: ya transformados. */
+static float *s_tv;
+static uint32_t s_tvn;
+
+static bool vs_cpu(const GpuDraw *d, const VsProg *p, const float *pk, uint32_t nv)
+{
+    if (!grow((void **)&s_tv, &s_tvn, nv, GPU_VERT_FLOATS * sizeof(float))) {
+        return false;
+    }
+    float in[16][4];
+    memset(in, 0, sizeof in);
+    for (uint32_t i = 0; i < nv; i++) {
+        for (unsigned m = p->mask; m; m &= m - 1) {
+            memcpy(in[__builtin_ctz(m)], pk, 16);
+            pk += 4;
+        }
+        if (!p->mask) {
+            pk += 4;
+        }
+        vsh_xform(&p->prog, (float *)(uintptr_t)d->vs_consts, (const float (*)[4])in, s_tv + (size_t)i * GPU_VERT_FLOATS);
+    }
+    return true;
+}
+
 bool gvk_draw(const GpuDraw *d)
 {
     if (!V || !g_ram || d->fmt < 4 || d->fmt > 8 || d->w <= 0 || d->h <= 0) {
         g_st->fallbacks++;
         return false;
     }
-    if (d->vs_in || d->vs_pk || !d->verts) {
+    bool vs = d->vs_in || d->vs_pk;
+    const VsProg *p = vs ? vs_find(d->vs_key) : NULL;
+    if (vs ? !p || p->idx < 0 || p->mask != d->vs_mask || !d->vs_consts : !d->verts) {
         g_st->fallbacks++;
-        return false; /* etapa 1: los vértices los transforma la CPU */
+        return false;
     }
-    if (d->prim < 1 || d->prim > 10 || !d->nverts) {
+    if (d->prim < 1 || d->prim > 10 || !(d->vs_pk ? d->vs_pk_n : d->nverts)) {
         return true;
     }
     int w = d->w, h = d->swz ? d->swz_h : d->h;
@@ -579,12 +785,65 @@ bool gvk_draw(const GpuDraw *d)
 
     VkrDrawState st;
     fill_state(&st, d);
-    uint32_t n = d->nverts;
+    /* los índices primero: el dibujo con el programa en la GPU también los usa */
+    unsigned prim = d->prim;
+    uint32_t n = vs && d->vs_pk ? d->vs_pk_n : d->nverts, topo = 0, nidx;
+    if (vs && d->vs_idx) {
+        if (prim == 8 || prim == 9) {
+            prim = 5; /* nv2a_sw ya los pasó a triángulos */
+        }
+        nidx = make_indices(prim, d->vs_nidx, &topo);
+        for (uint32_t i = 0; i < nidx; i++) {
+            s_idx[i] = d->vs_idx[s_idx[i]];
+        }
+    } else {
+        nidx = make_indices(prim, n, &topo);
+    }
+    if (!nidx) {
+        return true;
+    }
+    st.topology = topo;
+    const float *verts = d->verts;
+    if (vs) {
+        const float *pk = d->vs_pk;
+        if (!pk) { /* las 16 entradas de cada vértice: solo las que usa */
+            uint32_t k = (uint32_t)__builtin_popcount(p->mask);
+            if (!grow((void **)&s_pk, &s_pkn, n * (k ? k : 1), 16)) {
+                return false;
+            }
+            float *o = s_pk;
+            for (uint32_t i = 0; i < n; i++) {
+                const float *in = d->vs_in + (size_t)i * 64;
+                for (unsigned m = p->mask; m; m &= m - 1, o += 4) {
+                    memcpy(o, in + __builtin_ctz(m) * 4, 16);
+                }
+                o += k ? 0 : 4;
+            }
+            pk = s_pk;
+        }
+        if (d->query) {
+            vkr_zpass(V, 1);
+        }
+        int ok = vs_draw(d, p, &st, pk, n, nidx);
+        if (d->query) {
+            vkr_zpass(V, 0);
+        }
+        if (ok) {
+            g_st->draws++;
+            g_st->vs_draws++;
+            return true;
+        }
+        g_st->vs_wait++; /* su pipeline se está compilando */
+        if (!vs_cpu(d, p, pk, n)) {
+            return false;
+        }
+        verts = s_tv;
+    }
     if (!grow((void **)&s_v, &s_vn, n, sizeof(VkrVertex))) {
         return false;
     }
     for (uint32_t i = 0; i < n; i++) {
-        const float *s = d->verts + (size_t)i * GPU_VERT_FLOATS;
+        const float *s = verts + (size_t)i * GPU_VERT_FLOATS;
         VkrVertex *v = &s_v[i];
         memcpy(v->pos, s, 4 * sizeof(float));
         memcpy(v->d0, s + 4, 4 * sizeof(float));
@@ -601,11 +860,6 @@ bool gvk_draw(const GpuDraw *d)
         v->fog[1] = v->fog[2] = 0.0f;
         v->fog[3] = 1.0f;
     }
-    uint32_t topo = 0, nidx = make_indices(d->prim, n, &topo);
-    if (!nidx) {
-        return true;
-    }
-    st.topology = topo;
     if (d->query) {
         vkr_zpass(V, 1);
     }

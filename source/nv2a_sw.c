@@ -10,6 +10,7 @@
 #include "nv2a_sw.h"
 #include "prof.h"
 #include "vsh_glsl.h"
+#include "vsh_xform.h"
 
 /* lo que más tiempo gasta del emulador: con -O3 ~30% más rápido */
 #pragma GCC optimize("O3")
@@ -1592,31 +1593,7 @@ static bool prog_parse(void)
 
 static void transform(const float in[16][4], OutVert *o)
 {
-    /* el estado a mano: las constantes son las del GPU, sin copiarlas */
-    float inr[16 * 4], outr[13 * 4], tmp[12 * 4], a0[4];
-    memcpy(inr, in, sizeof(inr));
-    memset(outr, 0, sizeof(outr));
-    memset(tmp, 0, sizeof(tmp));
-    memset(a0, 0, sizeof(a0));
-    for (int r = 0; r < 13; r++) {
-        outr[r * 4 + 3] = 1.0f;
-    }
-    outr[3 * 4] = NAN; /* para saber si escribió oD0 */
-    Nv2aVshExecutionState st = {inr, outr, tmp, S.consts, a0, NULL};
-    nv2a_vsh_emu_execute(&st, &S.prog);
-    const float *outp = outr;
-    const float *out = outp;
-    memcpy(o->pos, out, sizeof(o->pos));
-    if (isnan(out[3 * 4])) {
-        o->col[0][0] = o->col[0][1] = o->col[0][2] = o->col[0][3] = 1;
-    } else {
-        memcpy(o->col[0], out + 3 * 4, sizeof(o->col[0]));
-    }
-    memcpy(o->col[1], out + 4 * 4, sizeof(o->col[1]));
-    for (int s = 0; s < 4; s++) {
-        memcpy(o->tex[s], out + (9 + s) * 4, sizeof(o->tex[s]));
-    }
-    o->fog = out[5 * 4];
+    vsh_xform(&S.prog, S.consts, in, (float *)(void *)o);
 }
 
 /* ---- etapa 4c: el dibujo a la GPU ---- */
@@ -2086,6 +2063,33 @@ typedef struct VsEnt {
 #define VS_ENTS 4096
 static VsEnt g_vsent[VS_ENTS];
 
+/* El texto del programa puesto para el hilo de la GPU: su GLSL o, con Vulkan
+ * (v0.21.0), sus palabras en hexadecimal (gpu_vk.c las pasa a SPIR-V). El
+ * GLSL se hace igual: dice si se puede traducir y qué entradas usa. */
+static bool vs_text(uint16_t *mask)
+{
+    if (!vsh_glsl(&S.prog, g_vs_src, sizeof(g_vs_src), mask)) {
+        return false;
+    }
+    if (gpu_vulkan()) {
+        static const char hx[] = "0123456789abcdef";
+        const uint32_t *w = S.pmem + (S.pstart < PROG_SLOTS ? S.pstart : 0) * 4;
+        const uint32_t *end = S.pmem + PROG_SLOTS * 4;
+        char *o = g_vs_src;
+        _Static_assert(sizeof(g_vs_src) > PROG_SLOTS * 32 + 1, "g_vs_src para las palabras");
+        for (bool fin = false; !fin && w < end; w += 4) {
+            fin = (w[3] & 1u) != 0;
+            for (int k = 0; k < 4; k++) {
+                for (int b = 28; b >= 0; b -= 4) {
+                    *o++ = hx[(w[k] >> b) & 15];
+                }
+            }
+        }
+        *o = 0;
+    }
+    return true;
+}
+
 static VsEnt *vs_ent(void)
 {
     VsEnt *e = &g_vsent[(S.pkey >> 1) & (VS_ENTS - 1)];
@@ -2094,7 +2098,7 @@ static VsEnt *vs_ent(void)
         e->mask = 0;
         if (!prog_parse()) {
             e->st = 3;
-        } else if (vsh_glsl(&S.prog, g_vs_src, sizeof(g_vs_src), &e->mask)) {
+        } else if (vs_text(&e->mask)) {
             e->st = 1;
             g_src_key = S.pkey;
         } else {
@@ -2122,7 +2126,7 @@ static bool gpu_try_vs(const Target *t)
     if (gs == 0) { /* el GPU todavía no lo tiene: con su texto, que lo compile */
         if (g_src_key != S.pkey) {
             g_src_key = 0;
-            if (!prog_parse() || !vsh_glsl(&S.prog, g_vs_src, sizeof(g_vs_src), &e->mask)) {
+            if (!prog_parse() || !vs_text(&e->mask)) {
                 return false;
             }
             g_src_key = S.pkey;
