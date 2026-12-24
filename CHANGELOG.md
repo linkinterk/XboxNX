@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.1
+
+- Insignia: XboxNX contesta él mismo los tres nombres con los que empieza Xbox Live. Así funciona también con proveedores de Internet que bloquean el DNS de Insignia.
+- Insignia: encuentra las claves del juego en la carpeta de h2nx con cualquier nombre. Si faltan, `red.txt` dice qué archivos hay (solo nombres y tamaños).
+- `red.txt` prueba la conexión al arrancar.
+- XboxNX le pide el Wi-Fi al sistema mientras se juega en red, para que no lo suelte.
+
 ## 0.20.0
 
 Reúne todo lo hecho en pruebas desde la 0.19.0.

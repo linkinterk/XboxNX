@@ -80,6 +80,13 @@ int main(int argc, char **argv)
     f = fopen(ROOT "_live/raw-partition0.bin", "rb");
     CHECK(f && fread(raw, 1, 0x3000, f) == 0x3000 && raw[0x1900] != cfg[0x900], "pisó la cuenta");
     fclose(f);
+    /* las claves con un nombre cualquiera; y si no están, qué hay */
+    CHECK(!system("rm build-test/sd/XboxNX/claves_4D530064.bin 'build-test/sd/h2nx/h2nx env.txt' && mv build-test/sd/h2nx/save/otra/cosa.dat build-test/sd/h2nx/x.tit"), "mover");
+    CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves bien") && !kernel_live_hint()[0], "claves con otro nombre");
+    CHECK(!system("rm build-test/sd/XboxNX/claves_4D530064.bin && mv build-test/sd/h2nx/x.tit build-test/sd/x.tit"), "mover");
+    CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves faltan") && strstr(kernel_live_hint(), "eeprom.bin (256)"), "la pista");
+    CHECK(!system("mv build-test/sd/x.tit build-test/sd/h2nx/x.tit"), "mover");
+    CHECK(kernel_net_identity(&k, true, mac) && strstr(kernel_live_info(), "claves bien"), "claves otra vez");
     /* sin h2nx todo sigue: quedó copiado, igual byte a byte */
     CHECK(!system("rm -rf build-test/sd/h2nx build-test/sd/XboxNX/hdd_live && cmp build-test/sd/XboxNX/eeprom_live.bin "
                   "build-test/eeprom_consola.bin && ! ls build-test/sd/XboxNX/*.tmp 2>/dev/null"), "la copia de la EEPROM");

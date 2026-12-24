@@ -809,6 +809,36 @@ static bool dns_name(const uint8_t *q, int n, char *o, size_t cap)
     return k > 0;
 }
 
+/* v0.20.1: hay proveedores de Internet que no dejan preguntar a un DNS propio
+ * (visto: 8 preguntas y ninguna respuesta) o que contestan ellos, vacío o con
+ * los servidores viejos de Microsoft. Los tres nombres con los que empieza
+ * Xbox Live van todos al mismo servidor de Insignia (así lo configura su guía
+ * en PiHole y dnsmasq): los contesta el enrutador, sin preguntar fuera. */
+static bool dns_known(const char *nm)
+{
+    return !strcmp(nm, "as.xboxlive.com") || !strcmp(nm, "tgs.xboxlive.com") || !strcmp(nm, "macs.xboxlive.com");
+}
+
+static bool dns_local(uint16_t port, uint32_t asked, const uint8_t *q, int n)
+{
+    int e = 12; /* solo la pregunta, sin lo que siga */
+    while (e < n && q[e]) {
+        e += q[e] + 1;
+    }
+    e += 5;
+    uint8_t b[8 + 256];
+    if (e > n || e > 256 - 16) {
+        return false;
+    }
+    uint8_t *r = b + 8, *a = r + e;
+    memcpy(r, q, (size_t)e);
+    put16(r + 2, 0x8180), put16(r + 4, 1), put16(r + 6, 1), put16(r + 8, 0), put16(r + 10, 0);
+    put16(a, 0xC00C), put16(a + 2, 1), put16(a + 4, 1), put32(a + 6, 300), put16(a + 10, 4), put32(a + 12, DNS1);
+    put16(b, 53), put16(b + 2, port), put16(b + 4, 8 + (uint32_t)e + 16), put16(b + 6, 0);
+    send_ip(asked, g_cip, 17, b, 8 + e + 16);
+    return true;
+}
+
 static uint32_t dns_from(uint16_t port, const uint8_t *r, int n, uint32_t ip)
 {
     for (int i = 0; n >= 2 && i < 16; i++) {
@@ -1108,6 +1138,9 @@ static void ip_out(uint32_t src, uint32_t dst, uint8_t proto, const uint8_t *p, 
             static const char tail[] = "xboxlive.com";
             size_t l = strlen(nm), tl = sizeof(tail) - 1;
             nlog("Internet: busca %s", nm);
+            if (dns_known(nm) && dns_local(sp, dst, p + 8, len)) {
+                return;
+            }
             if (dst != DNS1 && l >= tl && !strcmp(nm + l - tl, tail)) {
                 unsigned i = g_redir_n++ % 16;
                 g_redir[i].port = sp, g_redir[i].id = get16(p + 8), g_redir[i].asked = dst, g_redir[i].at = now_ms();
@@ -1144,6 +1177,10 @@ static void udp_recv(int i)
         uint32_t ip = ntohl(a.sin_addr.s_addr);
         uint16_t port = ntohs(a.sin_port);
         if (port == 53) {
+            static int said;
+            if (said++ < 5) {
+                nlog("Internet: el DNS contesta");
+            }
             ip = ip == DNS1 ? dns_from(g_udp[i].port, b + 8, (int)n, ip) : ip;
         } else {
             host_note("de", ip, port, (int)n);
@@ -1221,12 +1258,65 @@ static bool router(const uint8_t *f, int len)
     return true;
 }
 
+/* v0.20.1: al arrancar con Insignia, dos preguntas propias, para saber desde
+ * red.txt qué deja pasar la conexión: al DNS de Insignia y a uno público. */
+static struct { int s; uint32_t at; bool got; const char *what; } g_probe[2];
+
+static void probe_start(void)
+{
+    static const uint8_t q[] = {0x58, 0x4E, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2, 'a', 's', 8, 'x', 'b', 'o', 'x', 'l', 'i', 'v', 'e',
+                                3, 'c', 'o', 'm', 0, 0, 1, 0, 1};
+    static const uint32_t to[2] = {DNS1, 0x01010101u};
+    static const char *const w[2] = {"el DNS de Insignia", "un DNS público"};
+    for (int i = 0; i < 2; i++) {
+        struct sockaddr_in a = addr_of(to[i], 53);
+        g_probe[i].s = sock_new(SOCK_DGRAM);
+        g_probe[i].at = now_ms(), g_probe[i].got = false, g_probe[i].what = w[i];
+        if (g_probe[i].s >= 0 && sendto(g_probe[i].s, q, sizeof(q), 0, (struct sockaddr *)&a, sizeof(a)) < 0) {
+            nlog("prueba: no se pudo preguntar a %s (error %d)", w[i], errno);
+        }
+    }
+}
+
+static void probe_run(void)
+{
+    for (int i = 0; i < 2; i++) {
+        uint8_t b[512];
+        if (g_probe[i].s < 0) {
+            continue;
+        }
+        ssize_t n = recv(g_probe[i].s, b, sizeof(b), 0);
+        uint32_t ms = now_ms() - g_probe[i].at;
+        if (n >= 12) {
+            nlog("prueba: %s contesta en %u ms (código %d, %u respuestas)", g_probe[i].what, ms, b[3] & 15, get16(b + 6));
+        } else if (ms > 5000) {
+            nlog("prueba: %s no contesta", g_probe[i].what);
+        } else {
+            continue;
+        }
+        close(g_probe[i].s);
+        g_probe[i].s = -1;
+    }
+}
+
 /* ---- el hilo ---- */
 static void net_loop(void)
 {
     static Frame f;
+#ifdef __SWITCH__
+    /* pedir la conexión: sin un pedido, el sistema puede soltar el Wi-Fi */
+    NifmRequest rq;
+    bool rq_ok = R_SUCCEEDED(nifmCreateRequest(&rq, true));
+    if (rq_ok) {
+        nifmRequestSubmitAndWait(&rq);
+    }
+#endif
     link_open();
-    uint32_t busy = now_ms(), logs = busy;
+    g_probe[0].s = g_probe[1].s = -1;
+    if (N.live) {
+        probe_start();
+    }
+    uint32_t busy = now_ms(), logs = busy, sweep = busy;
     while (!N.quit) {
         struct pollfd pf[1 + MAX_UDP + MAX_TCP];
         int idx[1 + MAX_UDP + MAX_TCP], n = 0;
@@ -1273,6 +1363,19 @@ static void net_loop(void)
                 tcp_run(&g_tcp[idx[i] - MAX_UDP], pf[i].revents);
             }
         }
+        /* por si poll no avisa: cada 20 ms se miran igual */
+        if (now_ms() - sweep >= 20) {
+            sweep = now_ms();
+            if (g_link >= 0) {
+                link_recv();
+            }
+            for (int i = 0; i < MAX_UDP; i++) {
+                if (g_udp[i].s >= 0) {
+                    udp_recv(i);
+                }
+            }
+            probe_run();
+        }
         while (q_pop(&g_tx, &f)) {
             busy = now_ms();
             N.sent++;
@@ -1288,6 +1391,18 @@ static void net_loop(void)
             link_scan();
         }
     }
+    for (int i = 0; i < 2; i++) {
+        if (g_probe[i].s >= 0) {
+            close(g_probe[i].s);
+            g_probe[i].s = -1;
+        }
+    }
+#ifdef __SWITCH__
+    if (rq_ok) {
+        nifmRequestCancel(&rq);
+        nifmRequestClose(&rq);
+    }
+#endif
     for (int i = 0; i < MAX_UDP; i++) {
         if (g_udp[i].s >= 0) {
             close(g_udp[i].s);
@@ -1380,6 +1495,10 @@ void net_attach(Kernel *k)
                              "System Link; Insignia no, falta la EEPROM de tu consola");
     if (N.mode == NET_LIVE) {
         nlog("identidad: %s", kernel_live_info());
+        const char *h = kernel_live_hint();
+        if (h[0]) {
+            nlog("en h2nx: %.250s", h);
+        }
     }
     N.k = k;
     N.thread = thread_start();

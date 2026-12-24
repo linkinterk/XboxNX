@@ -14,6 +14,7 @@ bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6])
     return live && g_id;
 }
 const char *kernel_live_info(void) { return "prueba"; }
+const char *kernel_live_hint(void) { return ""; }
 #define CHECK(c, ...) do { if (!(c)) { printf("FALLA (línea %d): ", __LINE__); printf(__VA_ARGS__); puts(""); exit(1); } } while (0)
 #define TXR 0x10000u
 #define RXR 0x11000u
@@ -198,6 +199,22 @@ int main(void)
     memcpy(f + 22, N.mac, 6), put32(f + 28, 0x0A112235u), memset(f + 32, 0, 6), put32(f + 38, ROUTER_IP);
     tx(f, 42);
     CHECK(rx(g, 200) == 42 && get16(g + 20) == 2 && !memcmp(g + 22, g_rmac, 6), "ARP");
+    /* los nombres de Insignia, contestados aquí, como si fuera el DNS que se preguntó */
+    {
+        static const uint8_t qn[] = {0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'T', 'G', 'S', 8, 'x', 'b', 'o', 'x', 'l', 'i', 'v', 'e',
+                                     3, 'c', 'o', 'm', 0, 0, 1, 0, 1};
+        uint8_t u[100];
+        put16(u, 1256), put16(u + 2, 53), put16(u + 4, 8 + sizeof(qn)), put16(u + 6, 0);
+        memcpy(u + 8, qn, sizeof(qn));
+        tx(f, ipf(f, 0x01010101u, 17, u, 8 + (int)sizeof(qn)));
+        n = rx(g, 300);
+        CHECK(n == 42 + (int)sizeof(qn) + 16 && get32(g + 26) == 0x01010101u && get16(g + 36) == 1256 && get16(g + 42) == 0x1234 &&
+                  get32(g + n - 4) == DNS1 && !memcmp(g + 54, qn + 12, sizeof(qn) - 12), "DNS de respaldo (%d)", n);
+        memcpy(u + 21, "ZZZ", 3), u[9] = 0x77; /* otro nombre: a quien toque; no se inventa */
+        tx(f, ipf(f, 0x01010101u, 17, u, 8 + (int)sizeof(qn)));
+        n = rx(g, 1200);
+        CHECK(n == 0 || get32(g + n - 4) != DNS1, "inventó un nombre");
+    }
     /* UDP partido en dos, ida y vuelta */
     put16(p + 4, 8 + 2900);
     n = ipf(f, 0x7F000001u, 17, p, 1480), put16(f + 18, 77), put16(f + 20, 0x2000);

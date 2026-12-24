@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.0" /* la publicada; reúne las internas 0.20.0 a 0.23.2 (docs/HISTORIAL.md) */
+#define APP_VER   "0.20.1"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 

@@ -359,6 +359,7 @@ const char *kernel_eeprom_decrypt(uint8_t *e);
 bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6]);
 bool kernel_live_ready(const char *hdd_root);
 const char *kernel_live_info(void);
+const char *kernel_live_hint(void); /* si faltan las claves: qué archivos hay (solo nombres) */
 const char *kernel_language_name(unsigned language);
 const char *kernel_region_name(unsigned region);
 

@@ -900,6 +900,8 @@ static int import_profiles(Kernel *k, uint32_t title)
     return n;
 }
 
+static char g_hint[400];
+static size_t keys_walk(const char *dir, int depth, unsigned *left, uint8_t *b, size_t cap);
 static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_t cap)
 {
     static const char *const var[] = {"RECOMP_XBOX_EEPROM=", "RECOMP_XBOX_TITLE_KEYS=", "RECOMP_DISK_CONFIG="};
@@ -947,7 +949,16 @@ static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_
         closedir(d);
     }
     unsigned left = 4000;
-    return n ? n : live_walk(what, h2, 3, &left, b, cap);
+    n = n ? n : live_walk(what, h2, 3, &left, b, cap);
+    if (!n && what == LIVE_KEYS) {
+        left = 4000;
+        g_hint[0] = 0;
+        n = keys_walk(h2, 3, &left, b, cap);
+        if (n) {
+            g_hint[0] = 0;
+        }
+    }
+    return n;
 }
 
 /* Una de las tres: a b (cuántos bytes, 0 no está). title: el juego.
@@ -986,6 +997,46 @@ static size_t live_find(Kernel *k, int what, uint32_t title, uint8_t *b, size_t 
         }
     }
     return n;
+}
+
+/* v0.20.1: las claves con cualquier nombre: un archivo de justo 288 bytes en la
+ * carpeta de h2nx (fuera de los datos del juego). Si no aparece, los nombres
+ * de los archivos pequeños, para red.txt. */
+static char g_hint[400];
+const char *kernel_live_hint(void) { return g_hint; }
+
+static size_t keys_walk(const char *dir, int depth, unsigned *left, uint8_t *b, size_t cap)
+{
+    static const char *const skip[] = {"UDATA", "TDATA", "Cache", "CacheMaps", "game", "maps", "TitleData", "UserData"};
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    size_t got = 0;
+    while (d && !got && (e = readdir(d)) && *left) {
+        (*left)--;
+        char p[512];
+        struct stat s;
+        bool no = e->d_name[0] == '.';
+        for (unsigned i = 0; i < sizeof(skip) / sizeof(skip[0]); i++) {
+            no |= !strcasecmp(e->d_name, skip[i]);
+        }
+        if (no || (size_t)snprintf(p, sizeof(p), "%s/%s", dir, e->d_name) >= sizeof(p) || stat(p, &s) != 0) {
+            continue;
+        }
+        if (S_ISDIR(s.st_mode)) {
+            got = depth > 0 ? keys_walk(p, depth - 1, left, b, cap) : 0;
+        } else if (s.st_size == (off_t)TITLE_KEYS) {
+            got = live_try(LIVE_KEYS, p, b, cap);
+        } else if (s.st_size <= 8192) {
+            size_t l = strlen(g_hint);
+            if (l + strlen(e->d_name) + 24 < sizeof(g_hint)) {
+                snprintf(g_hint + l, sizeof(g_hint) - l, "%s%s (%u)", l ? ", " : "", e->d_name, (unsigned)s.st_size);
+            }
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return got;
 }
 
 static char g_live[128] = "se mira al arrancar un juego";
