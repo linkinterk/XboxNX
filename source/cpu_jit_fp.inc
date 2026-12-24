@@ -2261,6 +2261,23 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
         E(e, 0x7100001Fu | (sh ? 1024u : 4095u) << 10 | (uint32_t)ecx << 5); /* cmp ecx, #máximo */
         slow_bcond(e, &s, COND_HI);
         lslw_i(e, X1, ecx, sh);                  /* w1 = bytes */
+        if (e->flat) { /* v0.22.14: por la memoria plana (x20 y x22 son de hp) */
+            for (int q = 0; q < (mov ? 2 : 1); q++) {
+                int rg = q ? esi : edi;
+                lsrw(e, W10, rg, 12);
+                ldrb_r(e, W15, XFS, W10);
+                slow_add(e, &s, e->p);
+                E(e, 0x37000000u | (q ? 0u : 1u) << 19 | (uint32_t)W15); /* tbnz w15, #0 / #1 */
+                ubfx12(e, W11, rg);
+                rrr(e, ADDW, 14, W11, X1);
+                cmpwi(e, 14, 0x1000);
+                slow_bcond(e, &s, COND_HI);
+            }
+            E(e, 0x8B204000u | (uint32_t)edi << 16 | (uint32_t)XFLAT << 5 | 10u); /* add x10, x27, edi, uxtw */
+            if (mov) {
+                E(e, 0x8B204000u | (uint32_t)esi << 16 | (uint32_t)XFLAT << 5 | 14u);
+            }
+        } else {
         /* destino: x10 */
         lsrw(e, W10, edi, 12);
         ldrw_lsl2(e, W10, XPT, W10);
@@ -2283,6 +2300,7 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
             slow_bcond(e, &s, COND_HI);
             E(e, 0x8B0D328Eu);                   /* add x14, x20, x13, lsl #12 */
             E(e, 0x8B0B01CEu);                   /* add x14, x14, x11 */
+        }
         }
         mov_w(e, W13, X1);
         uint32_t *loop = e->p;

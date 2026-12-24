@@ -1549,6 +1549,7 @@ typedef struct Block {
     void *jit_out;        /* v0.22.14: su salida "no se puede entrar" (al despachador) */
     void *old_chain, *old_fast; /* las entradas de su traducción anterior (jit_kill) */
     uint32_t old_epoch;
+    bool nogrp;           /* v0.22.14: sus accesos, uno a uno (un grupo falló) */
     uint32_t jcnt;        /* su contador de veces en el JIT (g_jcnt) */
     bool spin;            /* un bucle sobre sí mismo que solo lee y compara */
     uint32_t jit_epoch;   /* del búfer del JIT en que se tradujo */
@@ -2701,6 +2702,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
     } else if (!old || nb->eip != eip) {
         nb->old_chain = NULL;
     }
+    nb->nogrp = false;
     nb->eip = eip;
     nb->ppage = pp;
     if (!c->vm->code[pp]) {

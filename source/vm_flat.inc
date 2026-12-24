@@ -234,10 +234,21 @@ static void plat_unmap(Vm *vm, uint32_t va, uint32_t pa, uint32_t len) { (void)v
 
 /* ---- qué páginas puede usar el JIT directo ---- */
 
+/* v0.22.14: con los bits de dos páginas (esta y la que sigue) al día. */
+static void fs_set(Vm *vm, uint32_t v, uint32_t own)
+{
+    uint8_t *fs = vm->fslow;
+    uint32_t next = v + 1 < VPAGES ? fs[v + 1] & 3u : 3u;
+    fs[v] = (uint8_t)(own | (own | next) << 2);
+    if (v) {
+        fs[v - 1] = (uint8_t)((fs[v - 1] & 3u) | ((fs[v - 1] & 3u) | own) << 2);
+    }
+}
+
 static void fs_page(Vm *vm, uint32_t v)
 {
     uint32_t e = vm->pt[v];
-    vm->fslow[v] = !e || !vm->inflat[v] ? (uint8_t)(VM_FS_RD | VM_FS_WR) : vm->code[e - 1] ? (uint8_t)VM_FS_WR : 0;
+    fs_set(vm, v, !e || !vm->inflat[v] ? VM_FS_RD | VM_FS_WR : vm->code[e - 1] ? VM_FS_WR : 0);
 }
 
 void vm_flat_code_changed(Vm *vm, uint32_t p)
@@ -311,7 +322,7 @@ static void flat_unmap_range(Vm *vm, uint32_t v0, uint32_t v1, uint32_t *lo, uin
         plat_unmap(vm, r.va, r.pa, r.len);
         for (uint32_t k = rs; k < re; k++) {
             vm->inflat[k] = 0;
-            vm->fslow[k] = VM_FS_RD | VM_FS_WR;
+            fs_set(vm, k, VM_FS_RD | VM_FS_WR);
         }
         if (rs < *lo) {
             *lo = rs;

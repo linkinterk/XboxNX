@@ -225,7 +225,31 @@ typedef struct Em {
      * es un solo acceso [x10, x11], que pasa a ser [x27, w9, uxtw] (fold). */
     bool flat, fold;
     uint32_t *fx_at;
+    /* v0.22.14, varios campos de un mismo objeto ([esi + 8], [esi + 12]...):
+     * una sola comprobación para todos (sus dos páginas) y la dirección del
+     * host en un registro (k_hp): cada acceso queda en una instrucción. Si la
+     * comprobación falla, el bloque se traduce otra vez sin esto (nogrp). */
+    struct {
+        bool live, wr;
+        uint8_t base;   /* registro del x86; NOREG: direcciones fijas */
+        int32_t d0;     /* el registro del host apunta a [base + d0] */
+        unsigned stamp;
+    } hp[4];
+    unsigned hp_clock;
+    bool grp;            /* se puede (unir activo y el bloque no falló antes) */
+    int fx_h;            /* el acceso que sigue: por hp[fx_h] + fx_off (-1: [x27, w9]) */
+    int32_t fx_off;
+    uint32_t *ea_start;
+    struct {
+        uint32_t *at;
+        uint8_t i, xd, nzl;
+    } gmiss[BLK_MAX];
+    unsigned ngmiss;
+    uint32_t *hp_at; /* dónde esta instrucción empezó a preparar hp[hp_new] (NULL: no) */
+    int hp_new;
 } Em;
+static const uint8_t k_hp[4] = {25, 29, 20, 22}; /* libres con la memoria plana; C los conserva */
+#define HP_SPAN 4000 /* todo en la página del primero o en la siguiente */
 /* v0.18.80: lf_kind/nzcv tras comiss/ucomiss hechos aquí (NZCV = fcmp a, b) */
 #define LFK_FCMP 32u
 /* v0.18.86: solo en NZCV (nzcv_only), de test / cmp de 8 y 16 bits */
@@ -247,21 +271,60 @@ static inline void E_raw(Em *e, uint32_t ins)
 #define MOV_X10_FLAT (0xAA0003EAu | (uint32_t)XFLAT << 16) /* mov x10, x27 */
 #define MOV_W11_W9 0x2A0903EBu                             /* mov w11, w9: x10 + x11 = la dirección */
 
+/* add xd, xn, #off (con signo, |off| < 16 MB) */
+static void addx_off(Em *e, int rd, int rn, int32_t off)
+{
+    uint32_t op = off < 0 ? 0xD1000000u : 0x91000000u, k = off < 0 ? (uint32_t)-off : (uint32_t)off;
+    if (k >> 12) {
+        E_raw(e, op | 1u << 22 | (k >> 12) << 10 | (uint32_t)rn << 5 | (uint32_t)rd);
+        rn = rd;
+    }
+    if ((k & 0xFFFu) || !k) {
+        E_raw(e, op | (k & 0xFFFu) << 10 | (uint32_t)rn << 5 | (uint32_t)rd);
+    }
+}
+
 /* v0.18.88: el acceso que sigue a acc1 */
 static void fold_emit(Em *e, uint32_t ins)
 {
     e->fold = false;
+    int h = e->fx_h;
+    int32_t off = e->fx_off;
     /* ldr/str (de cualquier tamaño, también SIMD) [x10, x11]: [x27, w9, uxtw] */
     if ((ins & 0x3B20FC00u) == 0x38206800u && ((ins >> 5) & 31u) == 10u && ((ins >> 16) & 31u) == 11u) {
-        E_raw(e, (ins & ~(0x1Fu << 5 | 0x1Fu << 16 | 7u << 13)) | (uint32_t)XFLAT << 5 | 9u << 16 | 2u << 13);
+        if (h < 0) {
+            E_raw(e, (ins & ~(0x1Fu << 5 | 0x1Fu << 16 | 7u << 13)) | (uint32_t)XFLAT << 5 | 9u << 16 | 2u << 13);
+            return;
+        }
+        unsigned lg = ins >> 30 | ((ins >> 26 & 1u) ? (ins >> 23 & 1u) << 2 : 0);
+        uint32_t keep = ins & 0xC4C0001Fu, rn = k_hp[h];
+        if (off < 0 || (off & ((1 << lg) - 1)) || (off >> lg) >= 4096) {
+            if (off >= -256 && off < 256) { /* ldur / stur */
+                E_raw(e, keep | 0x38000000u | ((uint32_t)off & 0x1FFu) << 12 | rn << 5);
+                return;
+            }
+            addx_off(e, 11, (int)rn, off);
+            rn = 11;
+            off = 0;
+        }
+        E_raw(e, keep | 0x39000000u | ((uint32_t)off >> lg) << 10 | rn << 5);
         return;
     }
     if (ins == 0x8B0B014Du) { /* add x13, x10, x11: add x13, x27, w9, uxtw */
-        E_raw(e, 0x8B204000u | 9u << 16 | (uint32_t)XFLAT << 5 | 13u);
+        if (h >= 0) {
+            addx_off(e, 13, k_hp[h], off);
+        } else {
+            E_raw(e, 0x8B204000u | 9u << 16 | (uint32_t)XFLAT << 5 | 13u);
+        }
         return;
     }
-    E_raw(e, MOV_X10_FLAT); /* no era: los dos mov otra vez */
-    E_raw(e, MOV_W11_W9);
+    if (h >= 0) { /* no era: x10 + x11 */
+        addx_off(e, 10, k_hp[h], off);
+        E_raw(e, 0x5280000Bu);
+    } else {
+        E_raw(e, MOV_X10_FLAT);
+        E_raw(e, MOV_W11_W9);
+    }
     E_raw(e, ins);
 }
 
@@ -279,7 +342,7 @@ static inline void E(Em *e, uint32_t ins)
 static void acc1(Em *e)
 {
     if (e->flat && e->fx_at && e->fx_at == e->p && !e->full) {
-        e->p -= 2;
+        e->p -= 2 + (e->fx_h >= 0 && e->fx_off > 0xFFF && (e->fx_off & 0xFFF));
         e->fold = true;
     }
     e->fx_at = NULL;
@@ -487,6 +550,7 @@ static void emit_ea_at(Em *e, const Insn *in, bool with_fs, int dst)
 {
     int32_t d = (int32_t)in->disp;
     int src = -1;
+    e->ea_start = e->p;
     if (in->base != NOREG && in->index != NOREG) {
         addw_lsl(e, W9, k_rmap[in->base], k_rmap[in->index], in->scale);
         src = W9;
@@ -785,6 +849,225 @@ static void pc_post(Em *e, uint32_t *hit, int est, bool write)
 /* lea: al registro del x86 (sin segmento) */
 static void emit_ea_to(Em *e, const Insn *in, int dst) { emit_ea_at(e, in, false, dst); }
 
+/* v0.22.14: ¿cambia el registro r en una cantidad fija, y nada más de él? */
+static bool reg_adjust(const Insn *x, unsigned r, int32_t *delta)
+{
+    if (r == R_ESP) {
+        return esp_adjust(x, delta);
+    }
+    if (x->sz != 4) {
+        return false;
+    }
+    InsnFn f = x->fn;
+    if (f == x_alu_ei && x->is_reg && x->rm == r && (x->aop == OP_ADD || x->aop == OP_SUB) &&
+        (x->imm < 0x1000u || x->imm > 0xFFFFF000u)) {
+        *delta = x->aop == OP_ADD ? (int32_t)x->imm : -(int32_t)x->imm;
+        return true;
+    }
+    if (f == x_incdec && x->is_reg && x->rm == r) {
+        *delta = x->aop ? -1 : 1;
+        return true;
+    }
+    if (f == x_lea && x->reg == r && x->base == r && x->index == NOREG && !x->fs && (int32_t)x->disp > -4096 &&
+        (int32_t)x->disp < 4096) {
+        *delta = (int32_t)x->disp;
+        return true;
+    }
+    return false;
+}
+
+/* ¿Escribe en su operando de memoria? (de las de pc_cand_insn y otras) */
+static bool mem_writes(const Insn *x)
+{
+    InsnFn f = x->fn;
+    if (f == x_mov_eg || f == x_mov_ei || f == x_movd_store || f == x_movq_store || f == x_incdec || f == x_shift ||
+        f == x_setcc) {
+        return true;
+    }
+    if (f == x_alu_eg || f == x_alu_ei) {
+        return x->aop != OP_CMP;
+    }
+    if (f == x_interp && (x->sz & INTERP_MARK)) {
+        unsigned op = x->aop;
+        if (x->sz & INTERP_0F) {
+            return op == 0x11 || op == 0x13 || op == 0x17 || op == 0x29 || op == 0x2B || op == 0x7E || op == 0x7F ||
+                   op == 0xD6 || op == 0xE7;
+        }
+        return (op == 0xD9 && (x->reg == 2 || x->reg == 3 || x->reg >= 6)) ||
+               ((op == 0xDB || op == 0xDD || op == 0xDF) && x->reg >= 1 && x->reg != 5 && !(op == 0xDD && x->reg == 4));
+    }
+    return false;
+}
+
+/* El operando de memoria [base + disp] (o [disp]) de una instrucción, para hp */
+static bool hp_ref(const Insn *x)
+{
+    InsnFn f = x->fn;
+    return !x->is_reg && x->index == NOREG && !x->fs &&
+           (pc_cand_insn(x) || f == x_incdec || f == x_shift || f == x_setcc || f == x_push_e || f == x_call_e ||
+            f == x_jmp_e);
+}
+
+/* Tras la instrucción x: lo que sigue valiendo en hp. seg: su código. */
+static void hp_after(Em *e, const Insn *x, const uint32_t *seg)
+{
+    int32_t dl;
+    if (e->hp_at && !e->full) {
+        /* un salto de antes de prepararlo (a su camino lento, que vuelve al
+         * final de la instrucción) se lo brinca: no sirve para las que siguen */
+        for (const uint32_t *p = seg; p < e->hp_at; p++) {
+            uint32_t w = *p;
+            int32_t d;
+            if ((w & 0xFC000000u) == 0x14000000u) {
+                d = (int32_t)(w << 6) >> 6;
+            } else if ((w & 0xFF000010u) == 0x54000000u || (w & 0x7E000000u) == 0x34000000u) {
+                d = (int32_t)(w << 8) >> 13;
+            } else if ((w & 0x7E000000u) == 0x36000000u) {
+                d = (int32_t)(w << 13) >> 18;
+            } else {
+                continue;
+            }
+            if (!d || p + d > e->hp_at) {
+                e->hp[e->hp_new].live = false;
+                break;
+            }
+        }
+    }
+    e->hp_at = NULL;
+    for (int k = 0; k < 4; k++) {
+        if (!e->hp[k].live || e->hp[k].base == NOREG) {
+            continue;
+        }
+        if (reg_adjust(x, e->hp[k].base, &dl)) {
+            e->hp[k].d0 -= dl;
+            if (e->hp[k].d0 > 0x100000 || e->hp[k].d0 < -0x100000) {
+                e->hp[k].live = false;
+            }
+        } else if (pc_writes(x, e->hp[k].base)) {
+            e->hp[k].live = false;
+        }
+    }
+    if (x->fn == x_kcall) { /* el kernel puede cambiar la memoria */
+        for (int k = 0; k < 4; k++) {
+            e->hp[k].live = false;
+        }
+    }
+}
+
+/* El acceso de cur_in por un registro del host; false: el de siempre. */
+static bool hp_access(Em *e, bool write)
+{
+    const Insn *in = e->cur_in;
+    if (!e->grp || !in || in->index != NOREG || in->fs || e->ea_mark != e->p || e->ea_in != in) {
+        return false;
+    }
+    bool stk = in->base == R_ESP;
+    int32_t d = (int32_t)in->disp;
+    for (int k = 0; k < 4; k++) {
+        if (!e->hp[k].live || e->hp[k].base != in->base || (write && !e->hp[k].wr)) {
+            continue;
+        }
+        int64_t off = (int64_t)d - e->hp[k].d0;
+        if (off > HP_SPAN || off < (stk ? -256 : 0)) {
+            continue;
+        }
+        e->p = e->ea_start; /* w9 no hace falta */
+        e->hp[k].stamp = ++e->hp_clock;
+        e->fx_h = k;
+        e->fx_off = (int32_t)off;
+        return true;
+    }
+    /* ¿cuántos más usarían uno nuevo? */
+    const Block *b = e->cur_b;
+    int32_t lo = d, hi = d, cum = 0, dl;
+    bool wr = write || stk;
+    unsigned n = 1;
+    if (in->base != NOREG && !reg_adjust(in, in->base, &cum) && pc_writes(in, in->base)) {
+        return false;
+    }
+    for (unsigned j = e->cur_i + 1; j < b->n; j++) {
+        const Insn *x = &b->in[j];
+        if (x->fn == x_kcall) {
+            break;
+        }
+        if (hp_ref(x) && x->base == in->base) {
+            int64_t dj = (int64_t)(int32_t)x->disp + cum;
+            int64_t l2 = dj < lo ? dj : lo, h2 = dj > hi ? dj : hi;
+            if (h2 - l2 <= HP_SPAN) {
+                lo = (int32_t)l2;
+                hi = (int32_t)h2;
+                n++;
+                wr = wr || mem_writes(x);
+            }
+        }
+        if (in->base == NOREG) {
+            continue;
+        }
+        if (reg_adjust(x, in->base, &dl)) {
+            cum += dl;
+        } else if (pc_writes(x, in->base)) {
+            break;
+        }
+    }
+    if (n < (stk ? 3u : 2u)) {
+        return false;
+    }
+    int v = 0;
+    for (int k = 0; k < 4; k++) {
+        if (!e->hp[k].live) {
+            v = k;
+            break;
+        }
+        if (e->hp[k].stamp < e->hp[v].stamp) {
+            v = k;
+        }
+    }
+    /* w9 = [base + lo] (o el registro mismo) */
+    e->p = e->ea_start;
+    e->hp_at = e->p;
+    e->hp_new = v;
+    int rw = W9;
+    if (in->base == NOREG) {
+        movw(e, W9, (uint32_t)lo);
+    } else if (!lo) {
+        rw = k_rmap[in->base];
+    } else if (lo > 0 && lo < 4096) {
+        addwi(e, W9, k_rmap[in->base], (uint32_t)lo);
+    } else if (lo < 0 && lo > -4096) {
+        subwi(e, W9, k_rmap[in->base], (uint32_t)-lo);
+    } else {
+        movw(e, W10, (uint32_t)lo);
+        rrr(e, ADDW, W9, k_rmap[in->base], W10);
+    }
+    if (!stk) {
+        uint32_t pg = (uint32_t)lo >> 12;
+        if (in->base == NOREG && pg < 4096) {
+            E(e, 0x39400000u | pg << 10 | (uint32_t)XFS << 5 | (uint32_t)W13); /* ldrb w13, [x28, #pg] */
+        } else {
+            lsrw(e, W13, rw, 12);
+            ldrb_r(e, W13, XFS, W13);
+        }
+        if (e->ngmiss < BLK_MAX) {
+            e->gmiss[e->ngmiss].at = e->p;
+            e->gmiss[e->ngmiss].i = (uint8_t)e->cur_i;
+            e->gmiss[e->ngmiss].xd = e->xd_before;
+            e->gmiss[e->ngmiss++].nzl = e->nzl;
+        } else {
+            e->full = true; /* a lo sumo uno por instrucción */
+        }
+        E(e, 0x37000000u | (wr ? 3u : 2u) << 19 | (uint32_t)W13); /* tbnz w13, #2 / #3: esta página o la que sigue */
+    }
+    E(e, 0x8B204000u | (uint32_t)rw << 16 | (uint32_t)XFLAT << 5 | k_hp[v]); /* add xh, x27, w, uxtw */
+    e->hp[v].live = true;
+    e->hp[v].wr = wr;
+    e->hp[v].base = in->base;
+    e->hp[v].d0 = lo;
+    e->hp[v].stamp = ++e->hp_clock;
+    e->fx_h = v;
+    e->fx_off = d - lo;
+    return true;
+}
+
 /* v0.18.88: con la memoria plana, la página de w9 para n bytes: una mirada a
  * fslow (bit 0: no se puede leer directo; cualquiera: no se puede escribir)
  * y el acceso queda [x27, w9, uxtw] (fx). Cruzar a la página siguiente no se
@@ -802,6 +1085,13 @@ static void flat_page(Em *e, bool write, unsigned n, uint32_t **slow1, uint32_t 
     e->pc_stack = false;
     e->pc_cand = false;
     *slow1 = *slow2 = *slow3 = NULL;
+    e->fx_h = -1;
+    if (hp_access(e, write)) {
+        addx_off(e, W10, k_hp[e->fx_h], e->fx_off); /* acc1 los quita */
+        E(e, 0x5280000Bu); /* movz w11, #0 */
+        e->fx_at = e->p;
+        return;
+    }
     if (g_jit_lento == 1) {
         *slow2 = fwd_cb(e, J_CBZ, 31); /* pruebas: siempre el lento */
     } else if (g_jit_lento == 2) {
@@ -812,10 +1102,16 @@ static void flat_page(Em *e, bool write, unsigned n, uint32_t **slow1, uint32_t 
         g_jit_stk_check = getenv("CPU_PILA_MIRA") != NULL;
     }
     if (!stk || g_jit_lento || g_jit_stk_check) {
-        lsrw(e, W13, W9, 12);
-        ldrb_r(e, W13, XFS, W13);
+        uint32_t pg = in ? in->disp >> 12 : 4096;
+        if (in && in->base == NOREG && in->index == NOREG && !in->fs && e->ea_in == in && e->ea_mark == e->p && pg < 4096) {
+            E(e, 0x39400000u | pg << 10 | (uint32_t)XFS << 5 | (uint32_t)W13); /* v0.22.14: ldrb w13, [x28, #pg] */
+        } else {
+            lsrw(e, W13, W9, 12);
+            ldrb_r(e, W13, XFS, W13);
+        }
         if (write) {
-            *slow1 = fwd_cb(e, J_CBNZ, W13);
+            *slow1 = e->p;
+            E(e, 0x37000000u | 1u << 19 | (uint32_t)W13); /* tbnz w13, #1 */
         } else {
             *slow1 = e->p;
             E(e, 0x37000000u | (uint32_t)W13); /* tbnz w13, #0 */
@@ -944,9 +1240,10 @@ static uint32_t nz_of_flags(const Cpu *c0, unsigned kind)
 }
 
 static uint32_t jit_slow_i(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23);
+static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t i);
 static uint32_t jit_slow_c(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23)
 {
-    uint32_t r = jit_slow_i(c, in, iw, x23);
+    uint32_t r = iw >> 30 & 1u ? jit_nogrp(c, in, iw & 0xFFu) : jit_slow_i(c, in, iw, x23);
     unsigned live = iw >> 8 & 0x3Fu, make = iw >> 16 & 0x3Fu;
     if (r) {
         if (live) {
@@ -1158,6 +1455,22 @@ static void emit_colds(Em *e, const Block *b, const Vm *vm)
         E(e, 0x14000000u | ((uint32_t)(e->cold[c].back - e->p) & 0x3FFFFFFu)); /* b de vuelta */
     }
     e->ncold = e->npool = 0;
+    for (unsigned k = 0; k < e->ngmiss; k++) { /* v0.22.14: la comprobación de un grupo */
+        patch(e, e->gmiss[k].at);
+        xc_store(e, e->gmiss[k].xd);
+        intptr_t d = (intptr_t)(uintptr_t)(e->insn_rx + e->gmiss[k].i) - (intptr_t)em_rx(e);
+        E(e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | 1u); /* adr x1 */
+        movw(e, W9, e->gmiss[k].i | 0x40000000u | (uint32_t)e->gmiss[k].nzl << 8);
+        intptr_t bl = ((intptr_t)g_jit.slow_rx - (intptr_t)em_rx(e)) >> 2;
+        E(e, 0x94000000u | ((uint32_t)bl & 0x3FFFFFFu));
+        E(e, 0x51000400u); /* sub w0, w0, #1 */
+        if (e->nexits < sizeof(e->exits) / sizeof(e->exits[0])) {
+            e->exits[e->nexits++] = fwd_b(e);
+        } else {
+            e->full = true;
+        }
+    }
+    e->ngmiss = 0;
 }
 
 static void then_mov_ge(Em *e, const Insn *in);
@@ -2331,6 +2644,24 @@ static void jit_kill(Block *b)
     b->jit = NULL;
 }
 
+/* Un grupo de accesos no pudo ir directo (su página, o la que sigue, no es
+ * RAM normal): sale antes de la instrucción i y el bloque se traduce otra vez
+ * mirando cada acceso. */
+static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t i)
+{
+    const JHdr *h = (const JHdr *)((const uint8_t *)(in - i) - sizeof(JHdr));
+    BlockSlot *tab = c->blocks;
+    for (Block *t = tab ? tab[(h->eip ^ (h->eip >> 16)) & (BLK_HASH - 1)].b : NULL; t; t = t->next) {
+        if (t->eip == h->eip) {
+            t->nogrp = true;
+            jit_kill(t);
+        }
+    }
+    c->eip = in->start;
+    c->st_nogrp++;
+    return h->n - i + 1;
+}
+
 /* Un call a fn que vuelve a ret: si ahí se leen flags antes de pisarlos, los
  * ret de fn los devuelven: se anotan y se traduce otra vez lo de fn. Solo
  * desde el despachador. */
@@ -2668,6 +2999,7 @@ static void emit_links(Em *e)
  * código de siempre de cada uno. Devuelve cuántas instrucciones tomó (0:
  * ninguna, no es una racha). */
 static int g_jit_no_runs = -1;
+static int g_jit_no_grp = -1; /* v0.22.14, pruebas: CPU_SIN_GRUPOS=1 */
 static int g_jit_no_nzmem = -1; /* v0.22.14, pruebas: CPU_SIN_NZ=1 */
 static int g_jit_xc = -1; /* v0.18.80: CPU_SIN_XMM=1 deja los xmm siempre en memoria */
 static bool is_push32(const Insn *in)
@@ -2699,6 +3031,7 @@ static unsigned emit_stack_run(Em *e, const Block *b, unsigned i, const Vm *vm)
     } else {
         mov_w(e, W9, k_rmap[R_ESP]);
     }
+    e->pc_stack = e->flat; /* v0.22.14: como un push o un pop solo, no mira la página */
     emit_page_n(e, push, 4 * k, &s1, &s2, &s3);
     acc1(e);
     E(e, 0x8B0B014Du); /* add x13, x10, x11 */
@@ -2720,6 +3053,11 @@ static unsigned emit_stack_run(Em *e, const Block *b, unsigned i, const Vm *vm)
         mov_w(e, k_rmap[R_ESP], W9);
     } else {
         addwi(e, k_rmap[R_ESP], W9, 4 * k);
+    }
+    if (!s1 && !s2 && !s3) { /* v0.22.14: sin camino lento */
+        e->nzcv = e->nz_lvl ? nz0 : 0;
+        e->nzcv_prev = 0;
+        return k;
     }
     uint32_t *done = fwd_b(e);
     patch(e, s1);
@@ -2864,6 +3202,9 @@ static bool jit_compile(Cpu *c, Block *b)
         const char *l = getenv("CPU_JIT_LENTO");
         g_jit_lento = l ? atoi(l) : 0;
     }
+    if (g_jit_no_grp < 0) {
+        g_jit_no_grp = getenv("CPU_SIN_GRUPOS") != NULL;
+    }
     if (g_jit_no_nzmem < 0) {
         g_jit_no_nzmem = getenv("CPU_SIN_NZ") != NULL;
     }
@@ -2908,6 +3249,7 @@ static bool jit_compile(Cpu *c, Block *b)
         pc_drop_all(&e);
         e.pc_cand = false;
         e.nz_lvl = nz_lvl;
+        e.grp = false;
         uint8_t nz_kind = 0;
         e.xc_on = g_jit_xc && !xc_off;
         if (g_jit_flat < 0) {
@@ -2915,6 +3257,7 @@ static bool jit_compile(Cpu *c, Block *b)
         }
         /* v0.18.88: la memoria plana si la hay y no falló ningún tramo (entonces la pila podría no estar) */
         e.flat = g_jit_flat && c->vm->flat && c->vm->fslow && !c->vm->flat_fails;
+        e.grp = e.flat && g_link_on && !b->nogrp && !g_jit_lento && !g_jit_no_grp;
         e.xl = e.xd = 0;
         e.ea_mark = NULL;
         memset(e.pc, 0, sizeof(e.pc));
@@ -3023,6 +3366,9 @@ static bool jit_compile(Cpu *c, Block *b)
             e.fj = false;
             unsigned run = emit_stack_run(&e, b, i, c->vm);
             if (run) {
+                for (unsigned j = 0; j < run; j++) {
+                    hp_after(&e, &b->in[i + j], seg);
+                }
                 i += run - 1;
                 stale = true;
                 e.lf_dead = false;
@@ -3037,6 +3383,7 @@ static bool jit_compile(Cpu *c, Block *b)
             }
             e.pc_cand = g_jit_pc && (pc_cand_insn(&b->in[i]) || pc_stack_op(&b->in[i]));
             stale = emit_insn(&e, b, i, c->vm);
+            hp_after(&e, &b->in[i], seg);
             e.pc_cand = false;
             if (e.nzcv_only) {
                 nz_kind = (uint8_t)nzcv_kind(&b->in[i]);

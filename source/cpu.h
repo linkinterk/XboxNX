@@ -108,6 +108,7 @@ typedef struct Cpu {
     uint64_t st_t_all, st_t_jit, st_t_int, st_t_step, st_t_get;
     uint64_t st_t_iter; /* principio de la vuelta medida de run_blocks (0: no se mide) */
     uint64_t st_t_dec; /* de st_t_get, lo que fue decodificar (bloque nuevo o pisado) */
+    uint64_t st_nogrp; /* v0.22.14: bloques traducidos otra vez sin accesos en grupo */
     uint32_t jit_stop_eip;              /* JIT: la instrucción en que paró */
     uint64_t jit_nz;                    /* v0.22.14: NZCV mientras corre una función de C */
     uint64_t jit_b0;                    /* v0.22.14: el presupuesto con que se entró al JIT */

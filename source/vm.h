@@ -57,6 +57,8 @@ typedef struct Vm {
 
 #define VM_FS_RD 1u
 #define VM_FS_WR 2u
+#define VM_FS_RD2 4u /* v0.22.14: esta página o la que sigue: leer (y WR2: escribir) por el lento */
+#define VM_FS_WR2 8u
 
 /* Alguien escribió en la página física p (toda). */
 void vm_flat_code_changed(Vm *vm, uint32_t p);

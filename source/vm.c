@@ -79,7 +79,7 @@ bool vm_init(Vm *vm)
             vm_free(vm);
             return false;
         }
-        memset(vm->fslow, VM_FS_RD | VM_FS_WR, VPAGES);
+        memset(vm->fslow, VM_FS_RD | VM_FS_WR | VM_FS_RD2 | VM_FS_WR2, VPAGES);
         for (uint32_t p = 0; p < PPAGES; p++) { /* el espejo ya está en la ventana */
             vm->inflat[(VM_MIRROR_BASE / VM_PAGE) + p] = 1;
             fs_page(vm, (VM_MIRROR_BASE / VM_PAGE) + p);
