@@ -731,16 +731,13 @@ static size_t live_walk(int what, const char *dir, int depth, unsigned *left, ui
     return got;
 }
 
-/* Una de las tres: a b (cuántos bytes, 0 no está). title: el juego. */
-static size_t live_find(Kernel *k, int what, uint32_t title, uint8_t *b, size_t cap)
+static size_t live_search(Kernel *k, int what, uint32_t title, uint8_t *b, size_t cap)
 {
     static const char *const var[] = {"RECOMP_XBOX_EEPROM=", "RECOMP_XBOX_TITLE_KEYS=", "RECOMP_DISK_CONFIG="};
-    char nm[32], p[512], h2[300];
-    snprintf(nm, sizeof(nm), "claves_%08X.bin", (unsigned)title);
-    eeprom_beside(k, what == LIVE_EEPROM ? "eeprom_consola.bin" : what == LIVE_KEYS ? nm : "cuenta_live.bin", p, sizeof(p));
-    size_t n = live_try(what, p, b, cap);
-    if (n || (what == LIVE_KEYS && title != 0x4D530064u)) { /* las de h2nx son de Halo 2 */
-        return n;
+    char p[512], h2[300];
+    size_t n = 0;
+    if (what == LIVE_KEYS && title != 0x4D530064u) { /* las de h2nx son de Halo 2 */
+        return 0;
     }
     eeprom_beside(k, "", h2, sizeof(h2) - 8); /* .../switch/XboxNX/ */
     size_t l = strlen(h2);
@@ -790,6 +787,44 @@ static size_t live_find(Kernel *k, int what, uint32_t title, uint8_t *b, size_t 
     return n ? n : live_walk(what, h2, 3, &left, b, cap);
 }
 
+/* Una de las tres: a b (cuántos bytes, 0 no está). title: el juego.
+ * v0.23.1: lo que se halla en h2nx se copia a la carpeta de XboxNX, y desde
+ * ahí ya no hace falta h2nx. La EEPROM, como eeprom_live.bin y no como
+ * eeprom_consola.bin: esa se usa siempre, y cambiaría la firma de las
+ * partidas del disco de siempre. */
+static size_t live_find(Kernel *k, int what, uint32_t title, uint8_t *b, size_t cap)
+{
+    char nm[32], p[300], t[308];
+    snprintf(nm, sizeof(nm), "claves_%08X.bin", (unsigned)title);
+    if (what == LIVE_EEPROM) {
+        eeprom_beside(k, "eeprom_consola.bin", p, sizeof(p));
+        size_t n = live_try(what, p, b, cap);
+        if (n) {
+            return n;
+        }
+    }
+    eeprom_beside(k, what == LIVE_EEPROM ? "eeprom_live.bin" : what == LIVE_KEYS ? nm : "cuenta_live.bin", p, sizeof(p));
+    size_t n = live_try(what, p, b, cap);
+    if (n || !(n = live_search(k, what, title, b, cap))) {
+        return n;
+    }
+    /* entera o nada: a un nombre aparte, y luego el suyo */
+    snprintf(t, sizeof(t), "%s.tmp", p);
+    FILE *f = fopen(t, "wb");
+    if (f) {
+        bool ok = fwrite(b, 1, n, f) == n;
+        ok &= fclose(f) == 0;
+        if (ok) {
+            remove(p); /* una que no valía */
+            ok = rename(t, p) == 0;
+        }
+        if (!ok) {
+            remove(t);
+        }
+    }
+    return n;
+}
+
 static char g_live[96] = "se mira al arrancar un juego";
 static bool g_live_on;
 const char *kernel_live_info(void) { return g_live; }
@@ -803,7 +838,7 @@ bool kernel_live_ready(const char *hdd_root)
     bool ok = live_find(&t, LIVE_EEPROM, 0, e, sizeof(e)) != 0;
     memset(e, 0, sizeof(e));
     if (!ok) {
-        snprintf(g_live, sizeof(g_live), "falta eeprom_consola.bin (256 bytes)");
+        snprintf(g_live, sizeof(g_live), "falta la EEPROM de tu consola");
     }
     return ok;
 }

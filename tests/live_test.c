@@ -63,8 +63,16 @@ int main(int argc, char **argv)
     f = fopen(ROOT "_live/raw-partition0.bin", "rb");
     CHECK(f && fread(raw, 1, 0x3000, f) == 0x3000 && raw[0x1900] != cfg[0x900], "pisó la cuenta");
     fclose(f);
-    /* sin red: la EEPROM de h2nx no se usa y las claves no están */
-    CHECK(kernel_init(&k, &vm) || true, "");
+    /* sin h2nx todo sigue: quedó copiado, igual byte a byte */
+    CHECK(!system("rm -rf build-test/sd/h2nx build-test/sd/XboxNX/hdd_live && cmp build-test/sd/XboxNX/eeprom_live.bin "
+                  "build-test/eeprom_consola.bin && ! ls build-test/sd/XboxNX/*.tmp 2>/dev/null"), "la copia de la EEPROM");
+    CHECK(kernel_live_ready(ROOT), "sin h2nx no hay EEPROM");
+    kio_set_media(&k, NULL, ROOT "_live");
+    CHECK(kernel_net_identity(&k, true, mac2) && !memcmp(mac2, e + 0x40, 6), "identidad sin h2nx");
+    CHECK(strstr(kernel_live_info(), "claves bien") && strstr(kernel_live_info(), "cuenta bien"), "claves o cuenta sin h2nx");
+    /* y fuera de Insignia la copia no se usa: las partidas de siempre valen */
+    kio_set_media(&k, NULL, ROOT);
+    CHECK(!kernel_net_identity(&k, false, mac2) && memcmp(mac2, e + 0x40, 6), "usó la EEPROM fuera de Insignia");
     puts("todo bien (identidad)");
     return 0;
 }

@@ -150,6 +150,9 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.23.1: lo de Insignia que se halla en h2nx se copia a /switch/XboxNX la primera vez
+(`eeprom_live.bin`, `claves_4D530064.bin`, `cuenta_live.bin`): después h2nx no hace falta.
+
 v0.23.0 (red): la tarjeta de red del Xbox (source/net.c, adaptada de h2nx: xboxrecomp-toolkit,
 MIT, sp00nz). Menú > Red: System Link por Wi-Fi (mismo formato que h2nx, UDP 30740) e
 Insignia. Para Insignia hace falta lo tuyo, que XboxNX solo lee: `eeprom_consola.bin`,
