@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.8
+
+- Versión de diagnóstico para la descarga de la actualización de Halo 2. La consola ya entra a Insignia y empieza a bajarla, pero el actualizador corta la descarga y su texto no se ve.
+- Cada programa deja su informe aparte (`parada_update.xbe.txt`), también al volver al juego, con las comprobaciones de firmas y más llamadas.
+- `programa_update.xbe` es una copia del actualizador de tu disco, para estudiar el fallo. No lleva datos tuyos; no la publiques, es de Microsoft.
+
 ## 0.20.7
 
 - El actualizador de Halo 2 se quedaba congelado con la imagen en pantalla. Un programa que sube la prioridad, llama al kernel y la baja sin parar podía dejar sin turno al video y a los demás hilos. Ahora lo pendiente corre en cuanto baja la prioridad, como en un Xbox. Vale para todos los juegos.

@@ -1839,7 +1839,14 @@ static uint64_t XcPKEncPublic(KCall *c)
 static uint64_t XcVerifyPKCS1Signature(KCall *c)
 {
     uint8_t le[1024], digest[20];
+    size_t sl = strlen(c->k->sigs);
+    snprintf(c->k->sigs + sl, sizeof(c->k->sigs) - sl, "clave %08X: \"%08X\", %u bytes, %u bits, e %u, IRQL %u%s", (unsigned)c->a[1],
+             (unsigned)vm_rd32(c->vm, c->a[1]), (unsigned)vm_rd32(c->vm, c->a[1] + 4), (unsigned)vm_rd32(c->vm, c->a[1] + 8),
+             (unsigned)vm_rd32(c->vm, c->a[1] + 16), (unsigned)rd8(c->k, K_KPCR_VA + 0x24),
+             c->a[1] == kernel_data_va(c->k, "XePublicKeyData") ? " (la de Microsoft del kernel)" : "");
+    sl = strlen(c->k->sigs);
     if (!pk_public(c->k, c->a[1], c->a[0], le)) {
+        snprintf(c->k->sigs + sl, sizeof(c->k->sigs) - sl, ": sin clave válida\n");
         return 0;
     }
     uint32_t len = vm_rd32(c->vm, c->a[1] + 8) / 8;
@@ -1849,7 +1856,9 @@ static uint64_t XcVerifyPKCS1Signature(KCall *c)
         fwd &= le[19 - i] == digest[i];          /* el final del bloque big-endian */
         rev &= le[i] == digest[19 - i];
     }
-    (void)len;
+    snprintf(c->k->sigs + sl, sizeof(c->k->sigs) - sl, ": %s, relleno %02X %02X %02X\n", fwd || rev ? "vale" : "NO vale",
+             len >= 3 && len <= sizeof(le) ? le[len - 1] : 0, len >= 3 && len <= sizeof(le) ? le[len - 2] : 0,
+             len >= 3 && len <= sizeof(le) ? le[len - 3] : 0);
     return fwd || rev;
 }
 

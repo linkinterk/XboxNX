@@ -49,6 +49,7 @@ typedef struct Runner {
     unsigned ncalls;         /* total de llamadas */
     unsigned distinct;
     unsigned simulated;      /* llamadas contestadas con un 0 simulado */
+    bool verbose;            /* v0.20.8: el registro de E/S lleva también las demás llamadas (menos las que se repiten sin parar) */
     uint64_t idle_skips;     /* bucles de espera saltados */
     uint8_t seen[K_ORDINAL_MAX];
     uint32_t counts[K_ORDINAL_MAX]; /* llamadas de cada función del kernel */

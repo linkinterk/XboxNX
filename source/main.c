@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.7"
+#define APP_VER   "0.20.8"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -269,6 +269,7 @@ static void start_run(void)
     }
     g_kernel.ns_per_instr = g_nspi;
     runner_boot(&g_run, &g_vm, &g_kernel, &g_load);
+    g_run.verbose = g_game.other && strncasecmp(strrchr(g_kernel.boot_path, '\\') ? strrchr(g_kernel.boot_path, '\\') + 1 : "", "default.xbe", 11);
     sampler_set_status(estado_linea);
     sampler_start(&g_run.cpu.jit_cur, &g_vm, APP_VER); /* etapa 5: perfil.txt y caja_negra.txt */
     crash_set_eip(&g_run.cpu.eip);
@@ -287,6 +288,40 @@ static char g_next_path[200];
 static bool g_next, g_next_on;
 static int g_next_fonts;
 
+/* v0.20.8: el informe de cada programa va en su archivo (parada_update.xbe.txt):
+ * al volver al juego, el del actualizador ya no se pierde. */
+static void parada(void)
+{
+    const char *n = "";
+    char p[300], b[200];
+    if (g_game.other) {
+        snprintf(b, sizeof(b), "%s", g_kernel.boot_path);
+        char *s = strrchr(b, '\\');
+        n = s ? s + 1 : b;
+    }
+    snprintf(p, sizeof(p), "sdmc:/switch/XboxNX/parada%s%.60s.txt", *n ? "_" : "", n);
+    dump_text(&g_run, p);
+}
+
+/* Una copia del actualizador (un archivo del disco, sin datos del jugador)
+ * para estudiar por qué falla. */
+static void copia_programa(const char *file)
+{
+    char p[300];
+    snprintf(p, sizeof(p), "sdmc:/switch/XboxNX/programa_%.60s", file);
+    uint32_t n = g_game.xbe_file.size;
+    struct stat st;
+    uint8_t *b = n && n <= (8u << 20) && stat(p, &st) != 0 ? malloc(n) : NULL;
+    if (b && xdisc_read(game_xbe_src(&g_game), &g_game.xbe_file, 0, b, n)) {
+        FILE *f = fopen(p, "wb");
+        if (f) {
+            fwrite(b, 1, n, f);
+            fclose(f);
+        }
+    }
+    free(b);
+}
+
 static void relaunch(void)
 {
     static u64 first;
@@ -297,6 +332,9 @@ static void relaunch(void)
         n = 0;
     }
     g_run.relaunch = false;
+    if (g_game.other) {
+        parada(); /* en qué quedó el que se va */
+    }
     FILE *f = fopen("sdmc:/switch/XboxNX/reinicios.txt", "a");
     if (f) {
         fprintf(f, "v%s: %08X pide abrir \"%s\" (tipo %u)%s\n", APP_VER, (unsigned)g_run.launch_title, g_run.launch_path,
@@ -337,6 +375,9 @@ static bool relaunch_apply(void)
     }
     if (ok) {
         kio_set_d(dir);
+        if (disc && strcasecmp(file, "default.xbe")) {
+            copia_programa(file);
+        }
         g_next_fonts = kio_dash_fonts(&g_kernel);
         g_kernel.boot_page = g_next_page;
     }
@@ -1525,8 +1566,8 @@ int main(int argc, char **argv)
                     g_ui.run_screen = false;
                     if (g_game.other && g_run.state == RUN_ACTIVE) {
                         /* v0.20.7: un actualizador que parece pegado: en qué está */
-                        dump_text(&g_run, "sdmc:/switch/XboxNX/parada.txt");
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "En qué está el programa: switch/XboxNX/parada.txt (X: volver a la pantalla)");
+                        parada();
+                        snprintf(g_ui.toast, sizeof(g_ui.toast), "En qué está el programa: switch/XboxNX (parada...txt) · X: volver");
                     }
                     dirty = true;
                 } else {
@@ -1653,9 +1694,9 @@ int main(int argc, char **argv)
                     relaunch();
                 } else if (g_run.state != RUN_ACTIVE) {
                     /* v0.20.5: paró solo: el motivo a la vista, y en parada.txt */
-                    dump_text(&g_run, "sdmc:/switch/XboxNX/parada.txt");
+                    parada();
                     g_ui.run_screen = false;
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "El programa se detuvo: el motivo quedó en switch/XboxNX/parada.txt");
+                    snprintf(g_ui.toast, sizeof(g_ui.toast), "El programa se detuvo: el motivo quedó en switch/XboxNX (parada...txt)");
                 }
                 int cs = hw_capture_state();
                 if (cs != g_cap_seen) {

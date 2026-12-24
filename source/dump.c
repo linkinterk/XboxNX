@@ -70,6 +70,7 @@ static void text(FILE *f, const Runner *r)
             k->in_isr, k->in_dpc, k->ndpc, k->isrs_run, k->dpcs_run, k->cur);
     fprintf(f, "archivos: %u lecturas %llu bytes, %u escrituras, %u abiertos; fallidas %u, última %s\n", k->reads,
             (unsigned long long)k->bytes_read, k->writes, k->files_open, k->open_fails, k->last_fail);
+    fprintf(f, "\nFIRMAS\n%s\n", k->sigs[0] ? k->sigs : "(ninguna)\n");
     fprintf(f, "APC: %u encolados %u corridos\n\nHILOS\n", k->apcs_queued, k->apcs_run);
     for (int i = 0; i < K_MAX_THREADS; i++) {
         const KThread *t = &k->threads[i];

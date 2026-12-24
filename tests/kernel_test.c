@@ -69,6 +69,7 @@ static void wr(uint32_t va, uint32_t v) { vm_wr32(&vm, va, v); }
 
 /* ---- ensamblador mínimo para las pruebas de hilos ---- */
 #define CODE 0x00020000u
+#include "rsa_vec.inc"
 static uint8_t g_code[0x2000];
 static uint32_t g_pc;
 
@@ -257,6 +258,16 @@ static void thread_tests(void)
     printf("3b hilos: %u cambios, %llu ns virtuales, fin: %s\n", k.switches, (unsigned long long)k.now_ns,
            g_run.end);
 
+    { /* v0.20.8: las firmas de los paquetes de Xbox Live */
+        uint32_t at = SCRATCH + 0x400;
+        uint8_t z = k_rsa_sig[5] ^ 1;
+        vm_write(&vm, at, k_rsa_pub, sizeof(k_rsa_pub)), vm_write(&vm, at + 0x100, k_rsa_sig, sizeof(k_rsa_sig)), vm_write(&vm, at + 0x200, k_rsa_dig, 20);
+        CHECK((call("XcVerifyPKCS1Signature", at + 0x100, at, at + 0x200, 0, 0) & 0xFF) == 1);
+        vm_write(&vm, at + 0x105, &z, 1);
+        CHECK((call("XcVerifyPKCS1Signature", at + 0x100, at, at + 0x200, 0, 0) & 0xFF) == 0);
+        CHECK((call("XcVerifyPKCS1Signature", at + 0x100, at + 0x100, at + 0x200, 0, 0) & 0xFF) == 0);
+        CHECK(strstr(k.sigs, "1024 bits") && strstr(k.sigs, ": vale") && strstr(k.sigs, "NO vale") && strstr(k.sigs, "sin clave"));
+    }
     /* v0.20.7: un hilo que sube el IRQL, llama al kernel y lo baja, sin
      * parar: el turno le vence siempre arriba. El DPC en cola y el otro hilo
      * tienen que correr igual (antes, nunca). */
