@@ -9,8 +9,8 @@
 
 #include "vm.h"
 
-/* cur: Cpu.jit_cur (el bloque que corre ahora, 0 fuera del JIT). */
-void sampler_start(const volatile uint32_t *cur, Vm *vm, const char *version);
+/* cur: Cpu.jit_cur (apunta al EIP del bloque que corre ahora, NULL fuera del JIT). */
+void sampler_start(const uint32_t *const volatile *cur, Vm *vm, const char *version);
 /* al salir de la app (antes de liberar la RAM del Xbox) */
 void sampler_stop(void);
 

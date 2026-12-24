@@ -61,7 +61,9 @@ bool vm_init(Vm *vm)
     vm->code = calloc(PPAGES, 1);
     vm->gen = calloc(PPAGES, sizeof(uint32_t));
     vm->cbits = calloc(PPAGES, sizeof(uint8_t *));
-    if (!vm->ram || !vm->pt || !vm->used || !vm->code || !vm->gen || !vm->cbits) {
+    vm->vgen = calloc(VPAGES, sizeof(uint32_t));
+    vm->rev = calloc(PPAGES, sizeof(uint32_t));
+    if (!vm->vgen || !vm->rev || !vm->ram || !vm->pt || !vm->used || !vm->code || !vm->gen || !vm->cbits) {
         vm_free(vm);
         return false;
     }
@@ -73,8 +75,7 @@ bool vm_init(Vm *vm)
     if (vm->flat) {
         vm->fslow = malloc(VPAGES);
         vm->inflat = calloc(VPAGES, 1);
-        vm->rev = calloc(PPAGES, sizeof(uint32_t));
-        if (!vm->fslow || !vm->inflat || !vm->rev) {
+        if (!vm->fslow || !vm->inflat) {
             vm_free(vm);
             return false;
         }
@@ -107,6 +108,7 @@ void vm_free(Vm *vm)
     free(vm->used);
     free(vm->code);
     free(vm->gen);
+    free(vm->vgen);
     if (vm->cbits) {
         for (uint32_t p = 0; p < PPAGES; p++) {
             free(vm->cbits[p]);
@@ -260,6 +262,7 @@ void vm_unmap(Vm *vm, uint32_t va, uint32_t len)
             }
             vm_free_phys(vm, (*e - 1) * VM_PAGE, VM_PAGE);
             *e = 0;
+            vm->vgen[a / VM_PAGE]++;
         }
     }
     if (vm->flat && v1 > v0) {
@@ -306,6 +309,7 @@ bool vm_alloc_at(Vm *vm, uint32_t va, uint32_t len)
                 break;
             }
             vm->pt[k] = p + 1;
+            vm->vgen[k]++;
             if (vm->rev) {
                 vm->rev[p] = k + 1;
             }

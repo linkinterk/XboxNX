@@ -32,7 +32,7 @@ static Slot g_h[HSIZE];
 static uint32_t g_total, g_out[PROF_N + 1], g_zh[Z_N];
 static uint32_t g_pz[Z_N], g_pn, g_pbusy; /* v0.18.95: el hilo del push buffer */
 static uint32_t g_gz[Z_N + 1], g_gn; /* el hilo de la GPU: por zona, [Z_N] sin trabajo */
-static const volatile uint32_t *g_cur;
+static const uint32_t *const volatile *g_cur;
 static Vm *g_vm;
 static const char *g_version;
 
@@ -283,7 +283,8 @@ static void thr(void *arg)
     uint64_t t0 = armGetSystemTick(), t_cn = t0;
     while (g_on) {
         svcSleepThread(250000);
-        uint32_t eip = *g_cur;
+        const uint32_t *cur = *g_cur; /* v0.22.14: en la cabecera del bloque traducido */
+        uint32_t eip = cur ? *cur : 0;
         int p = prof_now();
         if (eip && (p < 0 || p == PROF_CPU)) {
             add(eip); /* en el código del juego (o en lo que llama del CPU) */
@@ -335,7 +336,7 @@ static void thr(void *arg)
     }
 }
 
-void sampler_start(const volatile uint32_t *cur, Vm *vm, const char *version)
+void sampler_start(const uint32_t *const volatile *cur, Vm *vm, const char *version)
 {
     if (g_on) {
         return;
@@ -362,7 +363,7 @@ void sampler_stop(void) {}
 void sampler_set_status(void (*fn)(char *out, unsigned n)) { (void)fn; }
 void sampler_mark_clean(const char *end) { (void)end; }
 
-void sampler_start(const volatile uint32_t *cur, Vm *vm, const char *version)
+void sampler_start(const uint32_t *const volatile *cur, Vm *vm, const char *version)
 {
     (void)cur;
     (void)vm;

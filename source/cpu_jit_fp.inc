@@ -1951,7 +1951,9 @@ static void emit_kcall(Em *e, const Block *b, unsigned i, const Vm *vm)
     regs_spill(e);
     movx_r(e, X0, XC);
     adr_insn(e, i);
-    E(e, 0x91000000u | (i & 0xFFFu) << 10 | 24u << 5 | 2u); /* add x2, x24, #i */
+    ldrx(e, 2, XC, OFF(jit_b0));
+    E(e, 0xCB170042u);                                               /* sub x2, x2, x23 */
+    E(e, 0xD1000000u | (b->n - i) << 10 | 2u << 5 | 2u);             /* sub x2, x2, #(n - i): las de antes */
     movx(e, W9, (uint64_t)(uintptr_t)jit_kfast);
     xc_blr(e); /* blr x9 (v0.18.80: con los xmm a salvo) */
     regs_load(e);

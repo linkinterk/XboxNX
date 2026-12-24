@@ -33,6 +33,8 @@ typedef struct Vm {
      * vuelven a traducir. */
     uint8_t *code;
     uint32_t *gen;
+    uint32_t *vgen;        /* v0.22.14, por página virtual: sube si cambia su página física o su código
+                            * (una sola mirada al entrar a un bloque del JIT, en vez de pt[] y gen[]) */
     /* Qué bytes de cada página con código son instrucciones decodificadas
      * (512 bytes, un bit por byte; solo las páginas que lo necesitan): una
      * escritura en datos de la misma página no obliga a traducir otra vez. */
@@ -67,6 +69,12 @@ static inline void vm_touch(Vm *vm, uint32_t p)
             vm_flat_code_changed(vm, p);
         }
         vm->gen[p]++;
+        if (vm->vgen) { /* sus dos direcciones: el espejo y la del juego */
+            vm->vgen[(VM_MIRROR_BASE >> 12) + p]++;
+            if (vm->rev && vm->rev[p]) {
+                vm->vgen[vm->rev[p] - 1]++;
+            }
+        }
         vm->rewrites++;
         if (vm->cbits && vm->cbits[p]) {
             memset(vm->cbits[p], 0, 512);

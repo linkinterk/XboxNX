@@ -109,7 +109,8 @@ typedef struct Cpu {
     uint64_t st_t_iter; /* principio de la vuelta medida de run_blocks (0: no se mide) */
     uint64_t st_t_dec; /* de st_t_get, lo que fue decodificar (bloque nuevo o pisado) */
     uint32_t jit_stop_eip;              /* JIT: la instrucción en que paró */
-    volatile uint32_t jit_cur;          /* etapa 5: el bloque del JIT que corre ahora (0: fuera); lo muestrea sampler.c */
+    uint64_t jit_b0;                    /* v0.22.14: el presupuesto con que se entró al JIT */
+    const uint32_t *volatile jit_cur;   /* etapa 5: al EIP del bloque del JIT que corre ahora (NULL: fuera); lo muestrea sampler.c */
 } Cpu;
 
 void cpu_init(Cpu *c, Vm *vm);
