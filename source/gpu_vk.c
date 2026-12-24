@@ -326,10 +326,23 @@ static VkrTex *texture_for(const GpuTex *t)
     if (!t->w || !t->h || t->w > 4096 || t->h > 4096) {
         return NULL;
     }
-    /* una superficie dibujada por la GPU: su imagen directo */
+    /* v0.22.4: la pantalla misma como textura (el menú de Halo 2, el
+     * resplandor): lo dibujado hasta ahora. Antes salía el primer cuadro de esa
+     * dirección, de cuando todavía no se sabía que era la pantalla, congelado. */
+    if (!t->cube && t->linear && is_front(t->addr) && s_w) {
+        VkrTex *mt = vkr_main_tex(V);
+        if (mt) {
+            g_st->swz_direct++;
+            return mt;
+        }
+    }
+    /* una superficie dibujada por la GPU: su imagen directo. DXT, con paleta o
+     * YUV no puede serlo: el juego reusó esa memoria para otra cosa. */
     {
         uint32_t ow, oh;
-        if (!t->cube && vkr_offscreen_size(V, t->addr, &ow, &oh)) {
+        bool other = t->fmt == 0x0C || t->fmt == 0x0E || t->fmt == 0x0F || t->fmt == 0x0B || t->fmt == 0x24 ||
+                     t->fmt == 0x25;
+        if (!t->cube && !other && vkr_offscreen_size(V, t->addr, &ow, &oh)) {
             VkrTex *ot = vkr_offscreen_tex(V, t->addr);
             if (ot) {
                 g_st->swz_direct++;
@@ -554,8 +567,12 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
         st->addr_v[k] = t->av ? t->av : 1;
         st->linear[k] = !t->bilinear ? 0 : (t->mip || t->cube) ? 1 : 2;
         if (t->linear && !t->cube) {
-            u->tex_scale[k][0] = 1.0f / (float)t->w;
-            u->tex_scale[k][1] = 1.0f / (float)t->h;
+            uint32_t tw = t->w, th = t->h;
+            if (is_front(t->addr) && s_w) {
+                tw = s_w, th = s_h; /* el destino puede ser más grande que lo que pide */
+            }
+            u->tex_scale[k][0] = 1.0f / (float)tw;
+            u->tex_scale[k][1] = 1.0f / (float)th;
         }
         u->tex_scale[k][2] = t->cube && vt ? ((vkr_tex_flags(vt) & VKR_TEX_CUBE) ? 2.0f : 1.0f) : 0.0f;
         u->tex_scale[k][3] = (float)t->h;
@@ -1047,14 +1064,46 @@ void gvk_flush_surface_async(uint32_t pa)
     }
 }
 
+/* v0.22.4: un informe listo: a la RAM, como el NV2A (hora, cuenta y al final
+ * la marca de hecho; mientras, D3D lo ve pendiente y usa el anterior) */
+static void report_write(uint32_t pa, uint64_t stamp, uint32_t count)
+{
+    pa &= g_ram_size - 1;
+    if (!g_ram || pa + 16 > g_ram_size) {
+        return;
+    }
+    uint8_t *p = g_ram + pa;
+    memcpy(p, &stamp, 8);
+    memcpy(p + 8, &count, 4);
+    __atomic_store_n((uint32_t *)(void *)(p + 12), 0u, __ATOMIC_RELEASE);
+}
+
+void gvk_query_reset(void)
+{
+    if (V) {
+        vkr_zpass(V, 2);
+    }
+}
+
+bool gvk_query_report(uint32_t pa, uint64_t stamp)
+{
+    if (!V || !vkr_zpass_report(V, pa, stamp)) {
+        report_write(pa, stamp, 0x10000); /* sin dónde anotarla: visible */
+    }
+    return true;
+}
+
 void gvk_end_frame(void)
 {
     s_frame++;
+    if (V) {
+        vkr_zpass_poll(V, report_write);
+    }
 }
 
 uint32_t gvk_query_collect(void)
 {
-    return 0x10000; /* etapa 1: visible (vkr responde las pruebas aparte) */
+    return 0x10000; /* al momento no se sabe: visible (las de verdad, gvk_query_report) */
 }
 
 void gvk_reset(void)

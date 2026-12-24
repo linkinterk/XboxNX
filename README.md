@@ -150,6 +150,12 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.4 (Vulkan): la pantalla como textura. Cuando el juego usa lo que está
+dibujando como textura (el menú de Halo 2, el resplandor), se le daba el primer
+cuadro de esa dirección, congelado; ahora, lo dibujado hasta ese momento, como
+h2nx. Las pruebas de visibilidad (destellos) se miden de verdad, y el juego
+consigue los 4 KB de los primeros 16 MB donde se anotan.
+
 v0.22.3: vigía de Halo 2 (`source/halo2_vigia.inc`). El tranvía de Cairo Station
 se borraba al arrancar; todavía no se sabe quién lo pide. Se anota en
 `borrados.txt` y, mientras, el tranvía en marcha no se borra (parche).

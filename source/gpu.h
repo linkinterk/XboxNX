@@ -134,6 +134,9 @@ void gpu_readback_poll(void);
  * último reset (espera a la GPU), y empezar de nuevo. */
 uint32_t gpu_query_collect(void);
 void gpu_query_reset(void);
+/* v0.22.4, solo Vulkan: el informe se escribe en pa cuando la GPU termina (sin
+ * esperarla). false: no hay Vulkan, contestar con gpu_query_collect. */
+bool gpu_query_report(uint32_t pa, uint64_t stamp);
 /* Copiar a la RAM todas las superficies (antes de que el CPU lea). */
 void gpu_flush_all(void);
 /* La RAM de la superficie cambió por otro lado: volver a subirla. */

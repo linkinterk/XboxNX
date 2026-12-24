@@ -3284,7 +3284,15 @@ static uint32_t impl_query_collect(void)
     return sum > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)sum;
 }
 
-static void impl_query_reset(void) { g_qn = 0; }
+static void impl_query_reset(void)
+{
+    g_qn = 0;
+#if defined(XBOXNX_VULKAN)
+    if (g_vk) {
+        gvk_query_reset();
+    }
+#endif
+}
 
 /* Las operaciones del esténcil del NV2A (las de D3D con los valores de GL). */
 static GLenum stencil_op(uint32_t v)
@@ -4019,7 +4027,7 @@ static void qc_wait(QCond *c, QMutex *m, uint64_t ns)
 #ifndef Q_SIZE
 #define Q_SIZE (32u << 20)
 #endif
-enum { C_PAD, C_DRAW, C_CLEAR_C, C_CLEAR_Z, C_FLIP, C_END_FRAME, C_INVAL, C_QRESET, C_COMPILE, C_CALL };
+enum { C_PAD, C_DRAW, C_CLEAR_C, C_CLEAR_Z, C_FLIP, C_END_FRAME, C_INVAL, C_QRESET, C_QREPORT, C_COMPILE, C_CALL };
 
 typedef struct QHdr {
     uint32_t type, len; /* len: todo, múltiplo de 16 */
@@ -4512,6 +4520,14 @@ static void q_exec(const QHdr *h)
     case C_QRESET:
         impl_query_reset();
         break;
+#if defined(XBOXNX_VULKAN)
+    case C_QREPORT: {
+        uint64_t v[2];
+        memcpy(v, body, 16);
+        gvk_query_report((uint32_t)v[0], v[1]);
+        break;
+    }
+#endif
     case C_COMPILE: {
         uint64_t key;
         memcpy(&key, body, 8);
@@ -4963,6 +4979,22 @@ void gpu_query_reset(void)
     q_simple(C_QRESET, NULL, 0);
 }
 
+bool gpu_query_report(uint32_t pa, uint64_t stamp)
+{
+#if defined(XBOXNX_VULKAN)
+    if (g_vk && G.on) {
+        if (!Q.on) {
+            return gvk_query_report(pa, stamp);
+        }
+        uint64_t v[2] = {pa, stamp};
+        q_simple(C_QREPORT, v, 16);
+        return true;
+    }
+#endif
+    (void)pa, (void)stamp;
+    return false;
+}
+
 void gpu_readback_poll(void)
 {
     if (!Q.on) {
@@ -5168,6 +5200,7 @@ bool gpu_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1,
 void gpu_flush_surface(uint32_t pa) { (void)pa; }
 uint32_t gpu_query_collect(void) { return 0; }
 void gpu_query_reset(void) {}
+bool gpu_query_report(uint32_t pa, uint64_t stamp) { (void)pa, (void)stamp; return false; }
 void gpu_flush_surface_async(uint32_t pa) { (void)pa; }
 int gpu_frames_behind(void) { return -1; }
 void gpu_prof_text(char *out, size_t n) { if (n) out[0] = 0; }

@@ -35,6 +35,38 @@ static void ins(uint32_t *t, int op, int vin, int con, int out, int fin)
 }
 static uint64_t cpu_ns(void) { struct timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
 
+/* v0.22.4: un rectángulo que muestra la textura lineal de 32 bits de tex_pa (0: blanco) */
+static void tex_decode(const void *ctx, int face, uint32_t *out)
+{
+    uint32_t pa;
+    (void)face;
+    memcpy(&pa, ctx, 4), memcpy(out, ram + pa, W * H * 4);
+}
+static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, uint32_t zeta, bool query)
+{
+    static float v[4 * GPU_VERT_FLOATS];
+    GpuDraw d;
+    memset(&d, 0, sizeof d), memset(v, 0, sizeof v);
+    const int X[4] = {x0, x1, x1, x0}, Y[4] = {y0, y0, y1, y1};
+    for (int i = 0; i < 4; i++) {
+        float *o = v + i * GPU_VERT_FLOATS;
+        o[0] = (float)X[i], o[1] = (float)Y[i], o[2] = 8000000.0f, o[3] = 1;
+        o[4] = o[5] = o[6] = o[7] = 1;
+        o[12] = (float)X[i], o[13] = (float)Y[i], o[15] = 1;
+    }
+    d.prim = 8, d.nverts = 4, d.verts = v, d.color_pa = dst, d.pitch = W * 4, d.fmt = 8, d.w = W, d.h = H, d.x1 = W, d.y1 = H;
+    d.zmax = 16777215.0f, d.cmask = 0x01010101, d.cctl = 1;
+    if (zeta) d.zeta_pa = zeta, d.zpitch = W * 4, d.zfmt = 2, d.dtest = true, d.dfunc = 0x203;
+    d.c_icw[0] = tex_pa ? 0x08200000 : 0x04200000, d.a_icw[0] = tex_pa ? 0x18300000 : 0x14300000;
+    d.c_ocw[0] = d.a_ocw[0] = 0xC0, d.fcw0 = 0x0C, d.fcw1 = 0x1C00;
+    d.query = query;
+    if (tex_pa) {
+        GpuTex *t = &d.tex[0];
+        t->on = t->linear = true, t->mode = 1, t->addr = tex_pa, t->fmt = 0x12, t->w = W, t->h = H, t->au = t->av = 3;
+        t->data = ram + tex_pa, t->bytes = W * H * 4, t->decode = tex_decode, memcpy(t->ctx, &tex_pa, 4);
+    }
+    CHECK(gpu_draw(&d));
+}
 static bool g_cambia;
 static uint64_t cuadro(int reps, uint32_t *out)
 {
@@ -166,6 +198,41 @@ int main(int argc, char **argv)
         for (int i = 0; i < W * H; i++) z_ref += (pant[i] & 0xFFFFFF) != 0x203040;
         printf("dos pasadas con la misma profundidad: %d píxeles de %d\n", z_lit, z_ref);
         CHECK(z_ref > W * H / 2 && z_lit == z_ref);
+    }
+    { /* v0.22.4: la pantalla como textura (el menú de Halo 2, el resplandor):
+       * lo que tiene ahora, no el primer cuadro que se dibujó en esa dirección */
+        const uint32_t FB = 0x02400000u, FC = 0x02800000u, *pant = (uint32_t *)(void *)(ram + FA);
+        gpu_clear_color(FB, W * 4, H, 0, 0, W, H, 0xFFFF0000u, 0xF);
+        quad(FB, 0, 0, 0, 10, 10, 0, false);
+        gpu_flush_surface_async(FB), gpu_end_frame(); /* aquí se sabe que es la pantalla */
+        gpu_clear_color(FB, W * 4, H, 0, 0, W, H, 0xFF00FF00u, 0xF);
+        quad(FC, FB, 0, 0, W, H, 0, false); /* el menú la copia a otro lado... */
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        quad(FA, FC, 0, 0, W, H, 0, false); /* ... y de ahí sale */
+        gpu_flush_surface(FA), gpu_end_frame();
+        int verde = 0;
+        for (int i = 0; i < W * H; i++) verde += (pant[i] & 0xFFFFFF) == 0x00FF00;
+        printf("la pantalla como textura: %d píxeles de %d (el primero %06X)\n", verde, W * H, pant[W * H / 2] & 0xFFFFFF);
+        CHECK(verde == W * H);
+    }
+    { /* v0.22.4: las pruebas de visibilidad cuentan de verdad */
+        const uint32_t ZA = 0x02C00000u, R = 0x03000000u;
+        uint32_t *rep = (uint32_t *)(void *)(ram + R);
+        for (int i = 0; i < 3; i++) rep[i * 4 + 3] = 0x01000000;
+        for (int k = 0; k < 3; k++) { /* 0: a la vista, 1: tapada, 2: media tapada */
+            gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+            quad(FA, 0, 0, 0, 1, 1, ZA, false);
+            gpu_clear_zeta(ZA, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 1);
+            if (k) gpu_clear_zeta(ZA, W * 4, H, 0, 0, k == 1 ? W : 150, H, 0, 2, 1);
+            gpu_query_reset();
+            quad(FA, 0, 100, 100, 200, 200, ZA, true);
+            CHECK(gpu_query_report(R + (uint32_t)k * 16, 77));
+        }
+        for (int i = 0; i < 6; i++) gpu_flush_surface(FA), gpu_end_frame();
+        gpu_flush_all();
+        printf("visibilidad: %u a la vista, %u tapada, %u a medias (listas %d)\n", rep[2], rep[6], rep[10], !rep[3] + !rep[7] + !rep[11]);
+        CHECK(!rep[3] && !rep[7] && !rep[11] && rep[0] == 77);
+        CHECK(rep[2] == 10000 && rep[6] == 0 && rep[10] == 5000);
     }
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);
     CHECK(gpu_stats()->vs_progs == 1 && gpu_stats()->vs_known == (argc > 1));

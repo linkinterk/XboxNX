@@ -187,6 +187,7 @@ typedef struct Kernel {
     KRange pool_free[K_POOL_RANGES];
     unsigned pool_nfree;
     uint32_t pool_len, pool_used;
+    uint32_t spare_used, contig_fails; /* v0.22.4 */
     /* objetos (kob.c) */
     KHandle handles[K_MAX_HANDLES];
     unsigned nobjects;

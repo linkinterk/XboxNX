@@ -833,6 +833,10 @@ static void get_report(Kernel *k, uint32_t v)
         uint32_t pa = dma_base(g_hw.report_inst) + (v & 0x00FFFFFFu);
         uint32_t *p = phys32(k, pa);
         if (p && phys32(k, pa + 12)) {
+            if (!sw_skipping() && gpu_query_report(pa, k->now_ns)) {
+                g_hw.st.report_last = 0x10000;
+                return; /* Vulkan: lo escribe el hilo de la GPU al terminar */
+            }
             /* en los cuadros que no se dibujan (saltar cuadros) no hay
              * cuenta: la última de ese mismo informe */
             static struct {

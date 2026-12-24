@@ -31,6 +31,8 @@
 #define POOL_PA    (K_PA + K_SIZE)  /* justo encima del kernel: 0x50000 */
 #define POOL_SIZE  0x10000u          /* termina antes del bloque fijo de Halo (0x61000) */
 #define POOL_ALIGN 16u
+#define SPARE_PA   0x40000u          /* v0.22.4: del área del kernel, sin usar (ver contig_alloc) */
+#define SPARE_END  0x50000u
 #define POOL_CHUNK 0x10000u
 #define POOL_HDR   16u               /* tamaño del bloque antes de cada uno */
 #define POOL_PAGES 0x53454741u       /* bloque de páginas propias, fuera del pool */
@@ -52,6 +54,8 @@ bool kmm_pool_init(Kernel *k)
     k->pool_nfree = 1;
     k->pool_len = POOL_SIZE;
     k->stack_next = STACK_AREA;
+    k->spare_used = 0;
+    k->contig_fails = 0;
     return true;
 }
 
@@ -186,7 +190,21 @@ static uint32_t contig_alloc(Kernel *k, uint32_t size, uint32_t lo, uint32_t hi,
     }
     size = align_up(size, VM_PAGE);
     uint32_t pa = vm_alloc_phys(k->vm, size, lo, hi, align < VM_PAGE ? VM_PAGE : align);
+    /* v0.22.4: lo que tiene que ir en la RAM baja (hi) y no cabe: Halo 2 la
+     * llena entera, y como aquí lo que puede ir en cualquier lado también toma
+     * lo más bajo, D3D no conseguía los 4 KB (de los primeros 16 MB) donde se
+     * anotan las pruebas de visibilidad: los destellos nunca se medían. Las
+     * últimas 16 páginas del área del kernel no las usa nadie: de ahí. */
+    if (pa == VM_NO_PHYS && hi && align <= VM_PAGE && size <= SPARE_END - SPARE_PA - k->spare_used) {
+        uint32_t p = SPARE_PA + k->spare_used;
+        if (p >= lo && p + size <= hi) {
+            vm_free_phys(k->vm, p, size);
+            pa = vm_alloc_phys(k->vm, size, p, p + size, VM_PAGE);
+            k->spare_used += size;
+        }
+    }
     if (pa == VM_NO_PHYS) {
+        k->contig_fails++;
         return 0;
     }
     uint32_t va = VM_MIRROR_BASE | pa;

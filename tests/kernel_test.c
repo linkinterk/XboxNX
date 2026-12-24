@@ -1599,6 +1599,27 @@ int main(int argc, char **argv)
     CHECK((c & 0x7FFFFFFF) + 0x3000 <= 0x70000);
     /* un pedido imposible devuelve 0 */
     CHECK(call("MmAllocateContiguousMemoryEx", 0x20000, 0x61000, 0x6FFFF, 0, 4) == 0);
+    { /* v0.22.4: con los primeros 16 MB llenos, 4 KB más ahí (el informe de
+       * visibilidad de D3D) salen del área del kernel que nadie usa */
+        uint32_t lleno[600], n = 0, v;
+        for (uint32_t sz = 0x100000; sz >= 0x1000; sz >>= 1) {
+            while (n < 600 && (v = (uint32_t)call("MmAllocateContiguousMemoryEx", sz, 0x61000, 0xFFFFFF, 0, 4)) != 0) {
+                lleno[n++] = v;
+            }
+        }
+        while (n < 600 && (v = (uint32_t)call("MmAllocateContiguousMemoryEx", 0x1000, 0, 0xFFFFFF, 0, 4)) != 0 &&
+               (v & 0x7FFFFFFF) - 0x40000 >= 0x10000) {
+            lleno[n++] = v;
+        }
+        CHECK(n < 600 && v == 0x80040000u);
+        uint32_t v2 = (uint32_t)call("MmAllocateContiguousMemoryEx", 0x1000, 0, 0xFFFFFF, 0, 4);
+        CHECK(v2 == 0x80041000u);
+        call("MmFreeContiguousMemory", v, 0, 0, 0, 0);
+        call("MmFreeContiguousMemory", v2, 0, 0, 0, 0);
+        while (n) {
+            call("MmFreeContiguousMemory", lleno[--n], 0, 0, 0, 0);
+        }
+    }
 
     /* ---- virtual ---- */
     wr(SCRATCH, 0);

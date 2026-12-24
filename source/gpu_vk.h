@@ -23,6 +23,9 @@ void gvk_flush_surface(uint32_t pa);
 void gvk_flush_surface_async(uint32_t pa);
 void gvk_end_frame(void);
 uint32_t gvk_query_collect(void);
+/* v0.22.4: las pruebas de visibilidad de verdad (en el hilo de la GPU) */
+void gvk_query_reset(void);
+bool gvk_query_report(uint32_t pa, uint64_t stamp);
 void gvk_reset(void);
 /* etapa 2: la pantalla directa (ver gpu_vk.c) */
 bool gvk_direct_ready(void);
