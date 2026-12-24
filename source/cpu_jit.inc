@@ -158,6 +158,7 @@ typedef struct Em {
         uint8_t xd, xl; /* v0.18.80: xmm por guardar antes y por recargar después */
         uint8_t nzk; /* v0.18.86: tras C, NZCV de los flags que dejó, con este tipo (0: no) */
         uint8_t nzl; /* v0.22.14: NZCV lleva flags sin guardar de este tipo (0: no) */
+        bool w9;     /* al volver, w9 = c->eip (ret, jmp y call indirectos) */
     } cold[96];
     unsigned ncold, npool;
     uint32_t *pool[320];
@@ -180,7 +181,7 @@ typedef struct Em {
     uint32_t blk_last;    /* la última instrucción del bloque: las salidas a <= esto se miran */
     struct {
         uint32_t *at[2];
-        uint32_t eip; /* 0: ya está puesto */
+        uint32_t eip; /* 1: está en w9 */
     } xfail[BLK_MAX + 4]; /* a lo sumo una por jcc, dos al final y la de un EIP variable */
     unsigned nxfail;
     uint32_t *ic_ldr_eip, *ic_ldr_entry, *ic_adr; /* v0.18.63: la caché del último EIP variable (NULL: no hay) */
@@ -245,6 +246,7 @@ typedef struct Em {
         uint8_t i, xd, nzl;
     } gmiss[BLK_MAX];
     unsigned ngmiss;
+    bool eip_w9;     /* el EIP variable al que va el bloque está en w9 (y no en c->eip) */
     uint32_t *hp_at; /* dónde esta instrucción empezó a preparar hp[hp_new] (NULL: no) */
     int hp_new;
 } Em;
@@ -1420,6 +1422,7 @@ static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t 
         e->cold[e->ncold].xl = e->xl;
         e->cold[e->ncold].nzk = e->nzk;
         e->cold[e->ncold].nzl = e->nzl;
+        e->cold[e->ncold].w9 = e->eip_w9;
         e->ncold++;
         return;
     }
@@ -1434,6 +1437,9 @@ static void slow_cold(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t 
     e->fallback = true;
     emit_call(e, b, i, vm);
     e->fallback = false;
+    if (e->eip_w9) {
+        ldrw(e, W9, XC, OFF(eip));
+    }
     patch(e, done);
 }
 
@@ -1452,6 +1458,9 @@ static void emit_colds(Em *e, const Block *b, const Vm *vm)
         e->fallback = true;
         emit_call(e, b, e->cold[c].i, vm);
         e->fallback = false;
+        if (e->cold[c].w9) {
+            ldrw(e, W9, XC, OFF(eip));
+        }
         E(e, 0x14000000u | ((uint32_t)(e->cold[c].back - e->p) & 0x3FFFFFFu)); /* b de vuelta */
     }
     e->ncold = e->npool = 0;
@@ -1987,6 +1996,9 @@ static void fallback_tail(Em *e, const Block *b, unsigned i, const Vm *vm, uint3
     e->fallback = true;
     emit_call(e, b, i, vm);
     e->fallback = false;
+    if (e->eip_w9) {
+        ldrw(e, W9, XC, OFF(eip));
+    }
     patch(e, done);
 }
 
@@ -2916,7 +2928,7 @@ static void *jit_resolve_same(Cpu *c, uint32_t eip, uintptr_t site)
 
 /* Una salida al EIP fijo target por su casilla (x24 ya contado). */
 /* v0.18.86: ¿queda presupuesto y no hay una interrupción? Si no, sale al
- * despachador con c->eip = eip (0: ya puesto) */
+ * despachador con c->eip = eip (1: el de w9) */
 static void exit_check(Em *e, uint32_t eip)
 {
     if (e->nxfail >= sizeof(e->xfail) / sizeof(e->xfail[0])) {
@@ -3107,6 +3119,35 @@ static void jit_flush_all(void)
 #ifdef CPU_TEST_API
 uint32_t g_test_mark[BLK_MAX + 1]; /* pruebas: dónde empieza cada instrucción (palabras) */
 #endif
+#include "cpu_jit_opt.inc"
+
+static int g_jit_no_opt = -1; /* v0.22.14, pruebas: CPU_SIN_LIMPIAR=1 */
+/* Limpia el código de una instrucción y corrige lo que apunta a él. */
+static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned ne0, unsigned ng0)
+{
+    uint8_t map[OP_MAX + 1];
+    uint32_t *end = e->p;
+    if (g_jit_no_opt || e->full || !op_clean(seg, &end, e->eip_w9 ? 1u << W9 : 0u, map)) {
+        return;
+    }
+    for (unsigned k = np0; k < e->npool; k++) {
+        e->pool[k] = seg + map[e->pool[k] - seg];
+    }
+    for (unsigned k = nc0; k < e->ncold; k++) {
+        e->cold[k].back = seg + map[e->cold[k].back - seg];
+    }
+    for (unsigned k = ne0; k < e->nexits; k++) {
+        e->exits[k] = seg + map[e->exits[k] - seg];
+    }
+    for (unsigned k = ng0; k < e->ngmiss; k++) {
+        e->gmiss[k].at = seg + map[e->gmiss[k].at - seg];
+    }
+    if (e->jcc_site) {
+        e->jcc_site = seg + map[e->jcc_site - seg];
+    }
+    e->p = end;
+}
+
 static bool jit_compile(Cpu *c, Block *b)
 {
     if (!jit_init() || !c->vm->code || !b->n) {
@@ -3169,6 +3210,7 @@ static bool jit_compile(Cpu *c, Block *b)
         emit_resolver(&s0, (uintptr_t)jit_resolve_same);
         /* v0.18.63, el de la caché de un EIP variable: w9 = EIP, x14 = la caché */
         g_jit.ic_rx = em_rx(&s0);
+        strw(&s0, W9, XC, OFF(eip)); /* v0.22.14: puede estar solo en w9 */
         E(&s0, 0x4A49412Au);                          /* eor w10, w9, w9, lsr #16 */
         E(&s0, 0x1200454Au);                          /* and w10, w10, #0x3FFFF */
         movx(&s0, W11, (uint64_t)(uintptr_t)g_jtab);
@@ -3201,6 +3243,9 @@ static bool jit_compile(Cpu *c, Block *b)
     if (g_jit_lento < 0) {
         const char *l = getenv("CPU_JIT_LENTO");
         g_jit_lento = l ? atoi(l) : 0;
+    }
+    if (g_jit_no_opt < 0) {
+        g_jit_no_opt = getenv("CPU_SIN_LIMPIAR") != NULL;
     }
     if (g_jit_no_grp < 0) {
         g_jit_no_grp = getenv("CPU_SIN_GRUPOS") != NULL;
@@ -3319,6 +3364,8 @@ static bool jit_compile(Cpu *c, Block *b)
             }
             unsigned nzu = 0;
             uint32_t *seg = e.p;
+            unsigned np0 = e.npool, nc0 = e.ncold, ne0 = e.nexits, ng0 = e.ngmiss;
+            e.eip_w9 = false;
             e.lf_dead = !g_jit_no_dead && lf_dead_src(&b->in[i]) && !fl_live_at[i];
             e.cf_dead = !g_jit_no_dead && !(fl_live_at[i] & FL_C);
             e.nzcv_only = !g_jit_no_dead && !e.lf_dead && nzcv_only_at(b, i, fl_tgt, fl_live_at, &e.nzcv_cc, e.nz_lvl, &nzu);
@@ -3369,6 +3416,7 @@ static bool jit_compile(Cpu *c, Block *b)
                 for (unsigned j = 0; j < run; j++) {
                     hp_after(&e, &b->in[i + j], seg);
                 }
+                seg_clean(&e, seg, np0, nc0, ne0, ng0);
                 i += run - 1;
                 stale = true;
                 e.lf_dead = false;
@@ -3415,6 +3463,7 @@ static bool jit_compile(Cpu *c, Block *b)
                     e.pc[k].live = false;
                 }
             }
+            seg_clean(&e, seg, np0, nc0, ne0, ng0);
             if (b->in[i].fn == x_jcc && i + 1 < b->n && !e.jcc_none) {
                 if (e.jcc_site) { /* b.cond directo: la salida pone el EIP del destino */
                     side_at[nside] = e.jcc_site;
@@ -3458,10 +3507,20 @@ static bool jit_compile(Cpu *c, Block *b)
         } else if (g_link_on && fixed) {
             emit_link(&e, fixed);
         }
+        /* un EIP variable (ret...): lo busca; w9 = ese EIP */
+        bool look_on = !g_link_on || !(e.fj || fixed);
+        for (unsigned k = 0; k < nside; k++) {
+            look_on = look_on || !side_tgt[k];
+        }
+        if (!e.eip_w9) {
+            ldrw(&e, W9, XC, OFF(eip));
+        }
         uint32_t *look = e.p;
         uint32_t *miss1 = NULL, *miss2 = NULL;
-        exit_check(&e, 0); /* v0.18.86: un EIP variable (ret...) puede cerrar un ciclo */
-        ldrw(&e, W9, XC, OFF(eip));
+        if (!look_on) {
+            e.p = look - (e.eip_w9 ? 0 : 1);
+        } else {
+        exit_check(&e, 1); /* v0.18.86: un EIP variable (ret...) puede cerrar un ciclo */
         if (g_link_on) {
             /* v0.18.63: primero la caché del último EIP de aquí (ret a quien
              * llamó, el mismo salto indirecto); si no, el resolvedor común */
@@ -3489,6 +3548,7 @@ static bool jit_compile(Cpu *c, Block *b)
             miss2 = fwd_cb(&e, J_CBZ | 0x80000000u, W13); /* cbz x13 */
             E(&e, 0xD61F0000u | 13u << 5);               /* br x13 */
         }
+        }
         /* las salidas de los jcc de en medio: devuelve al presupuesto las que
          * no se hicieron, cuenta las hechas y busca el siguiente */
         for (unsigned k = 0; k < nside; k++) {
@@ -3501,6 +3561,7 @@ static bool jit_compile(Cpu *c, Block *b)
             if (side_tgt[k] && g_link_on) {
                 emit_link(&e, side_tgt[k]);
             } else {
+                ldrw(&e, W9, XC, OFF(eip));
                 E(&e, 0x14000000u | ((uint32_t)(look - e.p) & 0x3FFFFFFu)); /* b look */
             }
         }
@@ -3511,10 +3572,10 @@ static bool jit_compile(Cpu *c, Block *b)
         for (unsigned k = 0; k < e.nxfail; k++) {
             patch(&e, e.xfail[k].at[0]);
             patch(&e, e.xfail[k].at[1]);
-            if (e.xfail[k].eip) {
+            if (e.xfail[k].eip != 1) { /* 1: el de w9 */
                 movw(&e, W9, e.xfail[k].eip);
-                strw(&e, W9, XC, OFF(eip));
             }
+            strw(&e, W9, XC, OFF(eip));
             xf_done[nxf++] = fwd_b(&e);
         }
         for (unsigned k = 0; k < nxf; k++) {

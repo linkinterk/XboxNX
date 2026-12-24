@@ -1425,6 +1425,14 @@ static bool emit_shift_more(Em *e, const Insn *in)
         return false;
     }
     unsigned kind = in->aop == 5 ? LF_SHR : in->aop == 7 ? LF_SAR : LF_SHL;
+    if (in->sz == 4 && in->imm == 0xFF && e->lf_dead) {
+        /* v0.22.14: nadie lee los flags: lslv / lsrv / asrv ya usan solo 5 bits */
+        uint32_t opc = kind == LF_SHR ? 0x1AC02400u : kind == LF_SAR ? 0x1AC02800u : 0x1AC02000u;
+        int d = k_rmap[in->rm];
+        E(e, opc | (uint32_t)k_rmap[R_ECX] << 16 | (uint32_t)d << 5 | (uint32_t)d);
+        e->lf_kind = 0;
+        return true;
+    }
     if (in->sz == 4 && in->imm == 0xFF) {
         ldrw(e, W10, XC, ROFF(R_ECX));
         E(e, 0x12001000u | (uint32_t)W10 << 5 | W10); /* and w10, w10, #31 */
@@ -1719,7 +1727,12 @@ static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned p
             strw(e, W9, XC, ROFF(R_ESP));
         }
         if (f != x_push_e) {
-            strw(e, W14, XC, OFF(eip));
+            if (i + 1 == b->n) {
+                mov_w(e, W9, W14);
+                e->eip_w9 = true;
+            } else {
+                strw(e, W14, XC, OFF(eip));
+            }
             *ret = false;
         }
         Slow sl = {{0}, 0};
@@ -1797,17 +1810,24 @@ static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned p
             movw(e, W12, in->next);
             acc1(e); strw_r(e, W12, W10, W11);
             strw(e, W9, XC, ROFF(R_ESP));
-            movw(e, W12, in->imm);
-            strw(e, W12, XC, OFF(eip)); /* (también lo pone el trocito de la casilla) */
             if (i + 1 == b->n) {
                 e->exit_eip = in->imm;
+            }
+            if (i + 1 != b->n || !g_link_on) { /* si no, lo pone el trocito de la salida */
+                movw(e, W12, in->imm);
+                strw(e, W12, XC, OFF(eip));
             }
         } else {
             emit_page(e, false, &s1, &s2, &s3);
             acc1(e); ldrw_r(e, W12, W10, W11);
             addwi(e, W9, W9, 4 + in->imm);
             strw(e, W9, XC, ROFF(R_ESP));
-            strw(e, W12, XC, OFF(eip));
+            if (i + 1 == b->n) {
+                mov_w(e, W9, W12); /* v0.22.14: el EIP, en w9 */
+                e->eip_w9 = true;
+            } else {
+                strw(e, W12, XC, OFF(eip));
+            }
         }
         uint32_t *done = fwd_b(e);
         fallback_tail(e, b, i, vm, done, s1, s2, s3);
