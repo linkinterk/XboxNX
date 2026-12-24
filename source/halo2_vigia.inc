@@ -11,16 +11,18 @@
  * pisaba (6 bytes) se hace aquí. Solo si los bytes son exactamente los de esta
  * versión del juego. */
 #define VIGIA_ORD 0x3F8u
+#define VIGIA_N 5u
 #define H2_OBJECTS 0x4E0300u
 #define H2_TIME    0x510C54u
 static const struct {
     uint32_t va, pop;
     uint8_t was[6];
-} g_vigia[4] = {
+} g_vigia[VIGIA_N] = {
     {0xB8540u, 4, {0x8B, 0x0D, 0x00, 0x03, 0x4E, 0x00}},  /* object_delete(obj): mov ecx, [objects] */
     {0xB83B0u, 8, {0x8B, 0x0D, 0x00, 0x03, 0x4E, 0x00}},  /* borrar ya (obj, 1): igual */
     {0xB8460u, 8, {0x53, 0x55, 0x8B, 0x6C, 0x24, 0x0C}},  /* soltar su memoria (obj, 1): push ebx; push ebp; mov ebp, [esp+12] */
     {0x137FE0u, 0, {0xB8, 0x48, 0x40, 0x00, 0x00, 0xE8}}, /* v0.22.8: cada paso del juego: mov eax, 0x4048 */
+    {0x37DEF9u, 0x20, {0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C}}, /* v0.22.11: DirectSound, el ángulo de un sonido: push ebp; mov ebp, esp; sub esp, 12 */
 };
 static unsigned g_vigia_lines, g_vigia_n;
 static uint32_t g_vigia_tick;
@@ -36,20 +38,22 @@ static struct {
 } g_vagon;
 static struct { uint32_t tick, h, ret; uint8_t how, type; } g_vagon_del[16];
 static unsigned g_vagon_ndel;
+static unsigned g_snd_lines; /* v0.22.11: sonido.txt */
 
 static bool vigia_install(Vm *vm)
 {
     g_vigia_lines = g_vigia_n = 0;
     g_vigia_tick = 0;
     g_vagon_ndel = 0;
+    g_snd_lines = 0;
     memset(&g_vagon, 0, sizeof g_vagon);
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < VIGIA_N; i++) {
         uint8_t b[6];
         if (!vm_read(vm, g_vigia[i].va, b, 6) || memcmp(b, g_vigia[i].was, 6)) {
             return false;
         }
     }
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < VIGIA_N; i++) {
         uint8_t b[6] = {0xCD, 0x3F, (uint8_t)(VIGIA_ORD + i), (uint8_t)((VIGIA_ORD + i) >> 8), 0x90, 0x90};
         vm_write(vm, g_vigia[i].va, b, i == 3 ? 5 : 6);
     }
@@ -159,8 +163,95 @@ static void vagon_tick(const Vm *vm)
     }
 }
 
+/* lo que en la pila puede ser una vuelta: código, después de un call */
+static void vigia_stack(FILE *f, const Vm *vm, uint32_t esp)
+{
+    for (unsigned k = 1, n = 0; k < 6000 && n < 40; k++) {
+        uint32_t v = vm_rd32(vm, esp + k * 4);
+        uint8_t q[7];
+        if (v < 0x12000u || v >= 0x387000u || !vm_read(vm, v - 7, q, 7)) {
+            continue;
+        }
+        if (q[2] == 0xE8 || (q[5] == 0xFF && (q[6] & 0x38) == 0x10) || (q[4] == 0xFF && (q[5] & 0x38) == 0x10) ||
+            (q[1] == 0xFF && (q[2] & 0x38) == 0x10)) {
+            fprintf(f, " %X", (unsigned)v);
+            n++;
+        }
+    }
+}
+
+/* v0.22.11: ¿número normal? (ni NaN ni infinito ni uno que al multiplicar se salga) */
+static bool snd_ok(const Vm *vm, uint32_t va, unsigned n)
+{
+    for (unsigned k = 0; k < n; k++) {
+        float v = vigia_f(vm, va + k * 4);
+        if (!(v > -1e15f && v < 1e15f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* v0.22.11 — un sonido con la posición rota. DirectSound saca de la dirección
+ * del sonido un ángulo, y del ángulo el lugar en una tabla de filtros: con NaN
+ * lee fuera de la memoria (0x3813C4) y el juego se para (en un Xbox también).
+ * Es una RED, no el arreglo: a ese sonido se le da ángulo 0 y, si la distancia
+ * también está rota, queda lejos (no se oye). Queda anotado en sonido.txt de
+ * dónde venía, para encontrar quién hace la cuenta mala. */
+static bool snd_angle(Cpu *c)
+{
+    Vm *vm = c->vm;
+    uint32_t esp = c->r[R_ESP], front = vm_rd32(vm, esp + 8), right = vm_rd32(vm, esp + 0x10), dir = vm_rd32(vm, esp + 0x14);
+    uint32_t mode = vm_rd32(vm, esp + 4);
+    bool dist_ok = snd_ok(vm, esp + 0x18, 1);
+    if (dist_ok && snd_ok(vm, dir, 3) && (mode == 1 || (snd_ok(vm, front, 3) && snd_ok(vm, right, 3)))) {
+        vm_wr32(vm, esp - 4, c->r[R_EBP]); /* bien: lo que hacían los 6 bytes pisados */
+        c->r[R_EBP] = esp - 4;
+        c->r[R_ESP] = esp - 16;
+        c->eip = 0x37DEF9u + 6;
+        return true;
+    }
+    bool voice = vm_rd32(vm, c->r[R_EBP] + 4) == 0x37CB52u; /* desde el cálculo de una voz: ebx la voz, esi el oyente */
+    if (g_snd_lines < 12) {
+#ifdef __SWITCH__
+        FILE *f = fopen("sdmc:/switch/XboxNX/sonido.txt", g_snd_lines ? "a" : "w");
+#else
+        FILE *f = getenv("XBOXNX_SONIDO") ? fopen(getenv("XBOXNX_SONIDO"), g_snd_lines ? "a" : "w") : NULL;
+#endif
+        if (f) {
+            fprintf(f, "paso %u: sonido con la posición rota · modo %u distancia %g dirección %g %g %g\n",
+                    (unsigned)vm_rd32(vm, vm_rd32(vm, H2_TIME) + 8), (unsigned)mode, (double)vigia_f(vm, esp + 0x18),
+                    (double)vigia_f(vm, dir), (double)vigia_f(vm, dir + 4), (double)vigia_f(vm, dir + 8));
+            for (unsigned w = 0; voice && w < 2; w++) {
+                uint32_t p = c->r[w ? R_ESI : R_EBX];
+                fprintf(f, " %s %08X:", w ? "oyente" : "voz", (unsigned)p);
+                for (unsigned k = 0; k < (w ? 0x54u : 0x7Cu); k += 4) {
+                    fprintf(f, " %08X", (unsigned)vm_rd32(vm, p + k));
+                }
+                fprintf(f, "\n");
+            }
+            fprintf(f, " llamado desde");
+            vigia_stack(f, vm, esp);
+            fprintf(f, "\n");
+            fclose(f);
+        }
+        g_snd_lines++;
+    }
+    vm_wr32(vm, vm_rd32(vm, esp + 0x1C), 0); /* ángulo */
+    vm_wr32(vm, vm_rd32(vm, esp + 0x20), 0); /* altura */
+    if (voice && !dist_ok) {
+        vm_wr32(vm, c->r[R_EBX] + 0x68, 0x47C35000u); /* 100000 */
+    }
+    c->eip = vm_rd32(vm, esp);
+    c->r[R_ESP] = esp + 4 + g_vigia[4].pop;
+    return true;
+}
+
 static bool vigia_call(Cpu *c, unsigned i)
 {
+    if (i == 4) {
+        return snd_angle(c);
+    }
     if (i == 3) {
         vagon_tick(c->vm);
         c->r[R_EAX] = 0x4048u;
@@ -199,20 +290,8 @@ static bool vigia_call(Cpu *c, unsigned i)
             for (unsigned k = 0; k < 8; k++) {
                 fprintf(f, " %08X", (unsigned)c->r[k]);
             }
-            /* lo que en la pila puede ser una vuelta: código, después de un call */
             fprintf(f, "\n llamado desde %08X", (unsigned)ret);
-            for (unsigned k = 1, n = 0; k < 6000 && n < 40; k++) {
-                uint32_t v = vm_rd32(vm, esp + k * 4);
-                uint8_t q[7];
-                if (v < 0x12000u || v >= 0x379000u || !vm_read(vm, v - 7, q, 7)) {
-                    continue;
-                }
-                if (q[2] == 0xE8 || (q[5] == 0xFF && (q[6] & 0x38) == 0x10) || (q[4] == 0xFF && (q[5] & 0x38) == 0x10) ||
-                    (q[1] == 0xFF && (q[2] & 0x38) == 0x10)) {
-                    fprintf(f, " %X", (unsigned)v);
-                    n++;
-                }
-            }
+            vigia_stack(f, vm, esp);
             fprintf(f, "\n");
             fclose(f);
             g_vigia_lines++;

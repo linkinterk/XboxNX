@@ -150,6 +150,10 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.11: Halo 2 se paraba en 0x3813C4 (DirectSound) si un sonido traía la posición
+rota (NaN). Una red le da ángulo 0 y sigue; `sonido.txt` anota de dónde venía.
+Falta encontrar quién hace la cuenta mala.
+
 v0.22.10 (velocidad): al terminar cada cuadro Halo 2 espera el vblank en un bucle, y
 se le hacía esperar de verdad a que el hilo del push buffer acabara (~16 ms por
 cuadro). Si el bucle solo mira variables del juego, el tiempo salta al vblank y
