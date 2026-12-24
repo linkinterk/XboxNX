@@ -4704,6 +4704,7 @@ bool gpu_thread_start(void)
 #ifdef __SWITCH__
     /* núcleo 2 (el 0 es el juego; en el 1, el audio), con 1 MB de pila (el compilador de shaders de mesa) */
     bool ok = R_SUCCEEDED(threadCreate(&Q.thr, q_entry, NULL, NULL, 0x100000, 0x2C, 2)) &&
+              (svcSetThreadCoreMask(Q.thr.handle, 2, 6), true) && /* v0.22.16: 1 o 2 */
               R_SUCCEEDED(threadStart(&Q.thr));
 #else
     bool ok = pthread_create(&Q.thr, NULL, q_entry, NULL) == 0;

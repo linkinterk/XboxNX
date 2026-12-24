@@ -282,6 +282,10 @@ static pthread_cond_t g_cv_dsp = PTHREAD_COND_INITIALIZER;
 static volatile bool g_sleeping; /* el hilo de los cuadros espera (hay que avisarle) */
 static volatile bool g_quit; /* al salir de la app: el hilo de los cuadros termina */
 
+/* v0.22.16: DirectSound cambia un bit de este registro miles de veces por
+ * segundo y aquí no hace nada (solo se guarda): sin candado */
+#define REG_PLAIN 0x1510u
+
 uint32_t apu_read(Kernel *k, uint32_t off, int size)
 {
     {
@@ -291,7 +295,7 @@ uint32_t apu_read(Kernel *k, uint32_t off, int size)
         ApuWrite wr0;
         route(&o, &rd0, &wr0);
         /* con órdenes en la cola, un registro que una de ellas cambia: después de ellas */
-        bool wait = rd0 == regs_read && o != NV_PAPU_ISTS && o != NV_PAPU_XGSCNT && q_some();
+        bool wait = rd0 == regs_read && o != NV_PAPU_ISTS && o != NV_PAPU_XGSCNT && o != REG_PLAIN && q_some();
         if (d0 && !wait && (rd0 == regs_read || rd0 == mcpx_apu_vp_read)) {
             g_k = k;
             uint32_t v = (uint32_t)rd0(d0, o, 4);
@@ -321,7 +325,7 @@ void apu_write(Kernel *k, uint32_t off, int size, uint32_t v)
     if (g_thread_on && size == 4) {
         uint32_t m = off - 0x20000;
         MCPXAPUState *d0 = __atomic_load_n(&g_state, __ATOMIC_ACQUIRE);
-        if (d0 && off == NV_PAPU_ISTS) {
+        if (d0 && (off == NV_PAPU_ISTS || off == REG_PLAIN)) {
             g_k = k;
             regs_write(d0, off, v, 4);
             g_stats.writes++;
@@ -523,6 +527,7 @@ static void start_thread(void)
 #ifdef __SWITCH__
     /* el núcleo 1 (el 0 es el del intérprete) */
     if (R_SUCCEEDED(threadCreate(&g_thr, frame_thread_nx, NULL, NULL, 0x20000, 0x2C, 1)) &&
+        (svcSetThreadCoreMask(g_thr.handle, 1, 6), true) && /* v0.22.16: 1 o 2 */
         R_SUCCEEDED(threadStart(&g_thr))) {
         g_thread_on = true;
     }

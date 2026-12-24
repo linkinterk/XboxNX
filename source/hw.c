@@ -308,7 +308,10 @@ static bool pf_start(void)
 #ifdef __SWITCH__
     /* núcleo 1 (el del audio, que tiene más prioridad: 0x2C) */
     PF.started = R_SUCCEEDED(threadCreate(&PF.thr, pf_entry, NULL, NULL, 0x40000, 0x2D, 1)) &&
-                 R_SUCCEEDED(threadStart(&PF.thr));
+                 /* v0.22.16: 1 o 2, el que esté libre. Con el sonido fijo en el
+                  * mismo núcleo, en un combate no cabían los dos y el juego
+                  * esperaba al push buffer hasta 2,7 de cada 30 s */
+                 (svcSetThreadCoreMask(PF.thr.handle, 1, 6), true) && R_SUCCEEDED(threadStart(&PF.thr));
 #else
     PF.started = pthread_create(&PF.thr, NULL, pf_entry, NULL) == 0;
 #endif

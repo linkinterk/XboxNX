@@ -150,6 +150,10 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.16 (velocidad, combate): los hilos del push buffer, del sonido y de la GPU usan
+el núcleo 1 o el 2, el que esté libre (antes los dos primeros compartían el 1 y en
+un combate no cabían).
+
 v0.22.15 (velocidad, combate): las órdenes al procesador de voces van a una cola, como
 en el Xbox (antes el juego esperaba a que el otro núcleo terminara de mezclar,
 hasta el 10% del tiempo con muchos disparos); el límite de velocidad deja recuperar
