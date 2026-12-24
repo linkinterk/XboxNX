@@ -150,6 +150,10 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.17 (velocidad, combate): las órdenes al sonido ya no esperan a que termine la
+mezcla (solo a la voz que tocan), y las copias de efectos al GP van en una cola. Una
+voz apagada ya no se queda sin su aviso cuando se apagan muchas a la vez.
+
 v0.22.16 (velocidad, combate): los hilos del push buffer, del sonido y de la GPU usan
 el núcleo 1 o el 2, el que esté libre (antes los dos primeros compartían el 1 y en
 un combate no cabían).

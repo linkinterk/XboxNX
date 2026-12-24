@@ -50,6 +50,9 @@ void mcpx_apu_gp_write(void *opaque, uint32_t addr, uint64_t val, unsigned int s
 uint64_t mcpx_apu_ep_read(void *opaque, uint32_t addr, unsigned int size);
 void mcpx_apu_ep_write(void *opaque, uint32_t addr, uint64_t val, unsigned int size);
 
+bool mcpx_apu_gp_is_mem(uint32_t addr);
+void mcpx_apu_gp_mem_write(MCPXAPUState *d, uint32_t addr, uint32_t val);
+
 void mcpx_apu_dsp_init(MCPXAPUState *d);
 void mcpx_apu_update_dsp_preference(MCPXAPUState *d);
 void mcpx_apu_dsp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME]);

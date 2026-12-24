@@ -329,11 +329,28 @@ uint64_t mcpx_apu_gp_read(void *opaque, uint32_t addr, unsigned int size)
  * asserts on them) */
 #define DSP_WORD(v) ((uint32_t)(v) & 0xFFFFFF)
 
+/* XboxNX: las memorias del GP (X, la mezcla, Y y P), que solo mira el DSP */
+bool mcpx_apu_gp_is_mem(uint32_t addr)
+{
+    return addr - NV_PAPU_GPXMEM < 0x1000 * 4 || addr - NV_PAPU_GPMIXBUF < 0x400 * 4 ||
+           addr - NV_PAPU_GPYMEM < 0x800 * 4 || addr - NV_PAPU_GPPMEM < 0x1000 * 4;
+}
+
+static void gp_write_locked(MCPXAPUState *d, uint32_t addr, uint64_t val, unsigned int size);
+
+/* con d->lock tomado */
+void mcpx_apu_gp_mem_write(MCPXAPUState *d, uint32_t addr, uint32_t val) { gp_write_locked(d, addr, val, 4); }
+
 void mcpx_apu_gp_write(void *opaque, uint32_t addr, uint64_t val, unsigned int size)
 {
     MCPXAPUState *d = opaque;
-
     pthread_mutex_lock(&d->lock);
+    gp_write_locked(d, addr, val, size);
+    pthread_mutex_unlock(&d->lock);
+}
+
+static void gp_write_locked(MCPXAPUState *d, uint32_t addr, uint64_t val, unsigned int size)
+{
 
     assert(size == 4);
     assert(addr % 4 == 0);
@@ -375,8 +392,6 @@ void mcpx_apu_gp_write(void *opaque, uint32_t addr, uint64_t val, unsigned int s
         }
         break;
     }
-
-    pthread_mutex_unlock(&d->lock);
 }
 
 /* Encode Processor - encoding DSP */

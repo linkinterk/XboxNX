@@ -50,35 +50,68 @@ static bool g_thread_on;
 /* v0.22.15: la cola del procesador de voces. En el Xbox el juego deja sus
  * órdenes en una cola y sigue; aquí cada una tomaba g_mx, que el hilo de los
  * cuadros tiene mientras mezcla las voces: en un combate de Halo 2, hasta el
- * 10% del tiempo del juego era esperarlo. Ahora, si está tomado, la orden
- * queda en g_q (en orden) y la aplica quien lo suelta. */
+ * 10% del tiempo del juego era esperarlo.
+ * v0.22.17: las órdenes ya no usan g_mx (el VP de hakuX protege cada voz con
+ * su candado, fe_spin y walk_spin). El juego las aplica él mismo; solo si la
+ * voz se está mezclando ahora quedan en g_q, y las aplica quien pase después.
+ * g_qmx: un solo consumidor a la vez, en orden. */
 #define Q_LEN 1024u
 static struct { uint32_t off, v; } g_q[Q_LEN];
-static uint32_t g_qh, g_qt; /* g_qh: solo el hilo del juego; g_qt: con g_mx */
+static uint32_t g_qh, g_qt; /* g_qh: solo el hilo del juego; g_qt: con g_qmx */
+static pthread_mutex_t g_qmx = PTHREAD_MUTEX_INITIALIZER;
 static bool q_some(void) { return __atomic_load_n(&g_qh, __ATOMIC_SEQ_CST) != __atomic_load_n(&g_qt, __ATOMIC_SEQ_CST); }
-static void q_drain(void)
+/* wait: también las que tienen que esperar a que su voz termine de mezclarse */
+static void q_drain(bool wait)
 {
+    if (!q_some()) {
+        return;
+    }
+    pthread_mutex_lock(&g_qmx);
     uint32_t t = g_qt;
     while (t != __atomic_load_n(&g_qh, __ATOMIC_ACQUIRE)) {
         if (g_state) {
+            if (!wait && mcpx_apu_vp_busy(g_state, g_q[t % Q_LEN].off, g_q[t % Q_LEN].v)) {
+                g_stats.queued++;
+                break;
+            }
             mcpx_apu_vp_write(g_state, g_q[t % Q_LEN].off, g_q[t % Q_LEN].v, 4);
         }
         __atomic_store_n(&g_qt, ++t, __ATOMIC_SEQ_CST);
     }
+    pthread_mutex_unlock(&g_qmx);
 }
 static void mx_lock(void)
 {
     pthread_mutex_lock(&g_mx);
-    q_drain();
+    q_drain(true);
 }
 static void mx_unlock(void)
 {
-    q_drain();
+    q_drain(true);
     pthread_mutex_unlock(&g_mx);
-    /* una que llegó entre lo uno y lo otro (y no pudo tomar el candado) */
-    while (q_some() && pthread_mutex_trylock(&g_mx) == 0) {
-        q_drain();
-        pthread_mutex_unlock(&g_mx);
+}
+
+/* Las copias del juego a la memoria del GP (los efectos: SetEffectData). Cada
+ * palabra esperaba a g_mx y a d->lock, que el DSP tiene mientras corre: en
+ * Halo 2, hasta el 6% del tiempo. Quedan aquí y se aplican, en orden, antes
+ * de que el DSP corra otra vez o de que alguien lea o escriba en el GP. */
+#define GQ_LEN 8192u
+static struct { uint32_t off, v; } g_gq[GQ_LEN];
+static uint32_t g_gqh, g_gqt; /* g_gqh: solo el hilo del juego; g_gqt: con d->lock */
+static void gq_drain_locked(MCPXAPUState *d)
+{
+    uint32_t t = g_gqt;
+    while (t != __atomic_load_n(&g_gqh, __ATOMIC_ACQUIRE)) {
+        mcpx_apu_gp_mem_write(d, g_gq[t % GQ_LEN].off, g_gq[t % GQ_LEN].v);
+        __atomic_store_n(&g_gqt, ++t, __ATOMIC_RELEASE);
+    }
+}
+static void gq_drain(MCPXAPUState *d)
+{
+    if (__atomic_load_n(&g_gqt, __ATOMIC_ACQUIRE) != __atomic_load_n(&g_gqh, __ATOMIC_ACQUIRE)) {
+        pthread_mutex_lock(&d->lock);
+        gq_drain_locked(d);
+        pthread_mutex_unlock(&d->lock);
     }
 }
 
@@ -282,9 +315,10 @@ static pthread_cond_t g_cv_dsp = PTHREAD_COND_INITIALIZER;
 static volatile bool g_sleeping; /* el hilo de los cuadros espera (hay que avisarle) */
 static volatile bool g_quit; /* al salir de la app: el hilo de los cuadros termina */
 
-/* v0.22.16: DirectSound cambia un bit de este registro miles de veces por
+/* v0.22.17: DirectSound cambia un bit de este registro miles de veces por
  * segundo y aquí no hace nada (solo se guarda): sin candado */
 #define REG_PLAIN 0x1510u
+static uint32_t g_fectl_seen; /* el FECTL que el juego leyó por última vez */
 
 uint32_t apu_read(Kernel *k, uint32_t off, int size)
 {
@@ -294,11 +328,15 @@ uint32_t apu_read(Kernel *k, uint32_t off, int size)
         ApuRead rd0;
         ApuWrite wr0;
         route(&o, &rd0, &wr0);
-        /* con órdenes en la cola, un registro que una de ellas cambia: después de ellas */
-        bool wait = rd0 == regs_read && o != NV_PAPU_ISTS && o != NV_PAPU_XGSCNT && o != REG_PLAIN && q_some();
-        if (d0 && !wait && (rd0 == regs_read || rd0 == mcpx_apu_vp_read)) {
+        if (d0 && (rd0 == regs_read || rd0 == mcpx_apu_vp_read)) {
             g_k = k;
+            if (rd0 == regs_read && o != NV_PAPU_ISTS && o != NV_PAPU_XGSCNT && o != REG_PLAIN) {
+                q_drain(false); /* lo que una orden en la cola cambia, si ya se puede */
+            }
             uint32_t v = (uint32_t)rd0(d0, o, 4);
+            if (o == NV_PAPU_FECTL) {
+                g_fectl_seen = v;
+            }
             uint32_t sub = off & 3;
             return size == 4 ? v : (v >> (8 * sub)) & (size == 1 ? 0xFFu : 0xFFFFu);
         }
@@ -315,6 +353,7 @@ uint32_t apu_read(Kernel *k, uint32_t off, int size)
     uint32_t sub = off & 3;
     off &= ~3u;
     route(&off, &rd, &wr);
+    gq_drain(d);
     uint32_t v = (uint32_t)rd(d, off, 4);
     mx_unlock();
     return size == 4 ? v : (v >> (8 * sub)) & (size == 1 ? 0xFFu : 0xFFFFu);
@@ -325,27 +364,44 @@ void apu_write(Kernel *k, uint32_t off, int size, uint32_t v)
     if (g_thread_on && size == 4) {
         uint32_t m = off - 0x20000;
         MCPXAPUState *d0 = __atomic_load_n(&g_state, __ATOMIC_ACQUIRE);
-        if (d0 && (off == NV_PAPU_ISTS || off == REG_PLAIN)) {
+        if (d0 && (off == NV_PAPU_ISTS || off == REG_PLAIN || off == NV_PAPU_IEN || off == NV_PAPU_FEMEMADDR ||
+                   off == NV_PAPU_FEMEMDATA || off == NV_PAPU_FECTL)) {
             g_k = k;
-            regs_write(d0, off, v, 4);
+            if (off == NV_PAPU_FEMEMDATA) {
+                q_drain(true); /* DirectSound espera con esto a que sus órdenes estén hechas */
+            }
+            if (off == NV_PAPU_FECTL) {
+                mcpx_apu_vp_fectl_write(d0, v, g_fectl_seen);
+            } else {
+                regs_write(d0, off, v, 4);
+            }
+            g_stats.writes++;
+            return;
+        }
+        if (d0 && !(off & 3) && off - 0x30000 < 0x10000 && mcpx_apu_gp_is_mem(off - 0x30000)) {
+            g_k = k;
+            if (g_gqh - __atomic_load_n(&g_gqt, __ATOMIC_ACQUIRE) >= GQ_LEN) {
+                gq_drain(d0); /* llena (el DSP parado): aquí mismo */
+            }
+            g_gq[g_gqh % GQ_LEN].off = off - 0x30000;
+            g_gq[g_gqh % GQ_LEN].v = v;
+            __atomic_store_n(&g_gqh, g_gqh + 1, __ATOMIC_RELEASE);
             g_stats.writes++;
             return;
         }
         /* encender y apagar una voz sí se esperan: el juego mira enseguida en
          * la memoria de la voz si está activa */
-        if (d0 && m < 0x10000 && !(off & 3) && m != NV1BA0_PIO_VOICE_ON && m != NV1BA0_PIO_VOICE_OFF &&
-            m != NV1BA0_PIO_VOICE_RELEASE && m != NV1BA0_PIO_VOICE_PAUSE &&
-            g_qh - __atomic_load_n(&g_qt, __ATOMIC_ACQUIRE) < Q_LEN) {
+        if (d0 && m < 0x10000 && !(off & 3)) {
             g_k = k;
+            if (g_qh - __atomic_load_n(&g_qt, __ATOMIC_ACQUIRE) >= Q_LEN) {
+                q_drain(true);
+            }
             g_q[g_qh % Q_LEN].off = m;
             g_q[g_qh % Q_LEN].v = v;
             __atomic_store_n(&g_qh, g_qh + 1, __ATOMIC_SEQ_CST);
             g_stats.writes++;
-            if (pthread_mutex_trylock(&g_mx) == 0) {
-                mx_unlock();
-            } else {
-                g_stats.queued++;
-            }
+            q_drain(m == NV1BA0_PIO_VOICE_ON || m == NV1BA0_PIO_VOICE_OFF || m == NV1BA0_PIO_VOICE_RELEASE ||
+                    m == NV1BA0_PIO_VOICE_PAUSE);
             return;
         }
     }
@@ -356,6 +412,7 @@ void apu_write(Kernel *k, uint32_t off, int size, uint32_t v)
         return;
     }
     g_k = k;
+    gq_drain(d);
     ApuRead rd;
     ApuWrite wr;
     if (size != 4) { /* lo que se escribe se combina con la palabra entera */
@@ -414,6 +471,7 @@ static void se_frame_(MCPXAPUState *d)
         g_dsp_busy = true;
         mx_unlock();
         pthread_mutex_lock(&d->lock);
+        gq_drain_locked(d);
         mcpx_apu_dsp_frame(d, mixbins);
         pthread_mutex_unlock(&d->lock);
         mx_lock();
@@ -460,7 +518,11 @@ static void run_frames(MCPXAPUState *d, uint64_t now)
             d->set_irq = false;
             update_irq(d);
         }
+        /* walk_spin: hasta que el recorrido de las listas termine (lo suelta
+         * mcpx_apu_vp_frame), el juego que detiene el FE lo espera */
+        apu_spin_lock(&d->vp.walk_spin);
         if (frames_stopped(d)) {
+            apu_spin_unlock(&d->vp.walk_spin);
             /* VOICE_OFF esperando cuadros que no vienen: avisados a los 64 */
             if (!mcpx_apu_vp_off_pending()) {
                 g_off_frames = 0;
@@ -502,7 +564,7 @@ static void *frame_thread(void *arg)
                 ts.tv_sec++;
             }
             g_sleeping = true;
-            q_drain();
+            q_drain(true);
             pthread_cond_timedwait(&g_cv, &g_mx, &ts);
             g_sleeping = false;
             continue;
@@ -543,9 +605,7 @@ static void start_thread(void)
 void apu_tick(Kernel *k)
 {
     g_k = k;
-    if (q_some() && pthread_mutex_trylock(&g_mx) == 0) {
-        mx_unlock();
-    }
+    q_drain(false);
     if (!g_state || k->now_ns < __atomic_load_n(&g_next_frame_ns, __ATOMIC_RELAXED)) {
         return;
     }
@@ -639,6 +699,8 @@ bool apu_init(Kernel *k)
 static bool apu_init_locked(Kernel *k)
 {
     g_qt = g_qh; /* las de antes no valen */
+    __atomic_store_n(&g_gqt, g_gqh, __ATOMIC_RELEASE);
+    g_fectl_seen = 0;
     while (g_dsp_busy) { /* que el hilo de los cuadros suelte el DSP */
         pthread_cond_wait(&g_cv_dsp, &g_mx);
     }

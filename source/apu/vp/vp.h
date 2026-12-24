@@ -113,6 +113,7 @@ typedef struct {
     uint16_t held_frames[MCPX_HW_MAX_VOICES];
     ApuSpin voice_spinlocks[MCPX_HW_MAX_VOICES];
     ApuSpin fe_spin;   /* fe_method: the guest's methods against the VP's traps */
+    ApuSpin walk_spin; /* XboxNX: mientras un cuadro recorre las listas de voces */
 
     struct {
         int current_entry;
@@ -142,6 +143,8 @@ typedef struct {
 /* the VP's MMIO window (0x20000 into the APU's, 0x10000 bytes) */
 uint64_t mcpx_apu_vp_read(void *opaque, uint32_t addr, unsigned int size);
 void mcpx_apu_vp_write(void *opaque, uint32_t addr, uint64_t val, unsigned int size);
+bool mcpx_apu_vp_busy(MCPXAPUState *d, uint32_t method, uint32_t argument);
+void mcpx_apu_vp_fectl_write(MCPXAPUState *d, uint32_t val, uint32_t seen);
 
 void mcpx_apu_vp_init(MCPXAPUState *d);
 void mcpx_apu_vp_finalize(MCPXAPUState *d);

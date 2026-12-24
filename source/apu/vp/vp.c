@@ -377,11 +377,6 @@ bool mcpx_apu_vp_off_notify_all(MCPXAPUState *d)
     return any;
 }
 
-/* The idle voice the SE reported last (SE2FE_IDLE_VOICE, idle_report),
- * 0xFFFF: none. Not part of a savestate (cleared by the reset before one
- * loads). */
-static uint16_t g_idle_last = 0xFFFF;
-
 bool mcpx_apu_vp_off_pending(void)
 {
     for (unsigned w = 0; w < MCPX_HW_MAX_VOICES / 64; w++) {
@@ -928,10 +923,11 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         break;
     case SE2FE_IDLE_VOICE:
         if (d->regs[NV_PAPU_FETFORCE1] & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE) {
-            d->regs[NV_PAPU_FECTL] &= ~NV_PAPU_FECTL_FEMETHMODE;
-            d->regs[NV_PAPU_FECTL] |= NV_PAPU_FECTL_FEMETHMODE_TRAPPED;
-            d->regs[NV_PAPU_FECTL] &= ~NV_PAPU_FECTL_FETRAPREASON;
-            d->regs[NV_PAPU_FECTL] |= NV_PAPU_FECTL_FETRAPREASON_REQUESTED;
+            /* XboxNX: de una vez (el juego lo lee sin candado) */
+            __atomic_store_n(&d->regs[NV_PAPU_FECTL],
+                             (d->regs[NV_PAPU_FECTL] & ~(uint32_t)(NV_PAPU_FECTL_FEMETHMODE | NV_PAPU_FECTL_FETRAPREASON)) |
+                                 NV_PAPU_FECTL_FEMETHMODE_TRAPPED | NV_PAPU_FECTL_FETRAPREASON_REQUESTED,
+                             __ATOMIC_SEQ_CST);
             DPRINTF("idle voice %d\n", argument);
             apu_st(&d->set_irq, true);
         } else {
@@ -962,6 +958,42 @@ static uint16_t method_voice(MCPXAPUState *d, uint32_t method, uint32_t argument
         return (uint16_t)d->regs[NV_PAPU_FECV];
     default:
         return 0xFFFF;
+    }
+}
+
+/* XboxNX: la orden tendría que esperar a que su voz termine de mezclarse */
+bool mcpx_apu_vp_busy(MCPXAPUState *d, uint32_t method, uint32_t argument)
+{
+    uint16_t v;
+    if (method == NV1BA0_PIO_VOICE_LOCK) {
+        v = (uint16_t)d->regs[NV_PAPU_FECV];
+    } else {
+        v = method_voice(d, method, argument);
+        if (is_voice_locked(d, v)) {
+            return false; /* ya es del juego */
+        }
+    }
+    return v < MCPX_HW_MAX_VOICES && apu_ld(&d->vp.voice_spinlocks[v].v);
+}
+
+/* XboxNX: el juego escribe FECTL sin g_mx. seen: el que leyó antes de
+ * cambiarlo; si entre tanto el VP puso una trampa, no se pierde. Al
+ * detenerlo, espera a que nadie esté recorriendo las listas de voces (el
+ * juego las va a cambiar); el siguiente cuadro ya lo ve detenido. */
+void mcpx_apu_vp_fectl_write(MCPXAPUState *d, uint32_t val, uint32_t seen)
+{
+    const uint32_t bits = NV_PAPU_FECTL_FEMETHMODE | NV_PAPU_FECTL_FETRAPREASON;
+    apu_spin_lock(&d->vp.fe_spin);
+    uint32_t cur = d->regs[NV_PAPU_FECTL];
+    if ((cur & NV_PAPU_FECTL_FEMETHMODE) == NV_PAPU_FECTL_FEMETHMODE_TRAPPED &&
+        (seen & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_TRAPPED) {
+        val = (val & ~bits) | (cur & bits);
+    }
+    __atomic_store_n(&d->regs[NV_PAPU_FECTL], val, __ATOMIC_SEQ_CST);
+    apu_spin_unlock(&d->vp.fe_spin);
+    if ((val & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING) {
+        apu_spin_lock(&d->vp.walk_spin);
+        apu_spin_unlock(&d->vp.walk_spin);
     }
 }
 
@@ -2531,11 +2563,17 @@ static void voice_work_finalize(MCPXAPUState *d)
  * where the guest turned the three off within one frame (the Odin 3). */
 static void idle_report(MCPXAPUState *d, const uint16_t *idle, unsigned n)
 {
+    /* XboxNX: la que más cuadros lleva esperando. Antes, la siguiente a la
+     * última avisada; pero esa ya no está en la lista (el juego la quitó), se
+     * volvía al principio y con muchas apagándose las del final no llegaban. */
+    static uint16_t s_age[MCPX_HW_MAX_VOICES];
     unsigned k = 0;
     for (unsigned i = 0; i < n; i++) {
-        if (idle[i] == g_idle_last) {
-            k = i + 1 < n ? i + 1 : 0;
-            break;
+        if (s_age[idle[i]] < UINT16_MAX) {
+            s_age[idle[i]]++;
+        }
+        if (s_age[idle[i]] > s_age[idle[k]]) {
+            k = i;
         }
     }
     if (!n || !apu_spin_trylock(&d->vp.fe_spin)) {
@@ -2545,10 +2583,11 @@ static void idle_report(MCPXAPUState *d, const uint16_t *idle, unsigned n)
      * the guest's methods run on its CPU meanwhile); only tried: the walk
      * holds the voice locks of its batch, which a guest write may be waiting
      * on (a voice not reported now is in a later frame: it stays listed) */
-    if ((d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_TRAPPED) {
+    /* XboxNX: tampoco si el juego acaba de detener el FE (queda para otro cuadro) */
+    if ((d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING) {
         fe_method(d, SE2FE_IDLE_VOICE, idle[k]);
         off_notify_now(d, idle[k]);     /* its VOICE_OFF's, with the trap (voice_off) */
-        g_idle_last = idle[k];
+        s_age[idle[k]] = 0;
     }
     apu_spin_unlock(&d->vp.fe_spin);
 }
@@ -2618,6 +2657,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_P
         }
     }
     idle_report(d, idle, nidle);
+    apu_spin_unlock(&d->vp.walk_spin);  /* XboxNX: tomado en run_frames */
     /* the guest's VOICE_OFFs (voice_off): notified once their voice has
      * left the lists, its release done */
     for (unsigned w = 0; w < MCPX_HW_MAX_VOICES / 64; w++) {
@@ -2656,6 +2696,7 @@ void mcpx_apu_vp_init(MCPXAPUState *d)
         apu_spin_init(&d->vp.voice_spinlocks[i]);
     }
     apu_spin_init(&d->vp.fe_spin);
+    apu_spin_init(&d->vp.walk_spin);
 
     d->vp.voice_cache = NULL;
     d->vp.ssl_cache = NULL;
@@ -2682,7 +2723,6 @@ void mcpx_apu_vp_reset(MCPXAPUState *d)
     memset(d->vp.held_frames, 0, sizeof(d->vp.held_frames));
     memset(d->vp.voice_wrote, 0, sizeof(d->vp.voice_wrote));
     memset(g_off_pending, 0, sizeof(g_off_pending));
-    g_idle_last = 0xFFFF;
     for (int v = 0; v < ARRAY_SIZE(d->vp.filters); v++) {
         hrtf_filter_init(&d->vp.filters[v].hrtf);
     }
