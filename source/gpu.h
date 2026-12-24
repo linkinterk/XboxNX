@@ -35,7 +35,8 @@ typedef struct GpuTex {
     /* v0.18.70: el filtro de lejos con mipmaps (0 no; 1 el nivel más cercano,
      * 2 mezclando niveles) y la anisotropía que pide el juego (1..4) */
     uint8_t mip, aniso;
-    unsigned au, av;        /* modos de dirección (1 wrap, 2 mirror, otros clamp) */
+    unsigned au, av;        /* modos de dirección (1 wrap, 2 mirror, 4 borde, otros clamp) */
+    uint32_t border;        /* v0.22.5: el color de afuera con el modo 4 (0xAARRGGBB) */
     const uint8_t *data;    /* para el hash del contenido */
     uint32_t bytes;
     const uint8_t *pal;     /* paleta (P8) para el hash */

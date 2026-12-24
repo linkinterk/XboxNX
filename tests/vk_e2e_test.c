@@ -42,6 +42,8 @@ static void tex_decode(const void *ctx, int face, uint32_t *out)
     (void)face;
     memcpy(&pa, ctx, 4), memcpy(out, ram + pa, W * H * 4);
 }
+static uint32_t g_borde;
+static int g_corre;
 static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, uint32_t zeta, bool query)
 {
     static float v[4 * GPU_VERT_FLOATS];
@@ -52,7 +54,7 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
         float *o = v + i * GPU_VERT_FLOATS;
         o[0] = (float)X[i], o[1] = (float)Y[i], o[2] = 8000000.0f, o[3] = 1;
         o[4] = o[5] = o[6] = o[7] = 1;
-        o[12] = (float)X[i], o[13] = (float)Y[i], o[15] = 1;
+        o[12] = (float)(X[i] + g_corre), o[13] = (float)Y[i], o[15] = 1;
     }
     d.prim = 8, d.nverts = 4, d.verts = v, d.color_pa = dst, d.pitch = W * 4, d.fmt = 8, d.w = W, d.h = H, d.x1 = W, d.y1 = H;
     d.zmax = 16777215.0f, d.cmask = 0x01010101, d.cctl = 1;
@@ -64,6 +66,7 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
         GpuTex *t = &d.tex[0];
         t->on = t->linear = true, t->mode = 1, t->addr = tex_pa, t->fmt = 0x12, t->w = W, t->h = H, t->au = t->av = 3;
         t->data = ram + tex_pa, t->bytes = W * H * 4, t->decode = tex_decode, memcpy(t->ctx, &tex_pa, 4);
+        if (g_borde) t->au = t->av = 4, t->border = g_borde;
     }
     CHECK(gpu_draw(&d));
 }
@@ -214,6 +217,18 @@ int main(int argc, char **argv)
         for (int i = 0; i < W * H; i++) verde += (pant[i] & 0xFFFFFF) == 0x00FF00;
         printf("la pantalla como textura: %d píxeles de %d (el primero %06X)\n", verde, W * H, pant[W * H / 2] & 0xFFFFFF);
         CHECK(verde == W * H);
+    }
+    { /* v0.22.5: fuera de la textura, el color de borde del juego (la sombra de
+       * los personajes de Halo 2: blanco afuera, o el suelo se oscurece) */
+        const uint32_t FD = 0x03400000u, *pant = (uint32_t *)(void *)(ram + FA);
+        for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + FD))[i] = 0xFF0000FFu;
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        g_corre = -320, g_borde = 0x00FFFFFFu;
+        quad(FA, FD, 0, 0, W, H, 0, false);
+        g_corre = 0, g_borde = 0;
+        gpu_flush_surface(FA), gpu_end_frame();
+        printf("borde: afuera %06X, adentro %06X\n", pant[W * 200 + 100] & 0xFFFFFF, pant[W * 200 + 500] & 0xFFFFFF);
+        CHECK((pant[W * 200 + 100] & 0xFFFFFF) == 0xFFFFFF && (pant[W * 200 + 500] & 0xFFFFFF) == 0x0000FF);
     }
     { /* v0.22.4: las pruebas de visibilidad cuentan de verdad */
         const uint32_t ZA = 0x02C00000u, R = 0x03000000u;

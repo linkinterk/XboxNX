@@ -81,6 +81,8 @@ static struct {
 /* S.prog ya se intentó decodificar para el programa puesto (S.pok dice si
  * salió). Fuera de S: el estado capturado (sw_state_get) no cambia de forma. */
 static bool g_pparsed;
+/* v0.22.5: SET_TEXTURE_BORDER_COLOR de cada etapa (también fuera de S). */
+static uint32_t g_tborder[4];
 
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
 {
@@ -2143,6 +2145,9 @@ static bool gpu_try(const Target *t, const OutVert *ov)
             g->akill = (S.t_ctl0[s] >> 2) & 1;
         }
         g->au = x->au, g->av = x->av;
+        /* v0.22.5: BORDER_SOURCE (bit 3 del formato): el color que puso el juego.
+         * La sombra de cada personaje pide blanco (sin sombra) afuera. */
+        g->border = (S.t_fmt[s] & 8) ? g_tborder[s] : 0;
         g->data = x->base;
         g->bytes = x->bytes;
         g->pal = x->pal;
@@ -2648,6 +2653,7 @@ static void sw_method_(uint32_t m, uint32_t v)
         case 0x14: S.t_filter[s] = v; break;
         case 0x1C: S.t_rect[s] = v; break;
         case 0x20: S.t_pal[s] = v; break;
+        case 0x24: g_tborder[s] = v; break; /* v0.22.5 */
         default: break;
         }
         return;

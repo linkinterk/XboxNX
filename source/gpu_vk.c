@@ -565,6 +565,7 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
         st->tex[k] = vt;
         st->addr_u[k] = t->au ? t->au : 1;
         st->addr_v[k] = t->av ? t->av : 1;
+        st->border[k] = t->border;
         st->linear[k] = !t->bilinear ? 0 : (t->mip || t->cube) ? 1 : 2;
         if (t->linear && !t->cube) {
             uint32_t tw = t->w, th = t->h;
