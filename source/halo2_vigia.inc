@@ -10,8 +10,9 @@
  * Tres funciones del juego empiezan con int 0x3F y un ordinal propio; lo que
  * pisaba (6 bytes) se hace aquí. Solo si los bytes son exactamente los de esta
  * versión del juego. */
-#define VIGIA_ORD 0x3F8u
+#define VIGIA_ORD 0x3E8u /* v0.22.11: 0x3FC en adelante son del núcleo (kernel.h) */
 #define VIGIA_N 5u
+_Static_assert(VIGIA_ORD >= 512u && VIGIA_ORD + VIGIA_N <= 0x3FCu, "los ganchos chocan con el núcleo");
 #define H2_OBJECTS 0x4E0300u
 #define H2_TIME    0x510C54u
 static const struct {
