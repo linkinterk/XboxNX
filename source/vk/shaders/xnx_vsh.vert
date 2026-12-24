@@ -48,13 +48,17 @@ vec4 f_in(const uint k) { return f[pc.in_base + uint(gl_VertexIndex) * pc.nin + 
 vec4 f_c(const uint k) { return f[pc.const_base + k]; }
 vec4 f_crel(const int k) { int i = k + int(A0.x); return i >= 0 && i < 192 ? f[pc.const_base + uint(i)] : vec4(0.0); }
 
-vec4 f_mul(const vec4 a, const vec4 b) { return clamp(a * b, -FMAX, FMAX); }
+/* v0.22.6: precise en todo: Halo 2 dibuja lo mismo en varias pasadas con
+ * programas distintos y profundidad EQUAL. Las cuentas de la posición son las
+ * mismas en todos, pero el compilador puede juntarlas o reordenarlas según lo
+ * que las rodea, y un solo paso de diferencia deja puntos sin dibujar. */
+vec4 f_mul(const vec4 a, const vec4 b) { precise vec4 r = clamp(a * b, -FMAX, FMAX); return r; }
 float fixinf(float x) { return clamp(x, -FMAX, FMAX); }
-vec4 f_add(const vec4 a, const vec4 b) { return a + b; }
-vec4 f_mad(const vec4 a, const vec4 b, const vec4 c) { return f_mul(a, b) + c; }
-vec4 f_dp3(const vec4 a, const vec4 b) { vec4 m = f_mul(a, b); return vec4(fixinf(m.x + m.y + m.z)); }
-vec4 f_dph(const vec4 a, const vec4 b) { vec4 m = f_mul(a, b); return vec4(fixinf(m.x + m.y + m.z + b.w)); }
-vec4 f_dp4(const vec4 a, const vec4 b) { vec4 m = f_mul(a, b); return vec4(fixinf(m.x + m.y + m.z + m.w)); }
+vec4 f_add(const vec4 a, const vec4 b) { precise vec4 r = a + b; return r; }
+vec4 f_mad(const vec4 a, const vec4 b, const vec4 c) { precise vec4 m = f_mul(a, b); precise vec4 r = m + c; return r; }
+vec4 f_dp3(const vec4 a, const vec4 b) { precise vec4 m = f_mul(a, b); precise float s = m.x + m.y + m.z; return vec4(fixinf(s)); }
+vec4 f_dph(const vec4 a, const vec4 b) { precise vec4 m = f_mul(a, b); precise float s = m.x + m.y + m.z + b.w; return vec4(fixinf(s)); }
+vec4 f_dp4(const vec4 a, const vec4 b) { precise vec4 m = f_mul(a, b); precise float s = m.x + m.y + m.z + m.w; return vec4(fixinf(s)); }
 vec4 f_dst(const vec4 a, const vec4 b) { return vec4(1.0, f_mul(a, b).y, a.z, b.w); }
 vec4 f_min(const vec4 a, const vec4 b) { return mix(b, a, lessThan(a, b)); }
 vec4 f_max(const vec4 a, const vec4 b) { return mix(b, a, greaterThan(a, b)); }
@@ -133,15 +137,16 @@ void main()
 
     vec4 pos = O[0];
     float w = pos.w;
-    vec2 ndc = pos.xy * pc.inv_size * 2.0 - 1.0;
+    precise vec2 ndc = pos.xy * pc.inv_size * 2.0 - 1.0;
     if (pc.squeeze_all > 0.5)
         ndc.x *= pc.squeeze2d;
     else if (w == 1.0 && pc.keep_edges < 1.5 && (pc.keep_edges < 0.5 || abs(ndc.x) < 0.999))
         ndc.x = ndc.x * pc.squeeze2d + pc.hud_shift;
-    float rw = w == 0.0 ? 1.884467e19 : 1.0 / w;
+    precise float rw = w == 0.0 ? 1.884467e19 : 1.0 / w;
     if (abs(rw) > 1.884467e19) rw = rw < 0.0 ? -1.884467e19 : 1.884467e19;
-    float zc = pc.inv_zmax < 0.0 ? w + pc.inv_zmax : pos.z * pc.inv_zmax / rw;
-    gl_Position = vec4(ndc / rw, zc, w);
+    precise float zc = pc.inv_zmax < 0.0 ? w + pc.inv_zmax : pos.z * pc.inv_zmax / rw;
+    precise vec4 gp = vec4(ndc / rw, zc, w);
+    gl_Position = gp;
     vec4 d1 = O[4];
     if (pc.vs_flags == 1.0) d1 = vec4(0.0);
     if (pc.vs_flags == 2.0) d1.w = 1.0;

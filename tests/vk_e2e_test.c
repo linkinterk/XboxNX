@@ -43,6 +43,7 @@ static void tex_decode(const void *ctx, int face, uint32_t *out)
     memcpy(&pa, ctx, 4), memcpy(out, ram + pa, W * H * 4);
 }
 static uint32_t g_borde;
+static float g_w, g_clip;
 static int g_corre;
 static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, uint32_t zeta, bool query)
 {
@@ -62,6 +63,10 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
     d.c_icw[0] = tex_pa ? 0x08200000 : 0x04200000, d.a_icw[0] = tex_pa ? 0x18300000 : 0x14300000;
     d.c_ocw[0] = d.a_ocw[0] = 0xC0, d.fcw0 = 0x0C, d.fcw1 = 0x1C00;
     d.query = query;
+    if (g_w > 0) {
+        d.wbuf = true, d.clip_min = g_clip, d.dmask = true;
+        for (int i = 0; i < 4; i++) v[i * GPU_VERT_FLOATS + 3] = g_w;
+    }
     if (tex_pa) {
         GpuTex *t = &d.tex[0];
         t->on = t->linear = true, t->mode = 1, t->addr = tex_pa, t->fmt = 0x12, t->w = W, t->h = H, t->au = t->av = 3;
@@ -229,6 +234,31 @@ int main(int argc, char **argv)
         gpu_flush_surface(FA), gpu_end_frame();
         printf("borde: afuera %06X, adentro %06X\n", pant[W * 200 + 100] & 0xFFFFFF, pant[W * 200 + 500] & 0xFFFFFF);
         CHECK((pant[W * 200 + 100] & 0xFFFFFF) == 0xFFFFFF && (pant[W * 200 + 500] & 0xFFFFFF) == 0x0000FF);
+    }
+    { /* v0.22.6: w-buffer: ordena por w aunque z diga lo mismo, y el arma en
+       * primera persona (SET_CLIP_MIN más cerca) va delante del escenario */
+        const uint32_t ZW = 0x03800000u;
+        uint32_t *rep = (uint32_t *)(void *)(ram + 0x03900000u);
+        static const struct { float w, clip; unsigned px; } T[] = {{2000, 256, 10000}, {2001, 256, 0}, {1999, 256, 10000},
+            {300, 256, 10000}, {900, 38.4f, 10000}, {901, 38.4f, 0}, {100, 38.4f, 10000}, {300, 256, 0}};
+        quad(FA, 0, 0, 0, 1, 1, ZW, false);
+        gpu_clear_zeta(ZW, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 1);
+        for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
+            rep[i * 4 + 3] = 0x01000000;
+            g_w = T[i].w, g_clip = T[i].clip;
+            gpu_query_reset();
+            quad(FA, 0, 100, 100, 200, 200, ZW, true);
+            gpu_query_report(0x03900000u + i * 16, 1);
+        }
+        g_w = 0;
+        for (int i = 0; i < 6; i++) gpu_flush_surface(FA), gpu_end_frame();
+        gpu_flush_all();
+        printf("w-buffer:");
+        for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
+            printf(" %g/%g=%u", T[i].w, T[i].clip, rep[i * 4 + 2]);
+            CHECK(!rep[i * 4 + 3] && rep[i * 4 + 2] == T[i].px);
+        }
+        printf("\n");
     }
     { /* v0.22.4: las pruebas de visibilidad cuentan de verdad */
         const uint32_t ZA = 0x02C00000u, R = 0x03000000u;

@@ -83,6 +83,7 @@ static struct {
 static bool g_pparsed;
 /* v0.22.5: SET_TEXTURE_BORDER_COLOR de cada etapa (también fuera de S). */
 static uint32_t g_tborder[4];
+static uint32_t g_clip_min; /* v0.22.6: SET_CLIP_MIN (float) */
 
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
 {
@@ -2103,6 +2104,8 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     d.poff_factor = f32(S.poff_factor), d.poff_bias = f32(S.poff_bias);
     d.stest = S.st_en != 0;
     d.swrite = (S.control0 & 1) != 0;
+    d.wbuf = (S.control0 >> 16) & 1;
+    d.clip_min = f32(g_clip_min);
     d.sfunc = S.st_func, d.sref = S.st_ref, d.sfmask = S.st_fmask, d.smask = S.st_mask;
     d.sop_fail = S.st_fail, d.sop_zfail = S.st_zfail, d.sop_zpass = S.st_zpass;
     /* v0.18.70 (como xemu): sin SET_SPECULAR_ENABLE, oD1 vale (0,0,0,1); su
@@ -2507,6 +2510,7 @@ static void sw_method_(uint32_t m, uint32_t v)
     case 0x0288: S.fcw0 = v; return;
     case 0x028C: S.fcw1 = v; return;
     case 0x0290: S.control0 = v; return;
+    case 0x0394: g_clip_min = v; return; /* v0.22.6 */
     case 0x0294: S.light_ctl = v; return;
     case 0x03B8: S.spec_en = v & 1; return;
     case 0x0318: S.pt_params = v & 1; return;

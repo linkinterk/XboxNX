@@ -487,6 +487,11 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
 {
     memset(st, 0, sizeof *st);
     st->depth_test = d->dtest && d->zfmt;
+    /* v0.22.6: Halo 2 pide w-buffer y deja la z de la pantalla en el último
+     * 0,05 % del rango: por z, las pasadas EQUAL y lo que está cerca de otra
+     * cosa se peleaban (puntos en las paredes y el suelo). Como h2nx. */
+    st->w_buffer = d->wbuf;
+    st->wclip_min = d->wbuf && isfinite(d->clip_min) ? d->clip_min : 0.0f;
     st->depth_write = d->dmask && d->zfmt;
     st->depth_func = d->dfunc >= 0x200 && d->dfunc <= 0x207 ? d->dfunc : 0x207;
     if (d->cull && (d->cull_face == 0x404 || d->cull_face == 0x405 || d->cull_face == 0x408)) {

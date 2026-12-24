@@ -39,6 +39,7 @@ typedef struct {
     int      depth_test, depth_write;
     uint32_t depth_func;            /* 0x200 NEVER .. 0x207 ALWAYS */
     int      w_buffer;              /* depth = clip w (W-buffering), not z */
+    float    wclip_min;             /* XboxNX: SET_CLIP_MIN with w_buffer (near_draw) */
     /* h2nx: SET_CLIP_MIN/MAX as clip planes (SET_ZMIN_MAX_CONTROL CULL):
      * clip_mode 0 none, 1 in clip w (the title w-buffers), 2 in screen z */
     int      clip_mode;

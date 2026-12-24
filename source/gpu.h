@@ -61,6 +61,8 @@ typedef struct GpuDraw {
     uint32_t zeta_pa, zpitch;
     unsigned zfmt;          /* 1 Z16, 2 Z24S8; 0 sin Z */
     float zmax;
+    bool wbuf;              /* v0.22.6: SET_CONTROL0 Z_PERSPECTIVE: la profundidad es w (solo Vulkan) */
+    float clip_min;         /* SET_CLIP_MIN: el arma en primera persona tiene uno más cerca */
     int x0, y0, x1, y1;     /* recorte */
     /* estado */
     bool blend, dtest, dmask, cull, atest;

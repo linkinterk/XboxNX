@@ -150,6 +150,11 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.6 (Vulkan): profundidad por w (SET_CONTROL0 Z_PERSPECTIVE) como la pide
+Halo 2 y como h2nx, con el arma en primera persona en su propia franja, y las
+cuentas de los vertex programs sin que el compilador las reordene: contra los
+puntos en paredes y suelos entre las pasadas con profundidad EQUAL.
+
 v0.22.5 (Vulkan): el color de borde de las texturas (SET_TEXTURE_BORDER_COLOR).
 La sombra de cada personaje de Halo 2 pide blanco fuera de su cuadro de 128x128;
 leído como negro, el suelo se oscurecía alrededor y el cuadro se veía más claro.

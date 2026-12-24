@@ -461,7 +461,7 @@ struct VkrContext {
         uint32_t pcf[5], pcu[4];
         int have_pcv, have_sq, have_pcf, have_pcu, have_pcz;
         int have_vp;                /* h2nx: the viewport's x and width (VkrDrawState.squeeze) */
-        float vp_x, vp_w;
+        float vp_x, vp_w, vp_z;
         VkDescriptorImageInfo di[4];
         VkDescriptorImageInfo dc[4];        /* h2nx: the cube bindings (texc) */
         uint32_t ub, ds_n;          /* uniform offset and descriptor count last pushed */
@@ -2315,10 +2315,21 @@ static float wbuf_near(void)
     static float k = -1.0f;
     if (k < 0.0f) {
         const char *e = getenv("H2VK_WBUF_NEAR");
-        k = e ? (float)atof(e) : 256.0f;
-        if (!(k > 0.0f && k < 1e7f)) k = 256.0f;
+        k = e ? (float)atof(e) : 255.0f;
+        if (!(k > 0.0f && k < 1e7f)) k = 255.0f;
     }
     return k;
+}
+
+/* XboxNX v0.22.6: Halo 2's first-person objects have a SET_CLIP_MIN of 0.15 of
+ * the world's (38.4 against 256; see h2nx 1.1.0's near_draw). The world stores
+ * 1 - 255/w, 1/256 at w = 256, and leaves 0..1/256 free: those draws go there,
+ * with their own K and the viewport's depth range (h2nx writes the depth in the
+ * fragment shader instead). They are in front of the world always. */
+#define NEAR_RANGE (1.0f / 256.0f)
+static int near_draw(const VkrDrawState *st)
+{
+    return st->w_buffer && st->wclip_min >= 8.0f && st->wclip_min < 255.0f;
 }
 
 static int wbuf_in_frag(void)
@@ -5071,10 +5082,11 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
             vw = (float)c->sw * st->squeeze;
             vx = st->squeeze_cx * (1.0f - st->squeeze) * (float)c->sw / (float)c->w;
         }
-        if (b->have_vp ? b->vp_x != vx || b->vp_w != vw : st->squeeze > 0.0f || !vkr_dedup(c)) {
-            VkViewport vp = {vx, 0, vw, (float)c->sh, 0.0f, 1.0f};
+        float vz = near_draw(st) ? NEAR_RANGE : 1.0f;
+        if (b->have_vp ? b->vp_x != vx || b->vp_w != vw || b->vp_z != vz : st->squeeze > 0.0f || vz != 1.0f || !vkr_dedup(c)) {
+            VkViewport vp = {vx, 0, vw, (float)c->sh, 0.0f, vz};
             vkCmdSetViewport(c->cmd, 0, 1, &vp);
-            b->have_vp = 1; b->vp_x = vx; b->vp_w = vw;
+            b->have_vp = 1; b->vp_x = vx; b->vp_w = vw; b->vp_z = vz;
         }
     }
     if (st->zbias) {    /* every such draw: binding a pipeline without it resets the value */
@@ -5098,7 +5110,7 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
         vkCmdSetDepthBias(c->cmd, units, 0.0f, st->zbias_slope * (c->scale > 1.0f ? c->scale : 1.0f));
     }
     pcv[0] = 1.0f / (float)c->w; pcv[1] = 1.0f / (float)c->h;
-    pcv[2] = st->w_buffer && !wbuf_in_frag() ? -wbuf_near()   /* < 0: W-buffered, -K (1 - K/w) */
+    pcv[2] = st->w_buffer && !wbuf_in_frag() ? -(near_draw(st) ? st->wclip_min * 0.99f : wbuf_near())   /* < 0: W-buffered, -K (1 - K/w) */
                                              : 1.0f / c->zmax;
     pcv[3] = st->u.fog_enable ? st->u.fog_param[2] : 0.0f;
     pcv[4] = st->u.fog_param[0]; pcv[5] = st->u.fog_param[1];
