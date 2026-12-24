@@ -43,7 +43,8 @@ static bool is_mariko(void)
 
 static u32 g_orig[3];   /* cpu, memoria, gpu (0: no se pudo leer) */
 static bool g_raised;
-static char g_info[160] = "relojes: sin cambiar";
+static char g_short[96];
+static char g_info[288] = "relojes: sin cambiar";
 
 static const PcvModuleId k_mod[3] = {PcvModuleId_CpuBus, PcvModuleId_EMC, PcvModuleId_GPU};
 
@@ -142,12 +143,27 @@ void clocks_hold(void)
         set_hz(k_mod[i], want[i]);
         total++;
     }
-    snprintf(g_info, sizeof(g_info), "CPU %u MHz · memoria %u MHz · GPU %u MHz%s", (unsigned)(hz[0] / 1000000),
-             (unsigned)(hz[1] / 1000000), (unsigned)(hz[2] / 1000000), dock ? " · en la base" : "");
+    /* v0.22.10: la media de los últimos ~30 s (un gobernador los mueve todo el tiempo) */
+    static unsigned sum[3], ns, mean[3];
+    for (int i = 0; i < 3; i++) {
+        sum[i] += hz[i] / 1000000u;
+    }
+    ns++;
+    if (ns == 30 || !mean[0]) {
+        for (int i = 0; i < 3; i++) {
+            mean[i] = sum[i] / ns;
+            sum[i] = 0;
+        }
+        ns = 0;
+    }
+    snprintf(g_info, sizeof(g_info), "CPU %u MHz · memoria %u MHz · GPU %u MHz%s · media %u/%u/%u", (unsigned)(hz[0] / 1000000),
+             (unsigned)(hz[1] / 1000000), (unsigned)(hz[2] / 1000000), dock ? " · en la base" : "", mean[0], mean[1], mean[2]);
+    snprintf(g_short, sizeof(g_short), "CPU %u · GPU %u MHz%s", mean[0], mean[2],
+             give_up[0] || give_up[1] || give_up[2] ? " (gobernador: apágalo)" : "");
     if (total) {
         size_t o = strlen(g_info);
         snprintf(g_info + o, sizeof(g_info) - o, " (vueltos a subir %u veces%s", total,
-                 give_up[0] || give_up[1] || give_up[2] ? ", algo los baja siempre" : "");
+                 give_up[0] || give_up[1] || give_up[2] ? ", un gobernador tipo Horizon OC o sys-clk los baja: apágalo para XboxNX" : "");
         o = strlen(g_info);
         snprintf(g_info + o, sizeof(g_info) - o, seen_low ? "; CPU vista a %u)" : ")", seen_low);
     }
@@ -167,6 +183,7 @@ void clocks_restore(void)
 }
 
 const char *clocks_info(void) { return g_info; }
+const char *clocks_short(void) { return g_short[0] ? g_short : g_info; }
 
 #else /* PC */
 
@@ -174,5 +191,6 @@ void clocks_raise(void) {}
 void clocks_restore(void) {}
 void clocks_hold(void) {}
 const char *clocks_info(void) { return "relojes: PC"; }
+const char *clocks_short(void) { return "relojes: PC"; }
 
 #endif

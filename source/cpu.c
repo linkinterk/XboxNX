@@ -2576,6 +2576,26 @@ static bool is_spin(const Block *b)
     return true;
 }
 
+/* v0.22.10: ¿el bucle de espera solo mira variables propias del juego? Lo que
+ * escribe la GPU (sus semáforos) está en la memoria contigua, 0x80000000 en
+ * adelante, y sus registros más arriba: si no lee nada de ahí, espera a una
+ * interrupción (el vblank que Halo 2 cuenta en su .data) y no al dibujo. */
+static bool spin_own(Cpu *c, const Block *b)
+{
+    unsigned mem = 0;
+    for (unsigned i = 0; i + 1 < b->n; i++) {
+        const Insn *in = &b->in[i];
+        if (in->is_reg || in->fn == x_nop || in->fn == x_lea) {
+            continue;
+        }
+        if (in->fs || b_ea(c, in) >= 0x80000000u) {
+            return false;
+        }
+        mem++;
+    }
+    return mem != 0;
+}
+
 /* El bloque que empieza en eip (decodificado ahora si hace falta). */
 static Block *get_block(Cpu *c, uint32_t eip)
 {
@@ -2983,6 +3003,7 @@ static CpuStop run_blocks_(Cpu *c, uint64_t max)
                     c->spin_n = 0;
                     c->spin_eip = 0;
                     c->idle = true;
+                    c->idle_own = spin_own(c, b);
                     return CPU_LIMIT;
                 }
             } else {

@@ -667,7 +667,11 @@ static void irq_dispatch(Kernel *k, Cpu *c)
     k->in_isr = true;
 }
 
-void kps_idle_skip(Kernel *k)
+/* v0.22.10: lo que el tiempo del juego puede saltar por cuadro mostrado con el
+ * push buffer todavía en marcha: dos vblanks y un poco (un juego de 30 FPS). */
+#define SKIP_BUSY_NS 36000000u
+
+void kps_idle_skip(Kernel *k, bool own)
 {
     if (k->in_isr || k->in_dpc) {
         return;
@@ -686,9 +690,29 @@ void kps_idle_skip(Kernel *k)
         return; /* v0.18.71: esperando a la SD, el tiempo no salta */
     }
     if (hw_pfifo_busy()) {
-        /* v0.18.79: el push buffer se está haciendo en su hilo (el juego
-         * espera a la GPU): el tiempo corre como el de verdad */
-        k->now_ns += hw_pfifo_wait(1000000u);
+        /* v0.22.10: Halo 2 termina cada cuadro esperando al vblank en un bucle
+         * (12B330, la cuenta de su .data). Se le hacía esperar de verdad lo que
+         * al hilo del push buffer le faltaba (~16 ms de cada cuadro), aunque no
+         * esperaba al dibujo. Ahora salta al vblank y sigue con el cuadro
+         * siguiente mientras el otro núcleo termina este; D3D ya se frena solo
+         * (con su semáforo) si la GPU se atrasa más de un cuadro. El tope por
+         * cuadro es por si la variable sí dependiera de la GPU. */
+        uint32_t fl = hw_stats()->flips;
+        if (fl != k->skip_flips) {
+            k->skip_flips = fl;
+            k->skip_busy_ns = 0;
+        }
+        if (!own || k->skip_busy_ns >= SKIP_BUSY_NS || !kps_next_deadline(k, &next) || next <= k->now_ns) {
+            /* v0.18.79: el push buffer se está haciendo en su hilo (el juego
+             * espera a la GPU): el tiempo corre como el de verdad */
+            k->now_ns += hw_pfifo_wait(1000000u);
+            return;
+        }
+        uint64_t cap = k->now_ns + 20000000u;
+        k->now_ns = next < cap ? next : cap;
+        k->skip_busy_ns += k->now_ns - before;
+        k->skip_busy_total += k->now_ns - before;
+        k->idle_ns_skipped += k->now_ns - before;
         return;
     }
     if (kps_next_deadline(k, &next) && next > k->now_ns) {

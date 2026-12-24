@@ -237,6 +237,7 @@ static bool kernel_fast(Cpu *c, unsigned ord)
                 r->spin_n = 0;
                 if (!k->in_isr && !k->in_dpc && !apu_busy()) {
                     c->idle = true;
+                    c->idle_own = false;
                     k->irq_kick = 1; /* cpu_run vuelve en el próximo bloque */
                     r->spin_skips++;
                 }
@@ -490,7 +491,8 @@ RunState runner_slice(Runner *r, uint64_t max)
                  * veces, el tiempo salta al siguiente evento (vblank, USB,
                  * temporizador) y se reparte el turno */
                 r->cpu.idle = false;
-                kps_idle_skip(k);
+                kps_idle_skip(k, r->cpu.idle_own);
+                r->cpu.idle_own = false;
                 r->quantum_left = 0;
                 r->idle_skips++;
             }

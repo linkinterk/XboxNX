@@ -820,7 +820,7 @@ static void diag_prof(const UiState *s)
         return;
     }
     char t[200];
-    int o = snprintf(t, sizeof(t), "Tiempo (%s):", clocks_info());
+    int o = snprintf(t, sizeof(t), "Tiempo (%s):", clocks_short());
     for (int i = 0; i < PROF_N && o < (int)sizeof(t) - 20; i++) {
         o += snprintf(t + o, sizeof(t) - (size_t)o, "%s %s %u%%", i ? " ·" : "", prof_name((ProfPart)i),
                       (s->prof[i] + 5) / 10);
@@ -936,15 +936,18 @@ static void resumen_tick(const UiState *s, double fps, double spd)
              g_mips = RDELTA(gs->mipmaps, p_mips);
     p_draws = gs->draws, p_ups = gs->uploads, p_upb = gs->upload_bytes, p_nstex = gs->ns_tex, p_nscall = gs->ns_call,
     p_mips = gs->mipmaps;
-    char pfs[96];
+    char pfs[160];
     {
         static uint64_t p_busy, p_wait, p_t;
         uint64_t runs, busy, waits, waited, now = prof_now_ns();
         hw_pfifo_stats(&runs, &busy, &waits, &waited);
         double span = p_t && now > p_t ? (double)(now - p_t) : 30e9;
         if (hw_pfifo_on()) {
-            snprintf(pfs, sizeof(pfs), "su hilo %.0f%% ocupado, el juego lo esperó %.0f ms",
-                     100.0 * (double)RDELTA(busy, p_busy) / span, RDELTA(waited, p_wait) / 1e6);
+            static uint64_t p_sk;
+            uint64_t sk = r->k ? r->k->skip_busy_total : 0;
+            snprintf(pfs, sizeof(pfs), "su hilo %.0f%% ocupado, el juego lo esperó %.0f ms (y siguió sin esperarlo %.0f ms suyos)",
+                     100.0 * (double)RDELTA(busy, p_busy) / span, RDELTA(waited, p_wait) / 1e6, RDELTA(sk, p_sk) / 1e6);
+            p_sk = sk;
         } else {
             snprintf(pfs, sizeof(pfs), "en el hilo del juego");
         }
@@ -1590,7 +1593,7 @@ static void draw_run(const UiState *s)
         /* en qué se va el tiempo real */
         double fps, spd;
         game_rate(s->run, &fps, &spd);
-        int o = snprintf(sub, sizeof(sub), "%.1f FPS · juego al %.0f%% · %s · Tiempo:", fps, spd * 100.0, clocks_info());
+        int o = snprintf(sub, sizeof(sub), "%.1f FPS · juego al %.0f%% · %s · Tiempo:", fps, spd * 100.0, clocks_short());
         for (int i = 0; i < PROF_N && o < (int)sizeof(sub) - 20; i++) {
             o += snprintf(sub + o, sizeof(sub) - (size_t)o, "%s %s %u%%", i ? " ·" : "", prof_name((ProfPart)i),
                           (s->prof[i] + 5) / 10);

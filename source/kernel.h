@@ -230,6 +230,8 @@ typedef struct Kernel {
     bool in_isr;
     unsigned isrs_run;
     uint64_t idle_ns_skipped;    /* tiempo virtual saltado en bucles de espera */
+    uint64_t skip_busy_ns, skip_busy_total; /* v0.22.10: de él, con el push buffer en marcha (en este cuadro; en total) */
+    uint32_t skip_flips;         /* los cuadros mostrados cuando empezó skip_busy_ns */
 } Kernel;
 
 bool kernel_init(Kernel *k, Vm *vm);
@@ -310,7 +312,7 @@ void kps_apc_return(Kernel *k, struct Cpu *c);
 uint32_t kernel_status_to_dos(uint32_t status);
 /* El hilo actual espera en un bucle: si nadie más puede correr, el tiempo
  * virtual salta al siguiente evento (como mucho 20 ms). */
-void kps_idle_skip(Kernel *k);
+void kps_idle_skip(Kernel *k, bool own); /* own: el bucle solo mira variables del juego */
 /* Avanza el tiempo, dispara temporizadores, despierta esperas y elige el
  * siguiente hilo (o un DPC). Devuelve false si no hay nada que correr. */
 bool kps_schedule(Kernel *k, struct Cpu *c, bool preempt);

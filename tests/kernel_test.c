@@ -1344,7 +1344,30 @@ static void hw_tests(void)
     push(7);
     kcall("HalReturnToFirmware");
     boot(main_va);
+    bool ocupado = hw_pfifo_on(); /* v0.22.10: todo con el push buffer "ocupado" en su hilo */
+    if (ocupado) {
+        uint32_t put = 0;
+        hw_pfifo_hold(true);
+        hw_mmio(&k, 0xFD003240u, 4, true, &put);
+        put = 4;
+        hw_mmio(&k, 0xFD800040u, 4, true, &put);
+        CHECK(hw_pfifo_busy());
+        k.skip_busy_ns = k.skip_busy_total = 0;
+    }
     CHECK(runner_slice(&g_run, 100000000) == RUN_SYSTEM_STOP);
+    if (ocupado) {
+        CHECK(k.skip_busy_total > 0); /* esperando una variable del juego: no se espera al dibujo */
+        uint64_t s0 = k.skip_busy_total, n0 = k.now_ns;
+        kps_idle_skip(&k, false); /* esperando a la GPU: sí, con el tiempo de verdad */
+        CHECK(k.skip_busy_total == s0 && k.now_ns > n0);
+        for (int i = 0; i < 200; i++) {
+            kps_idle_skip(&k, true);
+            hw_tick(&k);
+        }
+        CHECK(k.skip_busy_ns >= 36000000u && k.skip_busy_ns < 56000000u); /* el tope por cuadro */
+        printf("  espera del vblank con el push buffer ocupado: saltó %.1f ms\n", s0 / 1e6);
+        hw_pfifo_hold(false);
+    }
     CHECK(rd(SCRATCH + 0x504) == 1);
     CHECK(rd(SCRATCH + 0x508) == 0);
     CHECK(rd(SCRATCH + 0x500) >= 1 && k.isrs_run >= 1 && k.dpcs_run >= 1);

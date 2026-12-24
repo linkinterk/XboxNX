@@ -150,6 +150,12 @@ profundidad no se compartía con el destino de la luz. Ahora sin MSAA, como h2nx
 `tools/replay.c` repite también con Vulkan (`XBOXNX_VULKAN_RENDER=1 GPU=1
 REPETIR=3`).
 
+v0.22.10 (velocidad): al terminar cada cuadro Halo 2 espera el vblank en un bucle, y
+se le hacía esperar de verdad a que el hilo del push buffer acabara (~16 ms por
+cuadro). Si el bucle solo mira variables del juego, el tiempo salta al vblank y
+el cuadro siguiente se calcula mientras el otro núcleo dibuja este. `resumen.txt`
+dice la media de los relojes y avisa si un gobernador (Horizon OC, sys-clk) los baja.
+
 v0.22.9 (velocidad): los relojes de la Switch se vigilan cada segundo (antes se
 pedían solo al abrir, y al suspender o cambiar de modo el sistema los bajaba) y
 salen en resumen.txt; los paquetes de estado y de constantes del push buffer van
