@@ -125,6 +125,9 @@ void sw_state_set(const void *in)
     float(*vin)[16][4] = S.in;
     unsigned cap = S.cap, inl_cap = S.inl_cap;
     uint32_t *inl = S.inl;
+    if (S.pok) {
+        nv2a_vsh_program_destroy(&S.prog);
+    }
     memcpy(&S, in, sizeof(S));
     S.ram = ram, S.ram_size = ram_size, S.dma = dma;
     S.in = vin, S.cap = cap, S.inl = inl, S.inl_cap = inl_cap;
