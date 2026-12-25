@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.10
+
+- **Menos tirones**: cuando el juego lee de la SD, espera solo el hilo que pidió la lectura, como en un Xbox. Antes se paraba todo el emulador. Halo 2 carga texturas, mallas y sonidos con un hilo aparte mientras se juega: en un combate medido eran unas 1500 lecturas cada 30 s, más de 2 s de pausas.
+- Preguntar el tamaño de un archivo ya no espera a las escrituras pendientes.
+- **Resolución interna**: si está en 2x o 3x y la gráfica no alcanza, baja sola. Vuelve a lo elegido al cambiarla en el menú o al abrir otro juego. `resumen.txt` dice cuál se usa.
+- Los registros del sonido y de la GPU se atienden por un camino más corto.
+- Arreglado un error de la 0.20.9: al pasar de un ejecutable a otro, un archivo abierto dos veces podía cerrarse dos veces.
+
 ## 0.20.9
 
 - **La actualización de Xbox Live**: la descarga se cortaba al segundo. En la Switch un archivo abierto para escribir no se puede abrir otra vez para leer, y el lector en segundo plano lo hacía: el actualizador recibía "error de disco". Ahora todos los que abren un archivo comparten el mismo, y se puede renombrar abierto, como en el Xbox.

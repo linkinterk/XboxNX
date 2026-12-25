@@ -54,6 +54,9 @@ static uint32_t mrd(Cpu *c, uint32_t a, int sz)
         }
         return (uint32_t)h[0] | ((uint32_t)h[1] << 8) | ((uint32_t)h[2] << 16) | ((uint32_t)h[3] << 24);
     }
+    if (a == 0xFE820010u && sz == 4) {
+        return 0x80; /* v0.20.10: lugar en la cola del sonido (siempre hay): DirectSound lo mira antes de cada orden */
+    }
     uint8_t b[4] = {0};
     if (!vm_read(c->vm, a, b, (size_t)sz)) {
         uint32_t v = 0;
@@ -75,6 +78,9 @@ static void mwr(Cpu *c, uint32_t a, int sz, uint32_t v)
         /* código escrito: otra traducción (los datos de la misma página no) */
         vm_touch_range(c->vm, (uint32_t)((size_t)(h - c->vm->ram) >> 12), a & 0xFFFu, (uint32_t)sz);
         return;
+    }
+    if (a >= 0xFD000000u && !h && c->mmio && c->mmio(c->dev, a, sz, true, &v)) {
+        return; /* registros de la GPU y del sonido: sin buscar antes la página */
     }
     if (!vm_write(c->vm, a, b, (size_t)sz)) {
         if (c->mmio && c->mmio(c->dev, a, sz, true, &v)) {

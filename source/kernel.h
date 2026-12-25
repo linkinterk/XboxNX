@@ -207,6 +207,7 @@ typedef struct Kernel {
     /* v0.20.7: held: el turno venció con el IRQL alto (no se podía cambiar de
      * hilo); lower_now: ya bajó y hay algo pendiente (un DPC o ese turno) */
     bool held, lower_now;
+    uint64_t reads_wait;         /* v0.20.10: lecturas en las que solo esperó el hilo que las pidió */
     char sigs[900];              /* v0.20.8: las firmas que se comprobaron (sin las claves), para el informe */
     bool cpu_not_thread; /* la CPU tiene lo de un DPC que ya volvió: no guardarlo en el hilo */
     KCtx dpc_saved;              /* contexto interrumpido por el DPC */
@@ -309,6 +310,7 @@ uint64_t kps_system_time_at(const Kernel *k, uint64_t now_ns);
  * sin disputa, sin salir del JIT. false: la normal. */
 bool kps_fast_call(Kernel *k, Cpu *c, unsigned ord, uint32_t *ret, uint32_t *pop);
 /* Espera un objeto (para las funciones de otros módulos que bloquean). */
+bool kps_can_block(const Kernel *k); /* v0.20.10: el hilo que llama puede quedarse esperando */
 uint64_t kps_wait_one(KCall *c, uint32_t object, const char *what);
 
 /* Un objeto quedó señalado: despierta a quien lo espera y, si es de más

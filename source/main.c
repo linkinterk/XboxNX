@@ -37,7 +37,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.9"
+#define APP_VER   "0.20.10"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -262,6 +262,7 @@ static u64 run_guarded(u64 budget)
 
 static void start_run(void)
 {
+    g_ui.eff_scale = 0; /* otra vez la resolución que se pidió */
     hw_set_pace(true); /* v0.22.13: nunca más rápido que un Xbox */
     load_into_memory();
     if (!g_load.ok) {
@@ -729,10 +730,40 @@ static void direct_off(void)
     }
 }
 
+/* v0.20.10: la resolución interna que se pidió (g_scale) o menos: si la
+ * gráfica es la que frena (el juego pasa más de un cuarto del tiempo
+ * esperándola, 3 s seguidos, y no llega a 28 FPS), baja un paso. Vuelve a lo
+ * pedido al cambiarla en el menú o al abrir otro juego. */
+static void scale_auto(double fps)
+{
+    static unsigned asked;
+    static u64 t0;
+    static uint64_t w0;
+    static int bad;
+    u64 now = armGetSystemTick();
+    if (asked != g_scale || !g_ui.eff_scale) {
+        asked = g_ui.eff_scale = g_scale;
+        bad = 0;
+    }
+    u64 dt = armTicksToNs(now - t0);
+    if (dt < 1000000000ull) {
+        return;
+    }
+    uint64_t runs, busy, waits, w;
+    hw_pfifo_stats(&runs, &busy, &waits, &w);
+    bool slow = dt < 2000000000ull && w >= w0 && (w - w0) * 4 > dt && fps > 5 && fps < 28;
+    t0 = now, w0 = w;
+    bad = slow ? bad + 1 : 0;
+    if (bad >= 3 && g_ui.eff_scale > 1) {
+        g_ui.eff_scale--;
+        bad = 0;
+    }
+}
+
 static void direct_display(void)
 {
     bool dock = appletGetOperationMode() == AppletOperationMode_Console;
-    gpu_display(g_scale, g_ui.wide, dock ? 1920 : 1280, dock ? 1080 : 720);
+    gpu_display(g_ui.eff_scale ? g_ui.eff_scale : g_scale, g_ui.wide, dock ? 1920 : 1280, dock ? 1080 : 720);
 }
 
 static u64 g_cap_t; /* cuándo se pidió la captura */
@@ -804,6 +835,7 @@ static bool direct_update(void)
         prof_take(g_ui.prof);
         direct_display(); /* por si se puso o se sacó de la base */
         ui_direct_tick(&g_ui, &fps, &spd);
+        scale_auto(fps);
         direct_overlay(fps, spd);
     }
     return true;
@@ -1088,7 +1120,7 @@ static void menu_build(int act)
         bool vk = gpu_vulkan(), dr = gpu_direct_ready() && !gpu_direct_failed();
         r = menu_add("Resolución interna", dr, false);
         if (HIT && dr) g_scale = (unsigned)menu_step((int)g_scale, d, 1, 1, 3), save = true;
-        MENU_VAL(r, dr ? "%ux" : "necesita la pantalla directa", g_scale);
+        MENU_VAL(r, !dr ? "necesita la pantalla directa" : g_ui.eff_scale && g_ui.eff_scale < g_scale ? "%ux (ahora %ux: la gráfica no alcanza)" : "%ux", g_scale, g_ui.eff_scale);
 #ifdef XBOXNX_VULKAN
         bool fv = opt_file("vulkan_render.txt"), fd = opt_file("vulkan_directo.txt");
         r = menu_add("Dibujar con Vulkan", true, false);

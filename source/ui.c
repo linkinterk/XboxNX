@@ -1080,8 +1080,8 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);
             p_vsd = gs->vs_draws, p_vsw = gs->vs_wait, p_vdr = gs->draws;
-            fprintf(f, "Vulkan · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir)\n",
-                    a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad);
+            fprintf(f, "Vulkan · resolución interna %ux · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir)\n",
+                    s->eff_scale, a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad);
         }
         fclose(f);
     }

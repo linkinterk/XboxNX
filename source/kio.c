@@ -65,6 +65,10 @@ typedef pthread_cond_t ACond;
 #define ac_all(c) pthread_cond_broadcast(c)
 #endif
 
+/* v0.20.10: la posición de un archivo abierto es una sola; quien lee, escribe o
+ * pregunta su tamaño (hilo del juego, el que escribe y el que lee) la toma. */
+static AMutex g_fdm;
+
 typedef struct AioReq {
     FILE *fp;
     uint32_t id;      /* el archivo del host (host_id), para esperar solo por él */
@@ -103,8 +107,10 @@ static void aio_loop(void)
         AioReq r = g_aio.q[g_aio.head];
         g_aio.busy = true;
         am_unlock(&g_aio.m);
+        am_lock(&g_fdm);
         bool ok = fseeko(r.fp, (off_t)r.off, SEEK_SET) == 0 && fwrite(r.buf, 1, r.len, r.fp) == r.len;
         fflush(r.fp); /* en este hilo no estorba: así otro handle del mismo archivo lo ve */
+        am_unlock(&g_fdm);
         am_lock(&g_aio.m);
         g_aio.head = (g_aio.head + 1) % AIO_MAX;
         g_aio.n--;
@@ -128,6 +134,11 @@ static void *aio_entry(void *p) { (void)p; aio_loop(); return NULL; }
 
 static void aio_init(void)
 {
+    static bool fdm;
+    if (!fdm) {
+        am_init(&g_fdm);
+        fdm = true;
+    }
     if (g_aio.on) {
         return;
     }
@@ -286,6 +297,9 @@ typedef struct KFile {
     char host[320];     /* F_HOST */
     FILE *fp;
     bool is_dir, async, can_write, del, wrote;
+    bool size_ok;       /* size vale (todo lo que lo cambia pasa por aquí) */
+    uint64_t size;
+    unsigned reading;   /* un hilo del juego espera una lectura de este handle */
     int partition;      /* -1 disco, 0..5 partición */
     uint64_t pos;
     unsigned dir_next;
@@ -766,6 +780,20 @@ static KFile *host_opened(const char *host)
     return NULL;
 }
 
+/* El tamaño, para todos los que comparten el FILE (grow: solo si crece). */
+static void size_set(const FILE *fp, uint64_t size, bool grow)
+{
+    for (int i = 0; i < MAX_FILES; i++) {
+        KFile *f = &g_files[i];
+        if (f->used && f->fp == fp && (!grow || (f->size_ok && size > f->size))) {
+            f->size = size;
+            f->size_ok = true;
+        }
+    }
+}
+
+static void ard_settle(void);
+
 static void fp_release(KFile *f)
 {
     bool other = false;
@@ -773,9 +801,11 @@ static void fp_release(KFile *f)
         other |= &g_files[i] != f && g_files[i].used && g_files[i].fp == f->fp;
     }
     if (!other) {
+        ard_settle(); /* nadie lo está leyendo */
         fclose(f->fp);
     }
     f->fp = NULL;
+    f->size_ok = false;
 }
 
 /* v0.20.9: la Switch no renombra un archivo abierto (ni la carpeta que lo
@@ -918,7 +948,6 @@ void kio_close(Kernel *k, uint32_t object)
 
 static uint64_t file_size(const KFile *f)
 {
-    aio_drain();
     if (f->kind == F_DISC) {
         return f->disc.size;
     }
@@ -929,14 +958,21 @@ static uint64_t file_size(const KFile *f)
         /* del archivo abierto: en la Switch, stat() de un archivo abierto
          * para escribir falla (el sistema no lo deja abrir otra vez) y daba
          * tamaño 0: las lecturas de la caché de Halo 2 eran fin de archivo */
+        if (f->size_ok) {
+            return f->size; /* v0.20.10: sin esperar a lo que se escribe ni a lo que se lee */
+        }
         FILE *fp = f->fp;
-        off_t cur = ftello(fp);
+        aio_drain_id(host_id(f->host));
+        am_lock(&g_fdm);
+        off_t cur = ftello(fp), end = -1;
         if (fseeko(fp, 0, SEEK_END) == 0) {
-            off_t end = ftello(fp);
+            end = ftello(fp);
             fseeko(fp, cur, SEEK_SET);
-            if (end >= 0) {
-                return (uint64_t)end;
-            }
+        }
+        am_unlock(&g_fdm);
+        if (end >= 0) {
+            size_set(fp, (uint64_t)end, false);
+            return (uint64_t)end;
         }
     }
     struct stat st;
@@ -1105,9 +1141,11 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
                 fp = o->fp;
                 if (mode[0] == 'w') { /* empezar de cero, sin cerrarlo */
                     fflush(fp);
+                    ard_settle();
                     if (ftruncate(fileno(fp), 0) != 0) {
                         return ST_ACCESS_DENIED;
                     }
+                    size_set(fp, 0, false);
                     rc_drop_path(host);
                 }
             } else {
@@ -1251,8 +1289,10 @@ static int partition_root(const KFile *f)
  * guardada sigue valiendo). */
 static bool fd_pread(int fd, void *buf, size_t n, uint64_t off)
 {
+    am_lock(&g_fdm);
     off_t cur = lseek(fd, 0, SEEK_CUR);
     if (cur == (off_t)-1 || lseek(fd, (off_t)off, SEEK_SET) == (off_t)-1) {
+        am_unlock(&g_fdm);
         return false;
     }
     uint8_t *p = buf;
@@ -1267,6 +1307,7 @@ static bool fd_pread(int fd, void *buf, size_t n, uint64_t off)
         n -= (size_t)r;
     }
     lseek(fd, cur, SEEK_SET);
+    am_unlock(&g_fdm);
     return ok;
 }
 
@@ -1599,7 +1640,9 @@ typedef struct ARd {
     uint64_t abs;     /* donde empieza lo pedido */
     uint64_t size;
     uint32_t slot, wgen;
-    char *path;       /* el archivo del host (lo abre el hilo lector); NULL: el disco */
+    int fd;           /* el archivo del host, ya abierto (-1: el disco) */
+    uint32_t id;      /* y su número, para esperar lo que falta escribir de él */
+    KFile *wait;      /* v0.20.10: un hilo del juego espera esta lectura (E/S síncrona) */
     const XDisc *disc;
     uint8_t *buf;
     bool ok;
@@ -1629,18 +1672,14 @@ static void ard_loop(void)
         am_unlock(&g_ard.m);
         size_t len = (size_t)(r->re - r->bs);
         r->buf = malloc(len ? len : 1);
-        if (r->path) {
-            /* el hilo lo abre y lo cierra (abrir en la SD también tarda) */
-            int fd = open(r->path, O_RDONLY);
-            r->ok = r->buf && fd >= 0 && fd_pread(fd, r->buf, len, r->bs);
-            if (fd >= 0) {
-                close(fd);
-            }
+        if (r->fd >= 0) {
+            aio_drain_id(r->id);
+            r->ok = r->buf && fd_pread(r->fd, r->buf, len, r->bs);
         } else {
             r->ok = r->buf && xdisc_read_abs(r->disc, r->bs, r->buf, len);
         }
         am_lock(&g_ard.m);
-        g_ard.rd++;
+        __atomic_store_n(&g_ard.rd, g_ard.rd + 1, __ATOMIC_RELEASE);
         ac_all(&g_ard.fin);
         am_unlock(&g_ard.m);
     }
@@ -1711,8 +1750,9 @@ static void ard_complete(Kernel *k)
         }
         free(r->buf);
         r->buf = NULL;
-        free(r->path);
-        r->path = NULL;
+        if (r->wait && r->wait->reading) {
+            r->wait->reading--;
+        }
         KCall kc;
         memset(&kc, 0, sizeof(kc));
         kc.k = k;
@@ -1737,7 +1777,7 @@ static void ard_complete(Kernel *k)
                 set_event(&kc, fo + K_FO_EVENT);
             }
         }
-        if (r->a[2] && !r->a[1]) {
+        if (r->wait || (r->a[2] && !r->a[1])) {
             kps_signaled(&kc); /* el APC: que despierte una espera alertable */
         }
         am_lock(&g_ard.m);
@@ -1803,7 +1843,7 @@ static bool rc_missing(uint32_t file, uint64_t abs, uint32_t n)
 }
 
 /* Encola la lectura; false si no se puede (se hace al momento). */
-static bool ard_submit(Kernel *k, const uint32_t a[5], uint32_t slot, const char *path, const XDisc *disc,
+static bool ard_submit(Kernel *k, const uint32_t a[5], uint32_t slot, KFile *f, const XDisc *disc, bool wait,
                        uint64_t abs, uint32_t va, uint32_t n, uint64_t size)
 {
     if (!ard_init() || n > (32u << 20)) {
@@ -1814,13 +1854,6 @@ static bool ard_submit(Kernel *k, const uint32_t a[5], uint32_t slot, const char
     am_unlock(&g_ard.m);
     if (full) {
         return false;
-    }
-    char *pc = NULL;
-    if (path) {
-        pc = strdup(path);
-        if (!pc) {
-            return false;
-        }
     }
     ARd *r = &g_ard.q[g_ard.tail % ARD_MAX];
     memset(r, 0, sizeof(*r));
@@ -1835,7 +1868,9 @@ static bool ard_submit(Kernel *k, const uint32_t a[5], uint32_t slot, const char
     r->re = re < size ? re : size;
     r->slot = slot;
     r->wgen = g_rc.wgen[slot];
-    r->path = pc;
+    r->fd = disc ? -1 : fileno(f->fp);
+    r->id = disc ? 0 : host_id(f->host);
+    r->wait = wait ? f : NULL;
     r->disc = disc;
     g_ard.count++;
     am_lock(&g_ard.m);
@@ -1843,6 +1878,29 @@ static bool ard_submit(Kernel *k, const uint32_t a[5], uint32_t slot, const char
     ac_all(&g_ard.more);
     am_unlock(&g_ard.m);
     return true;
+}
+
+/* Que el hilo lector no tenga nada por leer (lo leído se entrega después). */
+static void ard_settle(void)
+{
+    if (!g_ard.on) {
+        return;
+    }
+    am_lock(&g_ard.m);
+    while (g_ard.rd != g_ard.tail) {
+        ac_wait(&g_ard.fin, &g_ard.m);
+    }
+    am_unlock(&g_ard.m);
+}
+
+/* Otro juego (u otro ejecutable): lo que se leía para el de antes no se entrega. */
+static void ard_discard(void)
+{
+    ard_settle();
+    for (; g_ard.on && g_ard.head != g_ard.tail; g_ard.head++) {
+        free(g_ard.q[g_ard.head % ARD_MAX].buf);
+        g_ard.q[g_ard.head % ARD_MAX].buf = NULL;
+    }
 }
 
 static void ard_exit(void)
@@ -1863,7 +1921,6 @@ static void ard_exit(void)
     for (unsigned i = g_ard.head; i != g_ard.tail; i++) { /* lo que quedó */
         ARd *r = &g_ard.q[i % ARD_MAX];
         free(r->buf);
-        free(r->path);
     }
     memset(&g_ard, 0, sizeof(g_ard));
 }
@@ -1935,10 +1992,11 @@ static uint64_t NtReadFile(KCall *c)
 {
     {
         KFile *f0 = file_of(c->k, c->a[0]);
-        if (f0 && f0->kind == F_HOST && f0->host[0]) {
-            aio_drain_id(host_id(f0->host)); /* lo que falta escribir de este archivo */
-        } else if (!f0 || f0->kind != F_DISC) {
+        if (!f0 || (f0->kind != F_DISC && !(f0->kind == F_HOST && f0->host[0]))) {
             aio_drain(); /* leer lo que se escribió en segundo plano */
+        }
+        while (f0 && f0->reading) { /* otro hilo espera una lectura del mismo handle: primero esa */
+            kio_async_wait(c->k, 5000000u);
         }
     }
     Kernel *k = c->k;
@@ -1975,9 +2033,13 @@ static uint64_t NtReadFile(KCall *c)
         st = ST_END_OF_FILE;
     } else {
         n = (uint32_t)(size - off < len ? size - off : len);
-        /* v0.18.71: si hace falta la SD y el juego espera un aviso, en segundo plano */
-        if (async && (c->a[1] || c->a[2] || f->kind == F_DISC)) {
-            /* solo el disco: los del disco duro ya están abiertos aquí (v0.20.9) */
+        /* v0.18.71: si hace falta la SD y el juego espera un aviso, en segundo plano.
+         * v0.20.10: y si la E/S es síncrona, espera solo el hilo del juego que la
+         * pidió, como en un Xbox. Halo 2 carga texturas, mallas y sonidos con un
+         * hilo aparte mientras se juega: antes se paraba todo en cada lectura. */
+        bool wait = !f->async && !c->a[1] && !c->a[2] && kps_can_block(k) &&
+                    !(f->kind == F_DISC && ((off | len) & (DISC_SECTOR - 1)));
+        if (wait || (async && f->kind == F_DISC)) {
             uint32_t slot = 0, s_va = c->a[5];
             uint64_t abs = 0, fsz = 0;
             bool can = false;
@@ -1990,9 +2052,14 @@ static uint64_t NtReadFile(KCall *c)
                 abs = xdisc_abs(k->disc, &f->disc) + off;
                 fsz = g_rc.disc_size;
                 can = fsz && off + n <= f->disc.size && abs + n <= fsz;
+            } else if (wait && f->kind == F_HOST && f->fp && f->host[0]) {
+                slot = rc_slot(f->host, true);
+                abs = off;
+                fsz = size;
+                can = slot != 0;
             }
             if (can && rc_missing(slot, abs, n) &&
-                ard_submit(k, c->a, slot, NULL, k->disc, abs, s_va, n, fsz)) {
+                ard_submit(k, c->a, slot, f, f->kind == F_DISC ? k->disc : NULL, wait, abs, s_va, n, fsz)) {
                 k->reads++;
                 k->bytes_read += n;
                 io_moved(f, named, off + n);
@@ -2013,8 +2080,16 @@ static uint64_t NtReadFile(KCall *c)
                 if (evo) {
                     vm_wr32(k->vm, evo + 4, 0);
                 }
+                if (wait) {
+                    f->reading++;
+                    k->reads_wait++;
+                    return kps_wait_one(c, evo, "NtReadFile (SD)");
+                }
                 return ST_PENDING;
             }
+        }
+        if (f->kind == F_HOST) {
+            aio_drain_id(host_id(f->host)); /* lo que falta escribir de este archivo */
         }
         if (!read_into(k, f, off, c->a[5], n, size)) {
             st = ST_DEVICE_DATA_ERROR;
@@ -2130,6 +2205,7 @@ static uint64_t NtWriteFile(KCall *c)
         rc_wrote(f->host, off, copy, len); /* la caché de lecturas ya ve lo escrito */
         if (aio_write(f->fp, host_id(f->host), off, copy, len)) { /* la escribe el hilo; el juego sigue */
             f->wrote = true;
+            size_set(f->fp, off + len, true);
             k->writes++;
             io_moved(f, named, off + len);
             return io_finish(c, f, ST_SUCCESS, len, false);
@@ -2137,6 +2213,11 @@ static uint64_t NtWriteFile(KCall *c)
     }
     free(copy);
     aio_drain();
+    ard_settle();
+    f->size_ok = false;
+    for (int i = 0; i < MAX_FILES; i++) {
+        g_files[i].size_ok &= g_files[i].fp != f->fp;
+    }
     rc_drop_path(f->host);
     if (fseeko(f->fp, (off_t)off, SEEK_SET) != 0) {
         st = ST_DISK_FULL;
@@ -2281,6 +2362,7 @@ static uint64_t NtSetInformationFile(KCall *c)
     case 20: /* FileEndOfFileInformation */
         if (f->kind == F_HOST && f->fp) { /* v0.20.9: después de lo que falta escribir, y sin bloques viejos */
             aio_drain_id(host_id(f->host));
+            ard_settle();
             fflush(f->fp);
             rc_drop_path(f->host);
         }
@@ -2288,6 +2370,7 @@ static uint64_t NtSetInformationFile(KCall *c)
             st = ST_ACCESS_DENIED;
         } else {
             f->wrote = true;
+            size_set(f->fp, v, false);
         }
         break;
     case 13: /* FileDispositionInformation: borrar al cerrar */
@@ -3114,10 +3197,12 @@ void kio_set_d(const char *dir) { link_set("\\??\\D:", dir); }
 void kio_register(Kernel *k)
 {
     aio_init();
+    ard_discard();
     for (int i = 0; i < MAX_FILES; i++) {
         if (g_files[i].used) {
             if (g_files[i].fp) {
-                fclose(g_files[i].fp);
+                aio_drain();
+                fp_release(&g_files[i]); /* v0.20.10: el FILE compartido se cierra una vez */
             }
             free(g_files[i].listing);
         }

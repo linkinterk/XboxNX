@@ -102,6 +102,7 @@ static void kcall(const char *name)
 }
 
 static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+static uint32_t create(const char *name, uint32_t access, uint32_t disposition, uint32_t options, uint32_t *st);
 static Runner g_run;
 static LoadReport g_load;
 
@@ -314,6 +315,55 @@ static void thread_tests(void)
         CHECK(runner_slice(&g_run, 40000000) == RUN_SYSTEM_STOP);
         CHECK(rd(SCRATCH + 0x20) == 1 && rd(SCRATCH + 0x24) == 1);
         printf("3b IRQL alto (%s): %u llamadas hasta que corrieron el DPC y el otro hilo\n", slow ? "normal" : "rápida", g_run.ncalls);
+    }
+
+    { /* v0.20.10: una lectura síncrona de la SD detiene solo al hilo que la pide */
+        const uint32_t BUF = 0x02000000u, N = 1u << 20;
+        g_pc = 0;
+        uint32_t other = here();
+        b1(0xA1); d4(SCRATCH + 0x28); store_eax(SCRATCH + 0x2C); /* la cuenta del otro, antes */
+        push(SCRATCH + 0x50); push(N); push(BUF); push(SCRATCH + 0x58); push(0); push(0); push(0);
+        b1(0xFF); b1(0x35); d4(SCRATCH + 0x30); /* push [handle] */
+        kcall("NtReadFile");
+        store_eax(SCRATCH + 0x34);
+        b1(0xA1); d4(SCRATCH + 0x28); store_eax(SCRATCH + 0x38); /* y después */
+        b1(0xC7); b1(0x05); d4(SCRATCH + 0x24); d4(1);
+        b1(0x31); b1(0xC0); b1(0xC2); b1(0x04); b1(0x00);
+        main_va = here();
+        push(0); push(0); push(0); push(0); push(other); push(0); push(0); push(0x4000); push(0); push(SCRATCH);
+        kcall("PsCreateSystemThreadEx");
+        uint32_t loop = here();
+        b1(0xFF); b1(0x05); d4(SCRATCH + 0x28);           /* inc [S+28] */
+        b1(0x83); b1(0x3D); d4(SCRATCH + 0x24); b1(0x00); /* cmp [S+24], 0 */
+        b1(0x0F); b1(0x84); d4(loop - (here() + 4));
+        push(7);
+        kcall("HalReturnToFirmware");
+        static XDisc nada;
+        static uint8_t ref[1u << 20], got[1u << 20];
+        for (uint32_t i = 0; i < N; i++) {
+            ref[i] = (uint8_t)(i * 2654435761u >> 11);
+        }
+        CHECK(!system("mkdir -p build-test/hdd/Partition1/TDATA"));
+        FILE *hf = fopen("build-test/hdd/Partition1/TDATA/hilo.bin", "wb");
+        CHECK(hf && fwrite(ref, 1, N, hf) == N && fclose(hf) == 0);
+        boot(main_va);
+        kio_set_media(&k, &nada, "build-test/hdd");
+        CHECK(vm_alloc_at(&vm, BUF, N));
+        uint32_t st, h = create("\\Device\\Harddisk0\\Partition1\\TDATA\\hilo.bin", 0x80100000u, 1, 0x60, &st);
+        CHECK(st == ST_SUCCESS && h);
+        for (uint32_t o = 0x20; o < 0x60; o += 4) {
+            wr(SCRATCH + o, 0);
+        }
+        wr(SCRATCH + 0x30, h);
+        for (int i = 0; i < 20000 && runner_slice(&g_run, 200000) == RUN_ACTIVE; i++) {}
+        CHECK(g_run.state == RUN_SYSTEM_STOP && rd(SCRATCH + 0x34) == 0 && rd(SCRATCH + 0x58) == 0 && rd(SCRATCH + 0x5C) == N);
+        CHECK(vm_read(&vm, BUF, got, N) && !memcmp(got, ref, N));
+        CHECK(k.reads_wait == 1 && rd(SCRATCH + 0x38) > rd(SCRATCH + 0x2C)); /* el otro siguió mientras */
+        CHECK(create("\\Device\\Harddisk0\\Partition1\\TDATA\\hilo.bin", 0x80100000u, 1, 0x60, &st) && st == ST_SUCCESS);
+        kio_set_media(&k, &nada, "build-test/hdd");
+        kio_register(&k); /* otro ejecutable con el archivo abierto dos veces: no se cierra dos veces */
+        printf("3c lectura de 1 MB: el otro hilo dio %u vueltas mientras tanto\n", rd(SCRATCH + 0x38) - rd(SCRATCH + 0x2C));
+        remove("build-test/hdd/Partition1/TDATA/hilo.bin");
     }
 
     /* 1') etapa 5: KeQuerySystemTime sin salir de cpu_run: dos lecturas, la

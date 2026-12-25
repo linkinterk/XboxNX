@@ -1290,6 +1290,11 @@ static uint64_t NtSignalAndWaitForSingleObjectEx(KCall *c)
     return wait_begin(c, &wo, 1, false, c->a[4], 0, "NtSignalAndWaitForSingleObjectEx");
 }
 
+bool kps_can_block(const Kernel *k)
+{
+    return k->cur >= 0 && !k->in_dpc && !k->in_isr && !k->held && vm_host(k->vm, K_KPCR_VA) && vm_host(k->vm, K_KPCR_VA)[0x24] == 0;
+}
+
 uint64_t kps_wait_one(KCall *c, uint32_t object, const char *what)
 {
     return wait_begin(c, &object, 1, false, 0, 0, what);
