@@ -64,7 +64,7 @@ LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*
 		-Wl,--wrap=abort,--wrap=__assert_func,--wrap=diagAbortWithResult
 
 # v0.20.16: libcurl para el actualizador (HTTPS)
-CURL	:= $(filter -l%,$(shell $(PORTLIBS)/bin/curl-config --static-libs 2>/dev/null || echo -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz))
+CURL	:= $(filter -l% %.a,$(shell $(PORTLIBS)/bin/curl-config --static-libs 2>/dev/null || echo -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz))
 LIBS	:= $(CURL) -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lm
 
 #---------------------------------------------------------------------------------
