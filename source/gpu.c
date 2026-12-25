@@ -3477,6 +3477,15 @@ static bool gpu_draw_(const GpuDraw *d)
         if (!t->on) {
             continue;
         }
+        GpuTex flat; /* v0.20.14: aquí (OpenGL) no hay etapas encadenadas: como antes, la textura plana */
+        if (t->cube && t->mode != 3) {
+            flat = *t;
+            flat.cube = false;
+            t = &flat;
+        }
+        if (t->mode == 5 || t->mode == 0x0A || t->mode == 0x11) {
+            continue; /* no leen textura */
+        }
         tmode[i] = (GLint)t->mode;
         if (t->mode == 4) {
             continue;

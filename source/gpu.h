@@ -29,6 +29,7 @@ typedef struct GpuTex {
     uint32_t addr;          /* dirección física (para reconocer superficies) */
     uint32_t fmt, w, h;
     bool cube, linear, bilinear;
+    bool sgn;               /* v0.20.14: bytes con signo que otra etapa usa de desplazamiento (Vulkan: se suben + 128) */
     /* v0.18.85: ALPHAKILLEN (bit 2 del control 0): el píxel se descarta si
      * la alfa de la textura es 0 (la barra del escudo de Halo 2) */
     bool akill;
@@ -82,6 +83,11 @@ typedef struct GpuDraw {
     float psize;                /* puntos: el tamaño (>0) o -1 si lo da oPts del programa */
     uint32_t sfunc, sref, sfmask, smask, sop_fail, sop_zfail, sop_zpass;
     GpuTex tex[4];
+    /* v0.20.14: las etapas que leen a otra: de cuál (bits 16..23) y cómo se
+     * vuelve vector (bits 0..11); y por etapa la matriz 2x2, la escala y el
+     * corrimiento de BUMPENVMAP */
+    uint32_t other_input;
+    float bump[4][6];
     /* 4c: el vertex shader en el GPU. Si vs_in no es NULL, verts no se usa:
      * vs_in son las entradas de cada vértice (nverts x 16 x 4 floats), vs_mask
      * las que usa el programa, vs_consts las 192 constantes, vs_key el hash

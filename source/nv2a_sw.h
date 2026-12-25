@@ -53,6 +53,9 @@ void sw_method(uint32_t m, uint32_t v);
 void sw_array_elements16(const uint32_t *w, unsigned n);
 void sw_inline_words(const uint32_t *w, unsigned n);
 const SwStats *sw_stats(void);
+/* v0.20.14: cuántas veces se usó cada modo del texture shader (32) y cada formato de textura (256). */
+const uint32_t *sw_tex_modes(void);
+const uint32_t *sw_tex_formats(void);
 /* El estado de Kelvin, para la captura de un cuadro (tools/replay.c). */
 #include <stddef.h>
 size_t sw_state_size(void);

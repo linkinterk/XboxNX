@@ -134,6 +134,18 @@ void diag_full(const Runner *r, const char *why)
     for (unsigned i = 0; i < h->last.nformats && i < 8; i++) {
         fprintf(f, " %02X", h->last.formats[i]);
     }
+    fprintf(f, "\nmodos de textura (modo×veces):");
+    for (unsigned i = 1; i < 32; i++) {
+        if (sw_tex_modes()[i]) {
+            fprintf(f, " %02X×%u", i, (unsigned)sw_tex_modes()[i]);
+        }
+    }
+    fprintf(f, "\nformatos de textura (formato×veces):");
+    for (unsigned i = 0; i < 256; i++) {
+        if (sw_tex_formats()[i]) {
+            fprintf(f, " %02X×%u", i, (unsigned)sw_tex_formats()[i]);
+        }
+    }
     fprintf(f, "\nregistros tocados:");
     for (unsigned i = 0; i < HW_RECENT; i++) {
         if (h->recent[i].count) {

@@ -86,6 +86,14 @@ static bool g_pparsed;
 /* v0.22.5: SET_TEXTURE_BORDER_COLOR de cada etapa (también fuera de S). */
 static uint32_t g_tborder[4];
 static uint32_t g_clip_min; /* v0.22.6: SET_CLIP_MIN (float) */
+/* v0.20.14: las etapas que leen a otra etapa (relieve y reflejos): de cuál
+ * (SET_SHADER_OTHER_STAGE_INPUT), cómo se vuelve vector su color
+ * (SET_DOT_RGBMAPPING) y la matriz, la escala y el corrimiento de BUMPENVMAP
+ * (0x1B28 + 0x40 por etapa). También fuera de S. */
+static uint32_t g_stage_in, g_dotmap, g_bump[4][6];
+static uint32_t g_mode_n[32], g_fmt_n[256]; /* para diagnostico.txt */
+const uint32_t *sw_tex_modes(void) { return g_mode_n; }
+const uint32_t *sw_tex_formats(void) { return g_fmt_n; }
 
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
 {
@@ -604,7 +612,7 @@ static void swz_tables_slot(int s, uint32_t w, uint32_t h, uint32_t **xm, uint32
 
 static bool fmt_linear(uint32_t f)
 {
-    return (f >= 0x10 && f <= 0x13) || (f >= 0x1B && f <= 0x20) || f == 0x24 || f == 0x25 || f == 0x3F ||
+    return (f >= 0x10 && f <= 0x13) || f == 0x16 || f == 0x17 || (f >= 0x1B && f <= 0x20) || f == 0x24 || f == 0x25 || f == 0x3F ||
            f == 0x40 || f == 0x41 || (f >= 0x2E && f <= 0x31);
 }
 
@@ -613,7 +621,8 @@ static unsigned fmt_bpp(uint32_t f)
     switch (f) {
     case 0x00: case 0x01: case 0x13: case 0x1B: case 0x19: case 0x1F: case 0x0B: return 1;
     case 0x02: case 0x03: case 0x04: case 0x05: case 0x10: case 0x11: case 0x1C: case 0x1D:
-    case 0x1A: case 0x20: case 0x24: case 0x25: case 0x28: case 0x29: return 2;
+    case 0x1A: case 0x20: case 0x24: case 0x25: case 0x27: case 0x28: case 0x29:
+    case 0x16: case 0x17: return 2;
     default: return 4;
     }
 }
@@ -817,8 +826,17 @@ static void texel(const Tex *t, uint32_t x, uint32_t y, float c[4])
         c[0] = (v >> 24) / 255.0f, c[1] = ((v >> 16) & 255) / 255.0f, c[2] = ((v >> 8) & 255) / 255.0f;
         c[3] = (v & 255) / 255.0f;
         break;
-    case 0x28: /* G8B8 */
-        c[0] = 0, c[1] = (v >> 8) / 255.0f, c[2] = (v & 255) / 255.0f, c[3] = 1;
+    case 0x28: case 0x17: /* G8B8: rojo como el azul y alfa como el verde (xemu) */
+        c[0] = c[2] = (v & 255) / 255.0f, c[1] = c[3] = (v >> 8) / 255.0f;
+        break;
+    case 0x29: case 0x16: /* R8B8 */
+        c[0] = c[3] = (v >> 8) / 255.0f, c[1] = c[2] = (v & 255) / 255.0f;
+        break;
+    case 0x27: /* R6G5B5 (L6V5U5): verde y azul con signo, en complemento a dos */
+        c[0] = ((v >> 10) & 63) / 63.0f;
+        c[1] = (float)((((((v >> 5) & 31) ^ 16) * 255 / 31) - 128) & 255) / 255.0f;
+        c[2] = (float)((((v & 31) ^ 16) * 255 / 31 - 128) & 255) / 255.0f;
+        c[3] = 1;
         break;
     case 0x0B: /* con paleta (A8R8G8B8) */
         if (t->pal) {
@@ -1153,6 +1171,112 @@ static bool tex_fetches(unsigned m)
     return m != 0 && m != 4 && m != 5 && m != 0x0A && m != 0x11;
 }
 
+/* los que leen un cubo (si la textura lo es) */
+static bool mode_cube(unsigned m) { return m == 3 || m == 0x0B || m == 0x0C || m == 0x0E || m == 0x12; }
+
+/* La etapa que lee la etapa s. */
+static unsigned stage_input(int s)
+{
+    unsigned i = s <= 1 ? 0 : (g_stage_in >> (s == 2 ? 16 : 20)) & 15;
+    return i < 3 ? i : 3;
+}
+
+static float sgn3(float x)
+{
+    x = floorf(x * 255 + 0.5f);
+    return x >= 128 ? (x - 256) / 127 : x / 127;
+}
+
+/* El color de una etapa como vector (SET_DOT_RGBMAPPING), como xemu (psh.c). */
+static void dot_vec(int s, const float c[4], float o[3])
+{
+    unsigned m = (g_dotmap >> (4 * (s - 1))) & 15;
+    for (int i = 0; i < 3; i++) {
+        float x = c[i] * 255;
+        o[i] = m == 1 ? (x - 128) / 127 : m == 2 ? (x >= 128 ? (x - 255.5f) / 127.5f : (x + 0.5f) / 127.5f) : m == 3 ? sgn3(c[i]) : c[i];
+    }
+    if (m == 4) { /* HILO_1 */
+        o[0] = (floorf(c[3] * 255 + 0.5f) * 256 + floorf(c[0] * 255 + 0.5f)) / 65535;
+        o[1] = (floorf(c[1] * 255 + 0.5f) * 256 + floorf(c[2] * 255 + 0.5f)) / 65535;
+        o[2] = 1;
+    }
+}
+
+static void cube_sample(const Tex *t, const float r[3], float o[4])
+{
+    if (!t->cube) {
+        sample(t, r[0], r[1], o);
+        return;
+    }
+    float rx = r[0], ry = r[1], rz = r[2], ax = fabsf(rx), ay = fabsf(ry), az = fabsf(rz);
+    float sc, tcc, ma;
+    unsigned face;
+    if (ax >= ay && ax >= az) {
+        face = rx >= 0 ? 0 : 1, ma = ax, sc = rx >= 0 ? -rz : rz, tcc = -ry;
+    } else if (ay >= az) {
+        face = ry >= 0 ? 2 : 3, ma = ay, sc = rx, tcc = ry >= 0 ? rz : -rz;
+    } else {
+        face = rz >= 0 ? 4 : 5, ma = az, sc = rz >= 0 ? rx : -rx, tcc = -ry;
+    }
+    if (!(ma > 0)) {
+        ma = 1;
+    }
+    Tex f = *t;
+    f.base += face * f.face_bytes;
+    f.normalized = true;
+    sample(&f, (sc / ma + 1) * 0.5f, (tcc / ma + 1) * 0.5f, o);
+}
+
+/* v0.20.14: una etapa que lee a otra: relieve, reflejos y lecturas
+ * encadenadas, con las reglas de xemu (hw/xbox/nv2a/pgraph/glsl/psh.c). tc:
+ * las coordenadas de todas; R[8..]: lo que dieron las anteriores; dt: los
+ * productos punto que dejan para las que siguen. */
+static void stage_indirect(int s, const float tc[4][4], float R[16][4], float dt[4])
+{
+    unsigned m = g_tex_mode[s];
+    const float *in = R[8 + stage_input(s)], *c = tc[s];
+    const Tex *t = &g_tex[s];
+    float *o = R[8 + s];
+    memset(o, 0, 4 * sizeof(float));
+    if (m == 6 || m == 7) { /* BUMPENVMAP, con luminancia */
+        float b = sgn3(in[2]), g = sgn3(in[1]);
+        sample(t, c[0] + f32(g_bump[s][0]) * b + f32(g_bump[s][2]) * g, c[1] + f32(g_bump[s][1]) * b + f32(g_bump[s][3]) * g, o);
+        if (m == 7) {
+            float l = f32(g_bump[s][4]) * in[0] + f32(g_bump[s][5]);
+            for (int i = 0; i < 4; i++) {
+                o[i] *= l;
+            }
+        }
+        return;
+    }
+    if (m == 0x0F || m == 0x10) { /* DPNDNT_AR, DPNDNT_GB */
+        sample(t, m == 0x0F ? in[3] : in[1], m == 0x0F ? in[0] : in[2], o);
+        return;
+    }
+    float v[3];
+    dot_vec(s, in, v);
+    float d = dt[s] = c[0] * v[0] + c[1] * v[1] + c[2] * v[2];
+    if (m == 9) { /* DOT_ST */
+        sample(t, dt[s - 1], d, o);
+    } else if (m == 0x0B && s == 2) { /* DOT_RFLCT_DIFF */
+        dot_vec(3, R[8 + stage_input(3)], v);
+        const float n[3] = {dt[1], d, tc[3][0] * v[0] + tc[3][1] * v[1] + tc[3][2] * v[2]};
+        cube_sample(t, n, o);
+    } else if (m == 0x0C && s == 3) { /* DOT_RFLCT_SPEC: el ojo, en la w de las coordenadas */
+        const float n[3] = {dt[1], dt[2], d}, e[3] = {tc[1][3], tc[2][3], tc[3][3]};
+        float nn = n[0] * n[0] + n[1] * n[1] + n[2] * n[2], ne = n[0] * e[0] + n[1] * e[1] + n[2] * e[2], r[3];
+        for (int i = 0; i < 3; i++) {
+            r[i] = nn != 0 ? 2 * n[i] * ne / nn - e[i] : -e[i];
+        }
+        cube_sample(t, r, o);
+    } else if (m == 0x0D && s == 3) { /* DOT_STR_3D: aquí, su primera capa */
+        sample(t, dt[1], dt[2], o);
+    } else if (m == 0x0E && s == 3) { /* DOT_STR_CUBE */
+        const float n[3] = {dt[1], dt[2], d};
+        cube_sample(t, n, o);
+    }
+}
+
 static void shade(const Target *t, int x, int y, const float l[3], const OutVert *v[3], float z, Count *k)
 {
     uint8_t *cp = t->color + (uint32_t)y * t->pitch + (uint32_t)x * t->bpp;
@@ -1191,38 +1315,32 @@ static void shade(const Target *t, int x, int y, const float l[3], const OutVert
     }
     unpack_argb(S.fog_color, R[3]);
     R[3][3] = 1; /* sin niebla todavía */
+    float tcs[4][4], dt[4] = {0};
+    for (int s = 0; s < 4; s++) {
+        for (int i = 0; i < 4; i++) {
+            tcs[s][i] = l[0] * v[0]->tex[s][i] + l[1] * v[1]->tex[s][i] + l[2] * v[2]->tex[s][i];
+        }
+    }
     for (int s = 0; s < 4; s++) {
         if (!g_tex_on[s]) {
             continue;
         }
-        float tc[4];
-        for (int i = 0; i < 4; i++) {
-            tc[i] = l[0] * v[0]->tex[s][i] + l[1] * v[1]->tex[s][i] + l[2] * v[2]->tex[s][i];
-        }
+        const float *tc = tcs[s];
         if (g_tex_mode[s] == 4) { /* PASS_THROUGH */
             for (int i = 0; i < 4; i++) {
                 R[8 + s][i] = clamp01(tc[i]);
             }
             continue;
         }
+        if (s && g_tex_mode[s] >= 6 && g_tex_mode[s] != 8) {
+            stage_indirect(s, tcs, R, dt);
+            continue;
+        }
+        if (!tex_fetches(g_tex_mode[s])) {
+            continue;
+        }
         if (g_tex_mode[s] == 3 && g_tex[s].cube) { /* CUBE_MAP: la cara del eje mayor */
-            float rx = tc[0], ry = tc[1], rz = tc[2], ax = fabsf(rx), ay = fabsf(ry), az = fabsf(rz);
-            float sc, tcc, ma;
-            unsigned face;
-            if (ax >= ay && ax >= az) {
-                face = rx >= 0 ? 0 : 1, ma = ax, sc = rx >= 0 ? -rz : rz, tcc = -ry;
-            } else if (ay >= az) {
-                face = ry >= 0 ? 2 : 3, ma = ay, sc = rx, tcc = ry >= 0 ? rz : -rz;
-            } else {
-                face = rz >= 0 ? 4 : 5, ma = az, sc = rz >= 0 ? rx : -rx, tcc = -ry;
-            }
-            if (!(ma > 0)) {
-                ma = 1;
-            }
-            Tex f = g_tex[s];
-            f.base += face * f.face_bytes;
-            f.normalized = true;
-            sample(&f, (sc / ma + 1) * 0.5f, (tcc / ma + 1) * 0.5f, R[8 + s]);
+            cube_sample(&g_tex[s], tc, R[8 + s]);
             continue;
         }
         float u = tc[0], w = tc[1];
@@ -2132,6 +2250,19 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     memcpy(d.a_ocw, S.a_ocw, sizeof(d.a_ocw));
     memcpy(d.factor0, S.factor0, sizeof(d.factor0));
     memcpy(d.factor1, S.factor1, sizeof(d.factor1));
+    d.other_input = (g_stage_in & ~0xFFFu) | (g_dotmap & 0xFFFu);
+    unsigned bump_from = 0, dot_from = 0; /* las etapas que otra lee como desplazamiento o como vector */
+    for (int s = 1; s < 4; s++) {
+        unsigned m = g_tex_mode[s];
+        for (int i = 0; i < 6; i++) {
+            d.bump[s][i] = f32(g_bump[s][i]);
+        }
+        if (g_tex_on[s] && (m == 6 || m == 7)) {
+            bump_from |= 1u << stage_input(s);
+        } else if (g_tex_on[s] && m >= 9) {
+            dot_from |= 1u << stage_input(s);
+        }
+    }
     for (int s = 0; s < 4; s++) {
         GpuTex *g = &d.tex[s];
         if (!g_tex_on[s]) {
@@ -2139,15 +2270,17 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         }
         g->on = true;
         g->mode = g_tex_mode[s];
-        if (g->mode == 4) {
+        if (!tex_fetches(g->mode)) {
             continue;
         }
         const Tex *x = &g_tex[s];
         g->addr = (uint32_t)(x->base - S.ram);
         g->fmt = x->fmt, g->w = x->w, g->h = x->h;
-        g->cube = x->cube && g->mode == 3;
+        g->cube = x->cube && mode_cube(g->mode);
         g->linear = x->linear;
         g->bilinear = x->bilinear;
+        /* G8B8 con signo (GSIGNED y BSIGNED del filtro) para BUMPENVMAP: el agua de Halo 2 */
+        g->sgn = (x->fmt == 0x28 || x->fmt == 0x17) && (S.t_filter[s] >> 30) == 3 && ((bump_from & ~dot_from) >> s & 1);
         {
             /* v0.18.70: el filtro de lejos (bits 16..23: 3 y 4 el nivel más
              * cercano, 5 y 6 mezclando dos) si la textura trae niveles, y
@@ -2321,8 +2454,12 @@ static void draw_(void)
     g_akill = 0;
     for (int s = 0; s < 4; s++) {
         g_tex_mode[s] = (S.shader_prog >> (5 * s)) & 0x1F;
-        g_tex_on[s] = g_tex_mode[s] && ((S.t_ctl0[s] >> 30) & 1);
-        if (g_tex_on[s] && g_tex_mode[s] != 4) {
+        /* v0.20.14: las que no leen textura (pasar las coordenadas, un producto
+         * punto para la que sigue) cuentan aunque la suya esté apagada */
+        g_tex_on[s] = g_tex_mode[s] && (!tex_fetches(g_tex_mode[s]) || ((S.t_ctl0[s] >> 30) & 1));
+        g_mode_n[g_tex_mode[s]]++;
+        if (g_tex_on[s] && tex_fetches(g_tex_mode[s])) {
+            g_fmt_n[(S.t_fmt[s] >> 8) & 0xFF]++;
             g_tex_on[s] = tex_setup(s, &g_tex[s]);
             if (g_tex_on[s] && tex_fetches(g_tex_mode[s]) && ((S.t_ctl0[s] >> 2) & 1)) {
                 g_akill |= 1u << s;
@@ -2364,7 +2501,7 @@ static void draw_(void)
         L->tex_on = g_tex_on[0];
         L->tex_mode = g_tex_mode[0];
         L->tex_fmt = (S.t_fmt[0] >> 8) & 0xFF;
-        if (g_tex_on[0] && g_tex_mode[0] != 4) {
+        if (g_tex_on[0] && tex_fetches(g_tex_mode[0])) {
             L->tex_pa = (uint32_t)(g_tex[0].base - S.ram);
             L->tex_w = g_tex[0].w;
             L->tex_h = g_tex[0].h;
@@ -2595,6 +2732,8 @@ static void sw_method_(uint32_t m, uint32_t v)
     case 0x1D9C: S.clear_v = v; return;
     case 0x1E60: S.cctl = v; return;
     case 0x1E70: S.shader_prog = v; return;
+    case 0x1E74: g_dotmap = v; return;
+    case 0x1E78: g_stage_in = v; return;
     case 0x1E94: S.xform_mode = v; return;
     case 0x1E9C: S.pload = v; S.pword = 0; return;
     case 0x1EA0: S.pstart = v; S.pdirty = true; return;
@@ -2697,6 +2836,7 @@ static void sw_method_(uint32_t m, uint32_t v)
         case 0x1C: S.t_rect[s] = v; break;
         case 0x20: S.t_pal[s] = v; break;
         case 0x24: g_tborder[s] = v; break; /* v0.22.5 */
+        case 0x28: case 0x2C: case 0x30: case 0x34: case 0x38: case 0x3C: g_bump[s][(r - 0x28) / 4] = v; break;
         default: break;
         }
         return;

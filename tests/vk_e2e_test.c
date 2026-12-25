@@ -102,6 +102,102 @@ static uint64_t cuadro(int reps, uint32_t *out)
     return t0;
 }
 
+/* v0.20.14: relieve y reflejos: etapas que leen a otra. Los mismos métodos
+ * dibujados por Vulkan y por el software (que sigue a xemu aparte). */
+#define TN 0x03B00000u /* 16x16 A8R8G8B8 con swizzle: vectores */
+#define TS 0x03B01000u /* 16x16 G8B8 con signo */
+#define TC 0x03B02000u /* cubo de 16x16 */
+#define T2 0x03B08000u /* 16x16, un dibujo */
+static void relieve(const unsigned modo[4], const uint32_t tex[4], const uint32_t fmt[4], const uint32_t filt[4], uint32_t mapa, uint32_t entra, int ver)
+{
+    uint32_t prog = 0;
+    for (int s = 0; s < 4; s++) {
+        uint32_t b = 0x1B00 + (uint32_t)s * 0x40;
+        prog |= modo[s] << (5 * s);
+        sw_method(b, tex[s]), sw_method(b + 4, fmt[s]), sw_method(b + 8, 0x00010101);
+        sw_method(b + 0xC, tex[s] ? 1u << 30 : 0), sw_method(b + 0x14, filt[s]);
+        static const float m[6] = {0.25f, 0.125f, -0.125f, 0.375f, 0.75f, 0.25f};
+        for (int i = 0; i < 6; i++) sw_method(b + 0x28 + (uint32_t)i * 4, fb(m[i]));
+    }
+    sw_method(0x1E70, prog), sw_method(0x1E74, mapa), sw_method(0x1E78, entra);
+    sw_method(0x0AC0, (uint32_t)(8 + ver) << 24 | 0x200000), sw_method(0x0260, (uint32_t)(0x18 + ver) << 24 | 0x300000);
+    sw_method(0x1E40, 0xC0), sw_method(0x0AA0, 0xC0), sw_method(0x288, 0x0C), sw_method(0x28C, 0x1C00);
+    sw_method(0x17FC, 8);
+    static const float X[4] = {40, 600, 600, 40}, Y[4] = {40, 40, 440, 440};
+    for (int i = 0; i < 4; i++) {
+        float u = X[i] > 100, v = Y[i] > 100;
+        const float T[4][4] = {{u, v, 0, 1}, {1, 0.2f, 0.1f * v, 0.3f + u}, {0.1f, 1, 0.2f * u, -0.4f + v}, {0.2f * v, 0.1f, 1, 0.8f}};
+        for (int t = 0; t < 4; t++) for (int c = 0; c < 4; c++) sw_method(0x1A00 + (uint32_t)(9 + t) * 16 + (uint32_t)c * 4, fb(T[t][c]));
+        sw_method(0x1518, fb(X[i])), sw_method(0x151C, fb(Y[i])), sw_method(0x1520, fb(1000)), sw_method(0x1524, fb(1));
+    }
+    sw_method(0x17FC, 0);
+}
+static void relieves(void)
+{
+    static uint32_t v[W * H], c[W * H];
+    uint32_t p[20], *n = (uint32_t *)(void *)(ram + TN), *d = (uint32_t *)(void *)(ram + T2), *q = (uint32_t *)(void *)(ram + TC);
+    uint16_t *g = (uint16_t *)(void *)(ram + TS);
+    for (unsigned i = 0; i < 256; i++) {
+        n[i] = 0xFF000000u | (90 + i * 37 % 77) << 16 | (90 + i * 59 % 77) << 8 | (170 + i % 80);
+        d[i] = 0xFF000000u | (i * 7 & 255) << 16 | (i * 29 & 255) << 8 | (i * 53 & 255);
+        g[i] = (uint16_t)(((i * 5 & 63) - 32) << 8 | (((i * 11 & 63) - 32) & 255));
+    }
+    for (unsigned f = 0; f < 6; f++) for (unsigned i = 0; i < 256; i++)
+        q[f * 256 + i] = 0xFF000000u | ((f + 1) & 1 ? 200u : 40u) << 16 | ((f + 1) & 2 ? 200u : 40u) << 8 | ((f + 1) & 4 ? 200u : 40u);
+    /* oPos = v0, oTn = v(9 + n) */
+    for (int i = 0; i < 5; i++) ins(p + i * 4, 3, i ? 8 + i : 0, 1, i ? 8 + i : 0, i == 4);
+    static const uint32_t st[][2] = {{0x30C, 0}, {0x35C, 0}, {0x304, 0}, {0x300, 0}, {0x210, FA}, {0x1E60, 1}, {0x1E94, 2}};
+    for (unsigned i = 0; i < sizeof st / sizeof st[0]; i++) sw_method(st[i][0], st[i][1]);
+    for (uint32_t a = 0; a < 16; a++) sw_method(0x1760 + a * 4, 2);
+    sw_method(0x1E9C, 0);
+    for (int i = 0; i < 20; i++) sw_method(0x0B00 + (uint32_t)(i & 3) * 4, p[i]);
+    sw_method(0x1EA0, 0), sw_method(0x1EA4, 1);
+    for (uint32_t i = 0; i < 4; i++) sw_method(0x0B80 + i * 4, 0);
+#define F2 (0x04410629u)            /* 16x16, un nivel, A8R8G8B8, DMA A */
+#define FC2 (F2 | 4)
+#define FG ((F2 & ~0xFF00u) | 0x2800)
+#define PT 0x01012000u               /* sin filtro */
+    static const struct { const char *que; unsigned m[4]; uint32_t t[4], f[4]; uint32_t signo, mapa, entra; int ver; } C[] = {
+        {"reflejo con brillo (DOT_RFLCT_SPEC)", {1, 0x11, 0x11, 0x0C}, {TN, 0, 0, TC}, {F2, F2, F2, FC2}, 0, 0x111, 0, 3},
+        {"cubo por vector (DOT_STR_CUBE)", {1, 0x11, 0x11, 0x0E}, {TN, 0, 0, TC}, {F2, F2, F2, FC2}, 0, 0x222, 0, 3},
+        {"cubo por vector, sin signo", {1, 0x11, 0x11, 0x0E}, {TN, 0, 0, TC}, {F2, F2, F2, FC2}, 0, 0, 0, 3},
+        {"reflejo difuso (DOT_RFLCT_DIFF)", {1, 0x11, 0x0B, 0x0C}, {TN, 0, TC, TC}, {F2, F2, FC2, FC2}, 0, 0x111, 0, 2},
+        {"textura por producto punto (DOT_ST)", {1, 0x11, 9, 0}, {TN, 0, T2, 0}, {F2, F2, F2, F2}, 0, 0x11, 0, 2},
+        {"desplazamiento (BUMPENVMAP)", {1, 6, 0, 0}, {TN, T2, 0, 0}, {F2, F2, F2, F2}, 0, 0, 0, 1},
+        {"desplazamiento con signo (G8B8)", {1, 6, 0, 0}, {TS, T2, 0, 0}, {FG, F2, F2, F2}, 0xC0000000u, 0, 0, 1},
+        {"desplazamiento con luz (BUMPENVMAP_LUM)", {1, 1, 7, 0}, {T2, TN, T2, 0}, {F2, F2, F2, F2}, 0, 0, 1u << 16, 2},
+        {"lectura encadenada (DPNDNT_AR)", {1, 0x0F, 0, 0}, {TN, T2, 0, 0}, {F2, F2, F2, F2}, 0, 0, 0, 1},
+        {"lectura encadenada (DPNDNT_GB)", {1, 0x10, 0, 0}, {TN, T2, 0, 0}, {F2, F2, F2, F2}, 0, 0, 0, 1},
+        {"coordenadas como color, sin textura", {1, 4, 0, 0}, {TN, 0, 0, 0}, {F2, F2, F2, F2}, 0, 0, 0, 1},
+    };
+    for (unsigned k = 0; k < sizeof C / sizeof C[0]; k++) {
+        const uint32_t filt[4] = {PT | C[k].signo, PT, PT, PT};
+        gpu_flush_all();
+        gpu_enable(false);
+        for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + FA))[i] = 0xFF101010u;
+        relieve(C[k].m, C[k].t, C[k].f, filt, C[k].mapa, C[k].entra, C[k].ver);
+        memcpy(c, ram + FA, sizeof c);
+        gpu_enable(true);
+        int mal = 0, lit = 0, col = 0;
+        for (int v0 = 0; v0 < 200; v0++) { /* mientras compila el suyo dibuja el común */
+            gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF101010u, 0xF);
+            relieve(C[k].m, C[k].t, C[k].f, filt, C[k].mapa, C[k].entra, C[k].ver);
+            gpu_flush_surface(FA), gpu_end_frame(), sw_frame_end();
+            memcpy(v, ram + FA, sizeof v);
+            mal = lit = col = 0;
+            for (int i = 0; i < W * H; i++) {
+                int e = 0;
+                for (int z = 0; z < 24; z += 8) { int x = abs((int)(v[i] >> z & 255) - (int)(c[i] >> z & 255)); e = x > e ? x : e; }
+                mal += e > 3, lit += (c[i] & 0xFFFFFF) != 0x101010, col += i && c[i] != c[i - 1];
+            }
+            if (mal * 100 < lit) break;
+            usleep(20000);
+        }
+        printf("%s: %d distintos de %d (%d cambios de color)\n", C[k].que, mal, lit, col);
+        CHECK(lit > 200000 && col > 400 && mal * 100 < lit);
+    }
+}
+
 /* con un argumento: el programa ya quedó guardado por la corrida anterior */
 int main(int argc, char **argv)
 {
@@ -293,8 +389,10 @@ int main(int argc, char **argv)
         CHECK(!rep[3] && !rep[7] && !rep[11] && rep[0] == 77);
         CHECK(rep[2] == 10000 && rep[6] == 0 && rep[10] == 5000);
     }
+    unsigned progs = gpu_stats()->vs_progs;
+    relieves();
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);
-    CHECK(gpu_stats()->vs_progs == 1 && gpu_stats()->vs_known == (argc > 1));
+    CHECK(progs == 1 && gpu_stats()->vs_known >= (unsigned)(argc > 1));
     gpu_exit();
     printf(fails ? "%d fallas\n" : "todo bien\n", fails);
     return fails != 0;
