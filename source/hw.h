@@ -126,6 +126,9 @@ bool hw_next_event(const struct Kernel *k, uint64_t *ns);
 /* Líneas de interrupción activas (bit = nivel del bus). */
 uint32_t hw_irq_lines(const struct Kernel *k);
 const HwStats *hw_stats(void);
+/* v0.20.12: contar los métodos de Kelvin (2048 cuentas, por método / 4). */
+void hw_count_methods(bool on);
+const uint32_t *hw_method_counts(void);
 void hw_irq_debug(char *b, size_t n);
 
 #endif

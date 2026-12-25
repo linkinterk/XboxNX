@@ -106,6 +106,8 @@ Todo queda en `sd:/switch/XboxNX/`:
 | `perfil.txt` | qué partes del juego gastan más |
 | `red.txt` | qué pasó con la red |
 | `cierre.txt`, `caja_negra.txt` | qué hacía si se cerró |
+| `salida.txt` | al salir con +: si la memoria quedó limpia para volver al menú homebrew |
+| `diagnostico.txt` | con cualquier juego menos Halo 2: qué pide que falte, y en qué estaba si se detiene o no muestra imagen |
 
 Para probar sin alguna parte, crea un archivo vacío con ese nombre: `jit_simple.txt`,
 `sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`.

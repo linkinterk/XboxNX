@@ -924,8 +924,21 @@ static void get_report(Kernel *k, uint32_t v)
 }
 
 /* Un método del push buffer. Devuelve PB_GO o el motivo de parar. */
+/* v0.20.12: cuántas veces pide el juego cada método de Kelvin (diag.c) */
+static uint32_t g_mc[2048];
+static bool g_mc_on;
+void hw_count_methods(bool on)
+{
+    memset(g_mc, 0, sizeof(g_mc));
+    g_mc_on = on;
+}
+const uint32_t *hw_method_counts(void) { return g_mc; }
+
 static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
 {
+    if (g_mc_on && g_hw.obj_class[subch] == 0x97) {
+        g_mc[(m >> 2) & 2047]++;
+    }
     /* v0.18.68: qué manda el juego tras apagar la prueba de visibilidad (el
      * informe nunca llega por GET_REPORT: ¿por dónde lo pide?) */
     if (g_hw.st.after_n < 8) {

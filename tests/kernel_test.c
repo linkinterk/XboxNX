@@ -17,6 +17,7 @@
 #include "../source/runner.h"
 #include "../source/prof.h"
 #include "../source/dump.h"
+#include "diag.c" /* v0.20.12: aquí, para no cambiar las órdenes de compilar */
 
 /* v0.18.79: con el push buffer en su hilo (XBOXNX_PFIFO_HILO=1), cada escritura
  * espera a que el hilo termine lo pedido (las pruebas miran el resultado ya) */
@@ -396,6 +397,38 @@ static void thread_tests(void)
             CHECK(mal == 0);
         }
         printf("5 órdenes de sonido directas: bien (%llu por C)\n", (unsigned long long)(g_run.cpu.st_ccall + g_run.cpu.st_cfb));
+    }
+    { /* v0.20.12: diagnostico.txt, con la partida de arriba ya detenida */
+        const char *p = "build-test/diagnostico.txt";
+        diag_start(p, "prueba", NULL, NULL);
+        CHECK(diag_on());
+        diag_tick(&g_run, 1000000000ull);
+        diag_tick(&g_run, 7000000000ull);  /* una línea */
+        diag_tick(&g_run, 30000000000ull); /* otra, y 29 s sin cuadros: el estado completo */
+        diag_tick(&g_run, 31000000000ull); /* no lo repite */
+        for (int i = 0; i < 6; i++) {
+            diag_full(&g_run, "prueba");
+        }
+        FILE *f = fopen(p, "r");
+        CHECK(f != NULL);
+        static char l[1u << 16];
+        unsigned lin = 0, full = 0, hil = 0, cod = 0;
+        while (f && fgets(l, sizeof(l), f)) {
+            lin += strstr(l, " s · juego ") != NULL;
+            full += !strncmp(l, "======== ", 9) && !strstr(l, "fin de:");
+            hil += !strncmp(l, "HILOS", 5);
+            cod += !strncmp(l, "CÓDIGO", 7);
+        }
+        if (f) {
+            fclose(f);
+        }
+        CHECK(lin == 2 && full == 4 && hil == 4 && cod == 4);
+        static Game h2;
+        h2.xbe_rc = XBE_OK;
+        h2.xbe.title_id = 0x4D530064;
+        diag_start(p, "prueba", &h2, NULL); /* Halo 2: no cuesta nada */
+        CHECK(!diag_on());
+        printf("5 diagnóstico de un juego: bien\n");
     }
 
     /* 1') etapa 5: KeQuerySystemTime sin salir de cpu_run: dos lecturas, la

@@ -22,11 +22,13 @@
 #include "loader.h"
 #include "runner.h"
 #include "dump.h"
+#include "diag.h"
 #include "probe.h"
 #include "crash.h"
 #include "clocks.h"
 #include "sound.h"
 #include "sampler.h"
+#include "salida.h"
 #include "gpu.h"
 #include "vkprobe.h"
 #include "hw.h"
@@ -37,7 +39,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.11"
+#define APP_VER   "0.20.12"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -271,6 +273,7 @@ static void start_run(void)
     g_kernel.ns_per_instr = g_nspi;
     runner_boot(&g_run, &g_vm, &g_kernel, &g_load);
     g_run.verbose = g_game.other && strncasecmp(strrchr(g_kernel.boot_path, '\\') ? strrchr(g_kernel.boot_path, '\\') + 1 : "", "default.xbe", 11);
+    diag_start("sdmc:/switch/XboxNX/diagnostico.txt", APP_VER, &g_game, &g_load); /* v0.20.12: salvo Halo 2 */
     sampler_set_status(estado_linea);
     sampler_start(&g_run.cpu.jit_cur, &g_vm, APP_VER); /* etapa 5: perfil.txt y caja_negra.txt */
     crash_set_eip(&g_run.cpu.eip);
@@ -1596,6 +1599,10 @@ int main(int argc, char **argv)
                 } else if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
                     (tx >= 0 && ui_run_touch(&g_ui, tx, ty))) {
                     g_ui.run_screen = false;
+                    if (g_run.state == RUN_ACTIVE && diag_on()) {
+                        diag_full(&g_run, "se salió de la pantalla del juego");
+                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Informe listo: switch/XboxNX/diagnostico.txt · X: volver");
+                    }
                     if (g_game.other && g_run.state == RUN_ACTIVE) {
                         /* v0.20.7: un actualizador que parece pegado: en qué está */
                         parada();
@@ -1722,11 +1729,13 @@ int main(int argc, char **argv)
                 u64 budget = g_ui.run_screen ? 60000000ull : 150000000ull;
                 u64 spent = run_guarded(budget);
                 g_run.ns += spent;
+                diag_tick(&g_run, armTicksToNs(armGetSystemTick()));
                 if (g_run.relaunch) {
                     relaunch();
                 } else if (g_run.state != RUN_ACTIVE) {
                     /* v0.20.5: paró solo: el motivo a la vista, y en parada.txt */
                     parada();
+                    diag_full(&g_run, g_run.end);
                     g_ui.run_screen = false;
                     snprintf(g_ui.toast, sizeof(g_ui.toast), "El programa se detuvo: el motivo quedó en switch/XboxNX (parada...txt)");
                 }
@@ -1808,6 +1817,10 @@ int main(int argc, char **argv)
 
     /* etapa 5: los hilos que leen la RAM del Xbox terminan antes de liberarla
      * (si no, al salir con + uno de ellos leía memoria ya liberada: error) */
+    if (g_run.state == RUN_ACTIVE && diag_on()) {
+        crash_step("el informe del juego");
+        diag_full(&g_run, "se cerró XboxNX con +");
+    }
     crash_step("devolver la ventana");
     direct_off(); /* v0.20.0 */
     crash_step("parar la pantalla");
@@ -1852,17 +1865,17 @@ int main(int argc, char **argv)
     plExit();
     sampler_mark_clean(g_end_copy); /* la caja negra: esta vez salió bien (la SD sigue montada hasta después de main) */
     /* v0.20.9: volver al menú homebrew también cuando se abrió con un acceso
-     * directo (sin decir qué sigue, ese cierra todo) */
-    if (envHasNextLoad()) {
+     * directo (sin decir qué sigue, ese cierra todo). v0.20.12: se le dice al
+     * cargador al final, con el montón revisado (salida.c). */
+    {
         static const char *const menus[] = {"sdmc:/hbmenu.nro", "sdmc:/switch/hbmenu.nro", "sdmc:/switch/hbmenu/hbmenu.nro",
                                             "sdmc:/switch/sphaira/sphaira.nro", "sdmc:/switch/sphaira.nro"};
-        for (unsigned i = 0; i < sizeof(menus) / sizeof(menus[0]); i++) {
+        const char *next = NULL;
+        for (unsigned i = 0; !next && i < sizeof(menus) / sizeof(menus[0]); i++) {
             struct stat sm;
-            if (stat(menus[i], &sm) == 0) {
-                envSetNextLoad(menus[i], menus[i]);
-                break;
-            }
+            next = stat(menus[i], &sm) == 0 ? menus[i] : NULL;
         }
+        salida_next(next);
     }
     crash_step("después de main (libnx/Mesa al terminar)");
     return 0;

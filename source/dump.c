@@ -158,6 +158,12 @@ bool dump_text(const Runner *r, const char *path)
     if (!f) {
         return false;
     }
+    dump_text_to(r, f);
+    return fclose(f) == 0;
+}
+
+void dump_text_to(const Runner *r, FILE *f)
+{
     text(f, r);
     const Cpu *c = &r->cpu;
     Vm *vm = c->vm;
@@ -193,7 +199,6 @@ bool dump_text(const Runner *r, const char *path)
         }
         fprintf(f, "--\n");
     }
-    return fclose(f) == 0;
 }
 
 bool dump_state(const Runner *r, const XDisc *disc, const char *dir, char *msg, size_t n)
