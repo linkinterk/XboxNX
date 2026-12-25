@@ -41,6 +41,15 @@ int main(void)
         !vm_alloc_at(&vm, STACK_VA - 0x1000, 0x2000)) {
         return 1;
     }
+    /* v0.20.13: la referencia (Unicorn) no tiene la RAM en 0xF0000000; aquí
+     * tampoco, o un bt con un desplazamiento al azar que cae ahí parece un
+     * error (la prueba de la ventana está en kernel_test.c) */
+    for (uint32_t v = VM_WC_BASE >> 12; v < VM_WC_END >> 12; v++) {
+        vm.pt[v] = 0;
+        if (vm.fslow) {
+            vm.fslow[v] = VM_FS_RD | VM_FS_WR | VM_FS_RD2 | VM_FS_WR2;
+        }
+    }
     static char line[8192], code_hex[512], mem_hex[1024], stk_hex[128], multi[8];
     while (fgets(line, sizeof(line), stdin)) {
         unsigned r[9];
