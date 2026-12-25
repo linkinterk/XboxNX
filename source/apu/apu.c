@@ -15,6 +15,7 @@
 
 #include "apu/apu.h"
 #include "kernel.h"
+#include "cpu.h"
 
 MCPXAPUState *g_state;
 uint8_t *g_apu_ram;
@@ -56,8 +57,12 @@ static bool g_thread_on;
  * voz se está mezclando ahora quedan en g_q, y las aplica quien pase después.
  * g_qmx: un solo consumidor a la vez, en orden. */
 #define Q_LEN 1024u
-static struct { uint32_t off, v; } g_q[Q_LEN];
-static uint32_t g_qh, g_qt; /* g_qh: solo el hilo del juego; g_qt: con g_qmx */
+static CpuPio g_pio; /* v0.20.11: también la llena el código traducido (cpu.h) */
+#define g_q g_pio.q
+#define g_qh g_pio.h /* solo el hilo del juego */
+static uint32_t g_qt; /* con g_qmx */
+_Static_assert(Q_LEN == CPU_PIO_LEN, "la cola de cpu.h");
+CpuPio *apu_pio(void) { return &g_pio; }
 static pthread_mutex_t g_qmx = PTHREAD_MUTEX_INITIALIZER;
 static bool q_some(void) { return __atomic_load_n(&g_qh, __ATOMIC_SEQ_CST) != __atomic_load_n(&g_qt, __ATOMIC_SEQ_CST); }
 /* wait: también las que tienen que esperar a que su voz termine de mezclarse */
@@ -79,6 +84,15 @@ static void q_drain(bool wait)
         __atomic_store_n(&g_qt, ++t, __ATOMIC_SEQ_CST);
     }
     pthread_mutex_unlock(&g_qmx);
+}
+/* v0.20.11: las órdenes que solo ponen valores (volumen, tono, filtros) se
+ * hacen juntas: con la siguiente que no puede esperar, cuando el juego mira un
+ * registro, al empezar o terminar un cuadro de sonido, o cada Q_BATCH. */
+#define Q_BATCH 64u
+static void pio_lim(void)
+{
+    uint32_t room = __atomic_load_n(&g_qt, __ATOMIC_ACQUIRE) + Q_LEN - g_qh;
+    g_pio.lim = g_qh + (room < Q_BATCH ? room : Q_BATCH);
 }
 static void mx_lock(void)
 {
@@ -400,8 +414,11 @@ void apu_write(Kernel *k, uint32_t off, int size, uint32_t v)
             g_q[g_qh % Q_LEN].v = v;
             __atomic_store_n(&g_qh, g_qh + 1, __ATOMIC_SEQ_CST);
             g_stats.writes++;
+            _Static_assert(NV1BA0_PIO_VOICE_ON == 0x124 && NV1BA0_PIO_VOICE_OFF == 0x128 && NV1BA0_PIO_VOICE_RELEASE == 0x12C &&
+                           NV1BA0_PIO_VOICE_PAUSE == 0x140 && NV1BA0_PIO_VOICE_LOCK == 0x2FC, "cpu_pio_now");
             q_drain(m == NV1BA0_PIO_VOICE_ON || m == NV1BA0_PIO_VOICE_OFF || m == NV1BA0_PIO_VOICE_RELEASE ||
                     m == NV1BA0_PIO_VOICE_PAUSE);
+            pio_lim();
             return;
         }
     }
@@ -630,6 +647,7 @@ void apu_set_threaded(bool on)
         start_thread();
     } else {
         g_thread_on = false;
+        g_pio.lim = g_qh;
     }
 }
 
@@ -649,6 +667,7 @@ void apu_exit(void)
     threadClose(&g_thr);
 #endif
     g_thread_on = false;
+    g_pio.lim = g_qh;
 }
 
 bool apu_next_frame(uint64_t *ns)
@@ -698,7 +717,7 @@ bool apu_init(Kernel *k)
 
 static bool apu_init_locked(Kernel *k)
 {
-    g_qt = g_qh; /* las de antes no valen */
+    g_qt = g_pio.lim = g_qh; /* las de antes no valen */
     __atomic_store_n(&g_gqt, g_gqh, __ATOMIC_RELEASE);
     g_fectl_seen = 0;
     while (g_dsp_busy) { /* que el hilo de los cuadros suelte el DSP */

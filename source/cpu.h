@@ -57,6 +57,24 @@ typedef struct CpuFp {
     X128 xmm[8];
 } CpuFp;
 
+/* v0.20.11: la cola de órdenes del procesador de voces (0xFE820000: la usa
+ * DirectSound sin parar). El código traducido deja la orden aquí sin salir del
+ * bloque mientras h no llegue a lim; quien las hace es apu.c. */
+#define CPU_PIO_BASE 0xFE820000u
+#define CPU_PIO_FREE 0xFE820010u /* lugar en la cola: siempre 0x80 */
+#define CPU_PIO_LEN 1024u
+typedef struct CpuPio {
+    uint32_t h;   /* las que se dejaron (solo el hilo del juego) */
+    uint32_t lim; /* hasta dónde se puede dejar sin pasar por apu_write */
+    uint32_t pad[2];
+    struct { uint32_t off, v; } q[CPU_PIO_LEN];
+} CpuPio;
+/* Las que hay que hacer en el momento: el juego mira enseguida lo que cambian. */
+static inline bool cpu_pio_now(uint32_t m)
+{
+    return m == 0x124 || m == 0x128 || m == 0x12C || m == 0x140 || m == 0x2FC; /* VOICE_ON, OFF, RELEASE, PAUSE, LOCK */
+}
+
 typedef struct Cpu {
     uint32_t r[8];
     uint32_t eip;
@@ -67,6 +85,7 @@ typedef struct Cpu {
     CpuFp fp;
     uint64_t icount;
     Vm *vm;
+    CpuPio *pio;              /* nunca NULL */
 
     CpuStop stop;
     uint32_t stop_eip;        /* la instrucción donde paró */

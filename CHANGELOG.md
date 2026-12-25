@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.11
+
+- **Sonido más barato para el procesador**: con muchas voces a la vez (combates), el juego manda miles de órdenes de volumen, tono y filtros. Ahora el código traducido las deja directo en una cola, sin salir a atenderlas una por una, y se hacen en grupo. Encender, apagar y pausar una voz se sigue haciendo en el momento.
+- La pregunta de si hay lugar en la cola del sonido se responde dentro del código traducido.
+
 ## 0.20.10
 
 - **Menos tirones**: cuando el juego lee de la SD, espera solo el hilo que pidió la lectura, como en un Xbox. Antes se paraba todo el emulador. Halo 2 carga texturas, mallas y sonidos con un hilo aparte mientras se juega: en un combate medido eran unas 1500 lecturas cada 30 s, más de 2 s de pausas.

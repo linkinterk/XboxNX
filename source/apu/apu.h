@@ -28,6 +28,8 @@ void apu_set_threaded(bool on);
 /* al salir de la app: termina el hilo de los cuadros */
 void apu_exit(void);
 bool apu_init(struct Kernel *k);
+/* v0.20.11: la cola que llena el código traducido (cpu.h). */
+struct CpuPio *apu_pio(void);
 uint32_t apu_read(struct Kernel *k, uint32_t off, int size);
 void apu_write(struct Kernel *k, uint32_t off, int size, uint32_t v);
 /* Corre los cuadros que tocan hasta el tiempo virtual del kernel. */

@@ -366,6 +366,38 @@ static void thread_tests(void)
         remove("build-test/hdd/Partition1/TDATA/hilo.bin");
     }
 
+    { /* v0.20.11: las órdenes de sonido, directo a su cola; con la cola llena, por el camino de siempre */
+        static CpuPio mine;
+        for (int llena = 0; llena < 2; llena++) {
+            memset(&mine, 0, sizeof(mine));
+            g_pc = 0;
+            main_va = here();
+            b1(0xC7); b1(0x05); d4(SCRATCH + 0x20); d4(0);
+            b1(0xB9); d4(800);                        /* mov ecx, 800 */
+            uint32_t loop = here();
+            b1(0x89); b1(0xC8);                       /* mov eax, ecx */
+            b1(0xA3); d4(0xFE820360u);                /* mov [FE820360], eax */
+            b1(0x8B); b1(0x15); d4(0xFE820010u);      /* mov edx, [FE820010] */
+            b1(0x01); b1(0x15); d4(SCRATCH + 0x20);   /* add [S+20], edx */
+            b1(0x49);                                 /* dec ecx */
+            b1(0xC7); b1(0x05); d4(0xFE820378u); d4(0x1234); /* entre el dec y el jnz: los flags siguen */
+            b1(0x0F); b1(0x85); d4(loop - (here() + 4));
+            push(7);
+            kcall("HalReturnToFirmware");
+            boot(main_va);
+            g_run.cpu.pio = &mine;
+            mine.lim = llena ? 1600 : 37;
+            CHECK(runner_slice(&g_run, 1000000) == RUN_SYSTEM_STOP && rd(SCRATCH + 0x20) == 800 * 0x80);
+            CHECK(mine.h == mine.lim);
+            unsigned mal = 0;
+            for (uint32_t i = mine.h > 1024 ? mine.h - 1024 : 0; i < mine.h; i++) {
+                mal += mine.q[i % 1024].off != (i & 1 ? 0x378u : 0x360u) || mine.q[i % 1024].v != (i & 1 ? 0x1234u : 800 - i / 2);
+            }
+            CHECK(mal == 0);
+        }
+        printf("5 órdenes de sonido directas: bien (%llu por C)\n", (unsigned long long)(g_run.cpu.st_ccall + g_run.cpu.st_cfb));
+    }
+
     /* 1') etapa 5: KeQuerySystemTime sin salir de cpu_run: dos lecturas, la
      *     segunda más tarde, y la pila y la vuelta bien */
     g_pc = 0;

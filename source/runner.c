@@ -87,6 +87,7 @@ bool runner_boot(Runner *r, Vm *vm, Kernel *k, const LoadReport *load)
     r->cpu.port_in = hw_port_in;
     r->cpu.port_out = hw_port_out;
     r->cpu.dev = k;
+    r->cpu.pio = apu_pio();
     r->cpu.clock_ns = &k->now_ns;
     r->cpu.kfast = kernel_fast;
     vigia_install(vm); /* v0.22.3: solo Halo 2 */

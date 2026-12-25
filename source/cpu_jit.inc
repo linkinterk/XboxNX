@@ -1609,6 +1609,31 @@ static void emit_store_src(Em *e, const Block *b, unsigned i, const Vm *vm, int 
     uint32_t *sites[3] = {s1, s2, s3};
     slow_cold(e, b, i, vm, sites, 3);
 }
+
+/* v0.20.11: mov [0xFE82xxxx], w<src>: la orden directo a la cola del sonido
+ * (CpuPio). Con la cola llena o apagada, la función de siempre. */
+static bool emit_pio_store(Em *e, const Block *b, unsigned i, const Vm *vm, int src)
+{
+    const Insn *in = &b->in[i];
+    if (in->base != NOREG || in->index != NOREG || in->fs || (in->disp & 0xFFFF0003u) != CPU_PIO_BASE ||
+        cpu_pio_now(in->disp & 0xFFFFu)) {
+        return false;
+    }
+    _Static_assert(offsetof(CpuPio, h) == 0 && offsetof(CpuPio, lim) == 4 && offsetof(CpuPio, q) == 16 && CPU_PIO_LEN == 1024, "CpuPio");
+    ldrx(e, W10, XC, OFF(pio));
+    ldrw(e, W11, W10, 0);
+    ldrw(e, W13, W10, 4);
+    rrr(e, SUBW, W13, W13, W11);
+    uint32_t *sites[1] = {fwd_cb(e, J_CBZ, W13)};
+    movw(e, W9, in->disp & 0xFFFFu);
+    E(e, 0xD37D2400u | (uint32_t)W11 << 5 | (uint32_t)W13);                     /* ubfiz x13, x11, #3, #10 */
+    E(e, 0x8B000000u | (uint32_t)W13 << 16 | (uint32_t)W10 << 5 | (uint32_t)W13); /* add x13, x10, x13 */
+    E(e, 0x29000000u | 4u << 15 | (uint32_t)src << 10 | (uint32_t)W13 << 5 | (uint32_t)W9); /* stp w9, src, [x13, #16] */
+    addwi(e, W11, W11, 1);
+    E(e, 0x889FFC00u | (uint32_t)W10 << 5 | (uint32_t)W11);                     /* stlr w11, [x10] */
+    slow_cold(e, b, i, vm, sites, 1);
+    return true;
+}
 static void emit_store_or_call(Em *e, const Block *b, unsigned i, const Vm *vm) { emit_store_src(e, b, i, vm, W12); }
 
 /* ---- MMX en NEON (2d.3): los registros mm viven en c->fp.mm; v0 = destino,
@@ -2959,6 +2984,9 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
             mov_w(e, k_rmap[in->rm], k_rmap[in->reg]); /* v0.18.71: una sola instrucción */
             return true;
         }
+        if (emit_pio_store(e, b, i, vm, k_rmap[in->reg])) {
+            return true;
+        }
         emit_ea(e, in, true);
         emit_store_src(e, b, i, vm, k_rmap[in->reg]); /* directo del registro del x86 */
         return true;
@@ -2969,6 +2997,9 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
             return true;
         }
         movw(e, W12, in->imm);
+        if (emit_pio_store(e, b, i, vm, W12)) {
+            return true;
+        }
         emit_ea(e, in, true);
         emit_store_or_call(e, b, i, vm);
         return true;
@@ -2976,6 +3007,10 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     if (f == x_mov_ge && r32) {
         if (in->is_reg) {
             mov_w(e, k_rmap[in->reg], k_rmap[in->rm]);
+            return true;
+        }
+        if (in->disp == CPU_PIO_FREE && in->base == NOREG && in->index == NOREG && !in->fs) {
+            movw(e, k_rmap[in->reg], 0x80); /* v0.20.11 */
             return true;
         }
         emit_load_or_call(e, b, i, vm, then_mov_ge);
