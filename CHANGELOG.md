@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.13
+
+- **Conker: Live & Reloaded** se detenía al arrancar con "acceso a memoria sin mapear en 0xF1AF7A80". En el Xbox toda la RAM se ve también en 0xF0000000, la ventana de la GPU, y algunos juegos llenan por ahí sus texturas y vértices. XboxNX no la tenía. Ahora sí, con el mismo camino rápido que el resto de la memoria. Vale para todos los juegos.
+- Nueva instrucción: `maskmovq` (copiar gráficos con máscara).
+
 ## 0.20.12
 
 - **Salir con + y volver al menú homebrew**: el cargador de los accesos directos abre el menú usando toda la memoria del programa anterior; si queda tomada una sola parte, se cierra todo. Al salir, XboxNX ahora revisa esa memoria, suelta lo que quede (la gráfica, pilas de hilos) y recién entonces pide abrir el menú. Lo que encontró queda en `salida.txt`.

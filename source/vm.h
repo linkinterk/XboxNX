@@ -3,7 +3,7 @@
  *
  * 64 MB de RAM física y una tabla de páginas para los 4 GB de direcciones
  * de 32 bits del Xbox. Como en el Xbox, toda la RAM física se ve también en
- * 0x80000000 + dirección física (ahí vive el kernel).
+ * 0x80000000 + dirección física (ahí vive el kernel) y en 0xF0000000.
  *
  * Inspirado en native/core/vm.c de hakuX (GPL-3.0-or-later); aquí sin mmap
  * para que funcione igual en la Switch y en la PC.
@@ -21,6 +21,11 @@
 #define VM_MIRROR_BASE 0x80000000u
 #define VM_NO_PHYS     0xFFFFFFFFu
 #define VM_MIRROR_END  (VM_MIRROR_BASE + VM_RAM_SIZE)
+/* v0.20.13: la RAM vista otra vez en 0xF0000000 (la ventana de la GPU, con
+ * escrituras juntadas): el D3D de algunos juegos (Conker) llena por ahí sus
+ * texturas y vértices. */
+#define VM_WC_BASE     0xF0000000u
+#define VM_WC_END      (VM_WC_BASE + VM_RAM_SIZE)
 
 typedef struct Vm {
     uint8_t *ram;          /* VM_RAM_SIZE bytes, alineados a página */
@@ -71,8 +76,9 @@ static inline void vm_touch(Vm *vm, uint32_t p)
             vm_flat_code_changed(vm, p);
         }
         vm->gen[p]++;
-        if (vm->vgen) { /* sus dos direcciones: el espejo y la del juego */
+        if (vm->vgen) { /* sus direcciones: los espejos y la del juego */
             vm->vgen[(VM_MIRROR_BASE >> 12) + p]++;
+            vm->vgen[(VM_WC_BASE >> 12) + p]++;
             if (vm->rev && vm->rev[p]) {
                 vm->vgen[vm->rev[p] - 1]++;
             }

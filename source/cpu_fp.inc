@@ -1198,6 +1198,20 @@ static bool sse_mmx(Cpu *c, const Dec *d, uint8_t op)
         c->fp.mm[(m >> 3) & 7] = r;
         return true;
     }
+    case 0xF7: { /* v0.20.13: maskmovq mm, mm: en [EDI], los bytes con el bit 7 de la máscara */
+        uint8_t m = fetch8(c);
+        if ((m >> 6) != 3) {
+            return false;
+        }
+        uint64_t v = c->fp.mm[(m >> 3) & 7], k = c->fp.mm[m & 7];
+        uint32_t a = c->r[R_EDI] + (d->fs ? c->fs_base : 0);
+        for (int i = 0; i < 8 && c->stop == CPU_RUNNING; i++) {
+            if ((k >> (8 * i + 7)) & 1) {
+                mwr(c, a + (uint32_t)i, 1, (uint32_t)(v >> (8 * i)) & 0xFFu);
+            }
+        }
+        return true;
+    }
     case 0xF6: { /* psadbw */
         uint8_t m = fetch8(c);
         uint64_t b = mm_src(c, d, m);

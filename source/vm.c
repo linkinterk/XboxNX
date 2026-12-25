@@ -71,6 +71,7 @@ bool vm_init(Vm *vm)
     /* El espejo de toda la RAM física en 0x80000000. */
     for (uint32_t p = 0; p < PPAGES; p++) {
         vm->pt[(VM_MIRROR_BASE / VM_PAGE) + p] = p + 1;
+        vm->pt[(VM_WC_BASE / VM_PAGE) + p] = p + 1; /* v0.20.13 */
     }
     if (vm->flat) {
         vm->fslow = malloc(VPAGES);
@@ -83,6 +84,18 @@ bool vm_init(Vm *vm)
         for (uint32_t p = 0; p < PPAGES; p++) { /* el espejo ya está en la ventana */
             vm->inflat[(VM_MIRROR_BASE / VM_PAGE) + p] = 1;
             fs_page(vm, (VM_MIRROR_BASE / VM_PAGE) + p);
+        }
+        /* si no se puede ver otra vez, queda por la tabla de páginas (sin
+         * contar en flat_fails: apagaría la memoria plana entera) */
+        if (plat_map(vm, VM_WC_BASE, 0, VM_RAM_SIZE)) {
+            if (add_run(vm, VM_WC_BASE, 0, VM_RAM_SIZE)) {
+                for (uint32_t p = 0; p < PPAGES; p++) {
+                    vm->inflat[(VM_WC_BASE / VM_PAGE) + p] = 1;
+                    fs_page(vm, (VM_WC_BASE / VM_PAGE) + p);
+                }
+            } else {
+                plat_unmap(vm, VM_WC_BASE, 0, VM_RAM_SIZE);
+            }
         }
     }
     /* La página 0 física queda reservada (nadie debería recibirla). */
@@ -252,7 +265,7 @@ void vm_unmap(Vm *vm, uint32_t va, uint32_t len)
         flat_unmap_range(vm, v0, v1, &lo, &hi); /* v0.18.88: antes de cambiar pt */
     }
     for (uint64_t a = va & ~(VM_PAGE - 1); a < end; a += VM_PAGE) {
-        if (a >= VM_MIRROR_BASE && a < VM_MIRROR_END) {
+        if ((a >= VM_MIRROR_BASE && a < VM_MIRROR_END) || (a >= VM_WC_BASE && a < VM_WC_END)) {
             continue;
         }
         uint32_t *e = &vm->pt[a / VM_PAGE];
@@ -284,7 +297,7 @@ bool vm_alloc_at(Vm *vm, uint32_t va, uint32_t len)
         return true;
     }
     uint64_t end = ((uint64_t)va + len + VM_PAGE - 1) & ~(uint64_t)(VM_PAGE - 1);
-    if (end > VM_MIRROR_BASE && va < VM_MIRROR_END) {
+    if ((end > VM_MIRROR_BASE && va < VM_MIRROR_END) || (end > VM_WC_BASE && va < VM_WC_END)) {
         return false; /* el espejo no se reasigna */
     }
     uint32_t v0 = va / VM_PAGE, v1 = (uint32_t)(end / VM_PAGE);

@@ -367,6 +367,43 @@ static void thread_tests(void)
         remove("build-test/hdd/Partition1/TDATA/hilo.bin");
     }
 
+    { /* v0.20.13: Conker llena sus texturas por la ventana de la GPU: 0xF0000000 + física */
+        uint32_t pa = vm_phys(&vm, SCRATCH) & ~0xFFFu, w = 0xF0000000u | (pa + 0x800), m8 = 0x80000000u | (pa + 0x800);
+        g_pc = 0;
+        main_va = here();
+        b1(0xBF); d4(w);                          /* mov edi, ventana */
+        b1(0xB9); d4(32);                         /* mov ecx, 32 */
+        uint32_t loop = here();
+        b1(0x0F); b1(0x6E); b1(0xC1);             /* movd mm0, ecx */
+        b1(0x0F); b1(0x62); b1(0xC0);             /* punpckldq mm0, mm0 */
+        b1(0x0F); b1(0x7F); b1(0x07);             /* movq [edi], mm0 */
+        b1(0x0F); b1(0xE7); b1(0x47); b1(0x08);   /* movntq [edi+8], mm0 */
+        b1(0x83); b1(0xC7); b1(0x10);             /* add edi, 16 */
+        b1(0x49);                                 /* dec ecx */
+        b1(0x0F); b1(0x85); d4(loop - (here() + 4));
+        b1(0xC7); b1(0x07); d4(0x04030201);       /* mov [edi], bytes */
+        b1(0xC7); b1(0x47); b1(0x04); d4(0x08070605);
+        b1(0xB8); d4(0x80007F80u);                /* máscara: bytes 0 y 3 */
+        b1(0x0F); b1(0x6E); b1(0xC8);             /* movd mm1, eax */
+        b1(0x0F); b1(0x76); b1(0xD2);             /* pcmpeqd mm2, mm2 (todo unos) */
+        b1(0x0F); b1(0xF7); b1(0xD1);             /* maskmovq mm2, mm1 */
+        b1(0x0F); b1(0x77);                       /* emms */
+        b1(0xA1); d4(w);                          /* mov eax, [ventana]: leer también */
+        b1(0xA3); d4(SCRATCH + 0x20);
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        CHECK(runner_slice(&g_run, 1000000) == RUN_SYSTEM_STOP && g_run.cpu.stop != CPU_FAULT);
+        unsigned mal = 0;
+        for (uint32_t i = 0; i < 128; i++) {
+            mal += rd(m8 + 4 * i) != 32 - i / 4;
+        }
+        CHECK(mal == 0 && rd(SCRATCH + 0x20) == 32);
+        CHECK(rd(m8 + 512) == 0xFF0302FFu && rd(m8 + 516) == 0x08070605u);
+        CHECK(vm_phys(&vm, w) == pa + 0x800);
+        printf("5 la RAM por la ventana de la GPU: bien\n");
+    }
+
     { /* v0.20.11: las órdenes de sonido, directo a su cola; con la cola llena, por el camino de siempre */
         static CpuPio mine;
         for (int llena = 0; llena < 2; llena++) {
@@ -1441,7 +1478,9 @@ static void flat_tests(void)
     CHECK(vm_alloc_at(&m, A + 0x40000, 0x3000));
     CHECK(vm_alloc_at(&m, 0xD0000000u, 0x8000));        /* una pila */
     unsigned runs0 = m.nruns;
-    CHECK(runs0 <= 3);
+    CHECK(runs0 <= 4); /* v0.20.13: y la ventana de la GPU */
+    CHECK((m.fslow[0xF0000] & 3u) == 0 && (m.fslow[0xF3FFF] & 3u) == 0 && m.pt[0xF0000] == 1 && !m.pt[0xF4000] && !m.pt[0xEFFFF]);
+    CHECK(!vm_alloc_at(&m, 0xF1000000u, 0x1000) && !vm_alloc_at(&m, 0xEFFFF000u, 0x2000));
     CHECK(vm_wr32(&m, A + 0x1FFE, 0x11223344u));        /* cruza página */
     uint32_t v = 0;
     memcpy(&v, m.flat + A + 0x1FFE, 4);
@@ -1453,7 +1492,7 @@ static void flat_tests(void)
     /* código: escribir va por el camino lento; leer no */
     uint32_t p = vm_phys(&m, A + 0x3000) / VM_PAGE;
     vm_set_code(&m, p);
-    CHECK((m.fslow[(A >> 12) + 3] & 3u) == VM_FS_WR && (m.fslow[0x80000 + p] & 3u) == VM_FS_WR);
+    CHECK((m.fslow[(A >> 12) + 3] & 3u) == VM_FS_WR && (m.fslow[0x80000 + p] & 3u) == VM_FS_WR && (m.fslow[0xF0000 + p] & 3u) == VM_FS_WR);
     uint32_t vg = m.vgen[(A >> 12) + 3], vm8 = m.vgen[0x80000 + p];
     vm_touch(&m, p);
     CHECK(m.vgen[(A >> 12) + 3] == vg + 1 && m.vgen[0x80000 + p] == vm8 + 1); /* v0.22.14 */

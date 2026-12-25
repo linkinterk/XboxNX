@@ -254,6 +254,7 @@ static void fs_page(Vm *vm, uint32_t v)
 void vm_flat_code_changed(Vm *vm, uint32_t p)
 {
     fs_page(vm, (VM_MIRROR_BASE / VM_PAGE) + p);
+    fs_page(vm, (VM_WC_BASE / VM_PAGE) + p);
     if (vm->rev[p]) {
         fs_page(vm, vm->rev[p] - 1);
     }
