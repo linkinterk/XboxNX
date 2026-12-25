@@ -108,6 +108,8 @@ static uint64_t cuadro(int reps, uint32_t *out)
 #define TS 0x03B01000u /* 16x16 G8B8 con signo */
 #define TC 0x03B02000u /* cubo de 16x16 */
 #define T2 0x03B08000u /* 16x16, un dibujo */
+#define T3 0x03B09000u /* v0.20.15: con volumen, 8x8x8 A8R8G8B8 */
+#define TD 0x03B0A000u /* 16x16x8 DXT1 */
 static void relieve(const unsigned modo[4], const uint32_t tex[4], const uint32_t fmt[4], const uint32_t filt[4], uint32_t mapa, uint32_t entra, int ver)
 {
     uint32_t prog = 0;
@@ -126,7 +128,7 @@ static void relieve(const unsigned modo[4], const uint32_t tex[4], const uint32_
     static const float X[4] = {40, 600, 600, 40}, Y[4] = {40, 40, 440, 440};
     for (int i = 0; i < 4; i++) {
         float u = X[i] > 100, v = Y[i] > 100;
-        const float T[4][4] = {{u, v, 0, 1}, {1, 0.2f, 0.1f * v, 0.3f + u}, {0.1f, 1, 0.2f * u, -0.4f + v}, {0.2f * v, 0.1f, 1, 0.8f}};
+        const float T[4][4] = {{u, v, 0.05f + 0.9f * v, 1}, {1, 0.2f, 0.1f * v, 0.3f + u}, {0.1f, 1, 0.2f * u, -0.4f + v}, {0.2f * v, 0.1f, 1, 0.8f}};
         for (int t = 0; t < 4; t++) for (int c = 0; c < 4; c++) sw_method(0x1A00 + (uint32_t)(9 + t) * 16 + (uint32_t)c * 4, fb(T[t][c]));
         sw_method(0x1518, fb(X[i])), sw_method(0x151C, fb(Y[i])), sw_method(0x1520, fb(1000)), sw_method(0x1524, fb(1));
     }
@@ -144,6 +146,13 @@ static void relieves(void)
     }
     for (unsigned f = 0; f < 6; f++) for (unsigned i = 0; i < 256; i++)
         q[f * 256 + i] = 0xFF000000u | ((f + 1) & 1 ? 200u : 40u) << 16 | ((f + 1) & 2 ? 200u : 40u) << 8 | ((f + 1) & 4 ? 200u : 40u);
+    for (unsigned i = 0; i < 512; i++) ((uint32_t *)(void *)(ram + T3))[i] = 0xFF000000u | (i * 73 & 255) << 16 | (i * 151 & 255) << 8 | (i * 199 & 255);
+    for (unsigned i = 0; i < 128; i++) {
+        uint32_t *b = (uint32_t *)(void *)(ram + TD + i * 8);
+        b[0] = (i * 40503u & 0x7FFF) << 16 | 0x8000 | (i * 9973u & 0x7FFF), b[1] = i * 2654435761u;
+    }
+    static const float ojo[3] = {0.3f, -0.2f, 0.9f};
+    for (uint32_t i = 0; i < 3; i++) sw_method(0x181C + i * 4, fb(ojo[i]));
     /* oPos = v0, oTn = v(9 + n) */
     for (int i = 0; i < 5; i++) ins(p + i * 4, 3, i ? 8 + i : 0, 1, i ? 8 + i : 0, i == 4);
     static const uint32_t st[][2] = {{0x30C, 0}, {0x35C, 0}, {0x304, 0}, {0x300, 0}, {0x210, FA}, {0x1E60, 1}, {0x1E94, 2}};
@@ -156,6 +165,8 @@ static void relieves(void)
 #define F2 (0x04410629u)            /* 16x16, un nivel, A8R8G8B8, DMA A */
 #define FC2 (F2 | 4)
 #define FG ((F2 & ~0xFF00u) | 0x2800)
+#define F3 (0x33310639u)            /* 3D */
+#define FDX (0x34410C39u)            /* 3D, DXT1 */
 #define PT 0x01012000u               /* sin filtro */
     static const struct { const char *que; unsigned m[4]; uint32_t t[4], f[4]; uint32_t signo, mapa, entra; int ver; } C[] = {
         {"reflejo con brillo (DOT_RFLCT_SPEC)", {1, 0x11, 0x11, 0x0C}, {TN, 0, 0, TC}, {F2, F2, F2, FC2}, 0, 0x111, 0, 3},
@@ -168,10 +179,15 @@ static void relieves(void)
         {"desplazamiento con luz (BUMPENVMAP_LUM)", {1, 1, 7, 0}, {T2, TN, T2, 0}, {F2, F2, F2, F2}, 0, 0, 1u << 16, 2},
         {"lectura encadenada (DPNDNT_AR)", {1, 0x0F, 0, 0}, {TN, T2, 0, 0}, {F2, F2, F2, F2}, 0, 0, 0, 1},
         {"lectura encadenada (DPNDNT_GB)", {1, 0x10, 0, 0}, {TN, T2, 0, 0}, {F2, F2, F2, F2}, 0, 0, 0, 1},
+        {"textura 3D", {2, 0, 0, 0}, {T3, 0, 0, 0}, {F3, F2, F2, F2}, 0, 0, 0, 0},
+        {"textura 3D con filtro", {2, 0, 0, 0}, {T3, 0, 0, 0}, {F3, F2, F2, F2}, 0x01000000u, 0, 0, 0},
+        {"textura 3D DXT1", {2, 0, 0, 0}, {TD, 0, 0, 0}, {FDX, F2, F2, F2}, 0, 0, 0, 0},
+        {"3D por vector (DOT_STR_3D)", {1, 0x11, 0x11, 0x0D}, {TN, 0, 0, TD}, {F2, F2, F2, FDX}, 0, 0x222, 0, 3},
+        {"reflejo con ojo fijo (DOT_RFLCT_SPEC_CONST)", {1, 0x11, 0x11, 0x12}, {TN, 0, 0, TC}, {F2, F2, F2, FC2}, 0, 0x111, 0, 3},
         {"coordenadas como color, sin textura", {1, 4, 0, 0}, {TN, 0, 0, 0}, {F2, F2, F2, F2}, 0, 0, 0, 1},
     };
     for (unsigned k = 0; k < sizeof C / sizeof C[0]; k++) {
-        const uint32_t filt[4] = {PT | C[k].signo, PT, PT, PT};
+        const uint32_t filt[4] = {PT + C[k].signo, PT, PT, PT};
         gpu_flush_all();
         gpu_enable(false);
         for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + FA))[i] = 0xFF101010u;

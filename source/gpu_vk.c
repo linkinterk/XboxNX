@@ -321,6 +321,7 @@ static uint64_t hash64(const uint8_t *p, size_t n, uint64_t h)
 typedef struct {
     uint32_t addr, fmt, w, h, bytes, frame, gen;
     bool cube, sgn;
+    uint32_t depth;
     uint64_t key;
     VkrTex *vt;
 } TexMemo;
@@ -338,6 +339,13 @@ static uint32_t *texbuf(size_t n)
     }
     return s_texbuf;
 }
+
+/* v0.20.15: el destino que se está dibujando, leído por el mismo dibujo: una
+ * copia (una por dibujo: varias etapas leen la misma) */
+static struct {
+    uint32_t pa;
+    VkrTex *t;
+} s_self;
 
 static VkrTex *texture_for(const GpuTex *t)
 {
@@ -360,8 +368,17 @@ static VkrTex *texture_for(const GpuTex *t)
         uint32_t ow, oh;
         bool other = t->fmt == 0x0C || t->fmt == 0x0E || t->fmt == 0x0F || t->fmt == 0x0B || t->fmt == 0x24 ||
                      t->fmt == 0x25;
-        if (!t->cube && !other && vkr_offscreen_size(V, t->addr, &ow, &oh)) {
+        /* de 16 bits: solo si es la misma superficie (v0.20.15) */
+        bool b16 = t->fmt == 0x02 || t->fmt == 0x03 || t->fmt == 0x05 || t->fmt == 0x10 || t->fmt == 0x11 || t->fmt == 0x1C;
+        if (!t->cube && !t->depth && !other && vkr_offscreen_size(V, t->addr, &ow, &oh) && (!b16 || (ow == t->w && oh == t->h))) {
             VkrTex *ot = vkr_offscreen_tex(V, t->addr);
+            if (!ot && b16) {
+                if (!s_self.t || s_self.pa != t->addr) {
+                    s_self.pa = t->addr;
+                    s_self.t = vkr_offscreen_self(V, t->addr);
+                }
+                ot = s_self.t;
+            }
             if (ot) {
                 g_st->swz_direct++;
                 return ot;
@@ -372,11 +389,11 @@ static VkrTex *texture_for(const GpuTex *t)
     uint32_t slot = (t->addr * 2654435761u ^ t->fmt * 40503u ^ t->w ^ t->h << 12) % TEX_MEMO;
     TexMemo *m = &s_memo[slot];
     bool same_id = m->vt && m->addr == t->addr && m->fmt == t->fmt && m->w == t->w && m->h == t->h &&
-                   m->cube == t->cube && m->sgn == t->sgn && m->bytes == t->bytes && m->gen == gen;
+                   m->cube == t->cube && m->sgn == t->sgn && m->depth == t->depth && m->bytes == t->bytes && m->gen == gen;
     if (same_id && m->frame == s_frame) {
         return m->vt; /* ya se miró en este cuadro */
     }
-    uint64_t key = 0xC0FFEEull ^ (uint64_t)t->fmt << 40 ^ (uint64_t)t->w << 20 ^ t->h ^ (uint64_t)t->cube << 63 ^ (uint64_t)t->sgn << 62;
+    uint64_t key = 0xC0FFEEull ^ (uint64_t)t->fmt << 40 ^ (uint64_t)t->w << 20 ^ t->h ^ (uint64_t)t->cube << 63 ^ (uint64_t)t->sgn << 62 ^ (uint64_t)t->depth << 48;
     if (t->data && t->bytes) {
         key = hash64(t->data, t->bytes, key);
     }
@@ -400,6 +417,15 @@ static VkrTex *texture_for(const GpuTex *t)
                 t->decode(t->ctx, f, px + texels * f);
             }
             vt = vkr_tex_create_cube(V, key, t->w, px);
+        } else if (t->depth) { /* v0.20.15: 3D */
+            uint32_t *px = texels * t->depth <= (16u << 20) ? texbuf(texels * t->depth) : NULL;
+            if (!px) {
+                return NULL;
+            }
+            for (uint32_t z = 0; z < t->depth; z++) {
+                t->decode(t->ctx, (int)z, px + texels * z);
+            }
+            vt = vkr_tex_create_3d(V, key, t->w, t->h, t->depth, px, t->mip != 0);
         } else {
             uint32_t *px = texbuf(texels);
             if (!px) {
@@ -414,12 +440,13 @@ static VkrTex *texture_for(const GpuTex *t)
             vt = vkr_tex_create_ex(V, key, t->w, t->h, px, t->mip != 0);
         }
         g_st->uploads++;
-        g_st->upload_bytes += texels * 4 * (t->cube ? 6 : 1);
+        g_st->upload_bytes += texels * 4 * (t->cube ? 6 : t->depth ? t->depth : 1);
         gen = vkr_tex_gen(V);
     }
     m->addr = t->addr;
     m->fmt = t->fmt;
     m->sgn = t->sgn;
+    m->depth = t->depth;
     m->w = t->w;
     m->h = t->h;
     m->cube = t->cube;
@@ -510,6 +537,7 @@ static uint32_t make_indices(unsigned prim, uint32_t n, uint32_t *topo)
 static void fill_state(VkrDrawState *st, const GpuDraw *d)
 {
     memset(st, 0, sizeof *st);
+    s_self.t = NULL;
     st->depth_test = d->dtest && d->zfmt;
     /* v0.22.6: Halo 2 pide w-buffer y deja la z de la pantalla en el último
      * 0,05 % del rango: por z, las pasadas EQUAL y lo que está cerca de otra
@@ -595,6 +623,7 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
         st->tex[k] = vt;
         st->addr_u[k] = t->au ? t->au : 1;
         st->addr_v[k] = t->av ? t->av : 1;
+        st->addr_w[k] = t->aw ? t->aw : 1;
         st->border[k] = t->border;
         st->linear[k] = !t->bilinear ? 0 : (t->mip || t->cube) ? 1 : 2;
         if (t->linear && !t->cube) {
@@ -606,15 +635,23 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
             u->tex_scale[k][1] = 1.0f / (float)th;
         }
         u->tex_scale[k][2] = t->cube && vt ? ((vkr_tex_flags(vt) & VKR_TEX_CUBE) ? 2.0f : 1.0f) : 0.0f;
+        if (vt && (vkr_tex_flags(vt) & VKR_TEX_3D)) {
+            u->tex_scale[k][2] = 3.0f;
+            st->vol = 1;
+        }
         u->tex_scale[k][3] = (float)t->h;
     }
     u->stage_program = prog;
     /* v0.20.14: relieve y reflejos (xbox.frag, stage_fetch) */
     u->other_input = d->other_input;
+    if (!st->vol && d->tex[3].on && d->tex[3].mode == 0x12) {
+        st->vol = 2;
+    }
     for (int k = 1; k < 4; k++) {
         memcpy(u->bump_mat[k], d->bump[k], sizeof u->bump_mat[k]);
         u->bump_so[k][0] = d->bump[k][4];
         u->bump_so[k][1] = d->bump[k][5];
+        u->bump_so[k][2] = d->eye[k - 1];
     }
 }
 

@@ -30,3 +30,7 @@ los que genera su CMakeLists.txt (glslc sobre sus `shaders/`), sin programas
 de vértices de ningún juego: desde v0.21.0 `../vsh_spv.c` los hace en la consola
 sobre `shaders/xnx_vsh.vert` (`vsh_spv_tpl.h`, de `tools/gen_vsh_spv.py`), que
 sigue la salida de `xbox_vsh.vert` de h2nx. `../gpu_vk.c` es de XboxNX.
+
+`shaders/xbox.frag` es el de h2nx con dos variantes de XboxNX (v0.20.15): `VOL` (texturas 3D) y
+`EYE` (DOT_RFLCT_SPEC_CONST). `tools/gen_frag_spv.py` hace con él `xbox_frag_{vol,vol_sbump,eye}_spv.h`;
+los demás `xbox_frag_*` siguen siendo los de h2nx, sin cambios.

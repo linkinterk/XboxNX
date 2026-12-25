@@ -28,6 +28,7 @@ typedef struct GpuTex {
     unsigned mode;          /* modo del texture shader (1 2D, 3 cubo, 4 pass-through...) */
     uint32_t addr;          /* dirección física (para reconocer superficies) */
     uint32_t fmt, w, h;
+    uint32_t depth;         /* v0.20.15: capas de una textura 3D (0: no lo es); decode las da por face */
     bool cube, linear, bilinear;
     bool sgn;               /* v0.20.14: bytes con signo que otra etapa usa de desplazamiento (Vulkan: se suben + 128) */
     /* v0.18.85: ALPHAKILLEN (bit 2 del control 0): el píxel se descarta si
@@ -36,6 +37,7 @@ typedef struct GpuTex {
     /* v0.18.70: el filtro de lejos con mipmaps (0 no; 1 el nivel más cercano,
      * 2 mezclando niveles) y la anisotropía que pide el juego (1..4) */
     uint8_t mip, aniso;
+    unsigned aw;            /* el de la tercera coordenada (3D) */
     unsigned au, av;        /* modos de dirección (1 wrap, 2 mirror, 4 borde, otros clamp) */
     uint32_t border;        /* v0.22.5: el color de afuera con el modo 4 (0xAARRGGBB) */
     const uint8_t *data;    /* para el hash del contenido */
@@ -46,7 +48,7 @@ typedef struct GpuTex {
      * de lo que necesita (el dibujo puede correr en el hilo de la GPU, cuando
      * el estado de nv2a_sw ya es otro) */
     void (*decode)(const void *ctx, int face, uint32_t *out);
-    uint64_t ctx[14];
+    uint64_t ctx[16];
 } GpuTex;
 
 typedef struct GpuDraw {
@@ -88,6 +90,7 @@ typedef struct GpuDraw {
      * corrimiento de BUMPENVMAP */
     uint32_t other_input;
     float bump[4][6];
+    float eye[3];           /* v0.20.15: SET_EYE_VECTOR (DOT_RFLCT_SPEC_CONST) */
     /* 4c: el vertex shader en el GPU. Si vs_in no es NULL, verts no se usa:
      * vs_in son las entradas de cada vértice (nverts x 16 x 4 floats), vs_mask
      * las que usa el programa, vs_consts las 192 constantes, vs_key el hash

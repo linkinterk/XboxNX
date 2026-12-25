@@ -30,9 +30,16 @@ typedef struct { uint32_t m, v, base; } CapRec;
 
 static uint32_t clear_value, clear_h, clear_v, color_off, color_base, surf_pitch;
 
+static uint32_t surf_format;
 static void color_clear(uint32_t flags)
 {
     if (!(flags & 0xF0)) {
+        return;
+    }
+    if ((surf_format & 15) == 3) { /* como hw.c (v0.20.15) */
+        uint32_t lw = surf_format >> 16 & 255, lh = surf_format >> 24, c = clear_value;
+        uint32_t argb = 0xFF000000u | ((c >> 11 & 31) * 255 / 31) << 16 | ((c >> 5 & 63) * 255 / 63) << 8 | (c & 31) * 255 / 31;
+        gpu_clear_color(color_base + color_off, 4u << lw, 1 << lh, 0, 0, 1 << lw, 1 << lh, argb, 0x1Fu | lh << 8);
         return;
     }
     uint32_t mask = (flags & 0x10 ? 0x00FF0000u : 0) | (flags & 0x20 ? 0x0000FF00u : 0) |
@@ -187,6 +194,7 @@ int main(int argc, char **argv)
             continue;
         }
         switch (m) {
+        case 0x0208: surf_format = v; break;
         case 0x0194: color_base = rec[i].base; break;
         case 0x1D90: clear_value = v; break;
         case 0x1D98: clear_h = v; break;
@@ -194,7 +202,7 @@ int main(int argc, char **argv)
         case 0x0210: color_off = v; break;
         case 0x020C: surf_pitch = v; break;
         case 0x1D94:
-            if (gpu_enabled() && (v & 0xF0)) {
+            if (gpu_enabled() && (v & 0xF0) && (surf_format & 15) != 3) {
                 unsigned m4 = (v & 0x10 ? 4u : 0) | (v & 0x20 ? 2u : 0) | (v & 0x40 ? 1u : 0) | (v & 0x80 ? 8u : 0);
                 gpu_clear_color(color_base + color_off, surf_pitch & 0xFFFF, (int)((clear_v >> 16) + 1),
                                 (int)(clear_h & 0xFFFF), (int)(clear_v & 0xFFFF), (int)((clear_h >> 16) + 1),

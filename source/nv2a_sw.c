@@ -91,6 +91,7 @@ static uint32_t g_clip_min; /* v0.22.6: SET_CLIP_MIN (float) */
  * (SET_DOT_RGBMAPPING) y la matriz, la escala y el corrimiento de BUMPENVMAP
  * (0x1B28 + 0x40 por etapa). También fuera de S. */
 static uint32_t g_stage_in, g_dotmap, g_bump[4][6];
+static uint32_t g_eye[3]; /* v0.20.15: SET_EYE_VECTOR */
 static uint32_t g_mode_n[32], g_fmt_n[256]; /* para diagnostico.txt */
 const uint32_t *sw_tex_modes(void) { return g_mode_n; }
 const uint32_t *sw_tex_formats(void) { return g_fmt_n; }
@@ -508,7 +509,37 @@ typedef struct Tex {
     uint32_t bytes;      /* todo lo que ocupa (para la GPU: el hash del contenido) */
     const uint8_t *pal;  /* P8: la paleta (A8R8G8B8) */
     unsigned pal_n;
+    uint32_t depth;      /* v0.20.15: textura 3D: sus capas (0: no lo es) */
+    uint32_t slice;      /* y la que se lee */
+    unsigned aw;
 } Tex;
+
+/* v0.20.15: el bloque DXT (bx, by) de la capa puesta. En una textura 3D los
+ * bloques van de a grupos de hasta 4 capas: el mismo bloque de cada una,
+ * seguidos (como xemu, s3tc.c). Leída como plana salía hecha cuadritos (los
+ * brillos del bar de Conker). */
+static const uint8_t *dxt_block(const Tex *t, uint32_t bx, uint32_t by, unsigned bs)
+{
+    uint32_t bw = (t->w + 3) / 4, n = by * bw + bx;
+    if (t->depth) {
+        uint32_t g = t->slice & ~3u, sub = t->depth - g < 4 ? t->depth - g : 4;
+        n = g * bw * ((t->h + 3) / 4) + n * sub + (t->slice & 3);
+    }
+    return t->base + n * bs;
+}
+
+/* el texel (x, y) de la capa puesta de una textura 3D con swizzle: los bits
+ * de las tres coordenadas, intercalados */
+static uint32_t swz3(const Tex *t, uint32_t x, uint32_t y)
+{
+    uint32_t a = 0, bit = 1;
+    for (uint32_t i = 1; i < t->w || i < t->h || i < t->depth; i <<= 1) {
+        if (i < t->w) a |= x & i ? bit : 0, bit <<= 1;
+        if (i < t->h) a |= y & i ? bit : 0, bit <<= 1;
+        if (i < t->depth) a |= t->slice & i ? bit : 0, bit <<= 1;
+    }
+    return a;
+}
 
 /* Las tablas swizzle de cada etapa de textura: cada etapa las suyas (si se
  * compartían, una textura de otro tamaño en otra etapa liberaba las de la
@@ -663,6 +694,14 @@ static bool tex_setup(int s, Tex *t)
      * alineadas a 128 bytes */
     t->cube = (fmtw >> 2) & 1;
     t->face_bytes = 0;
+    t->depth = t->slice = 0;
+    if (((fmtw >> 4) & 0xF) == 3 && !t->linear && !t->cube) {
+        t->depth = 1u << ((fmtw >> 28) & 0xF);
+        if (t->depth > 512) {
+            return false;
+        }
+        bytes *= t->depth;
+    }
     if (t->cube && !t->linear) {
         unsigned levels = (fmtw >> 16) & 0xF;
         uint32_t fb = 0, w = t->w, h = t->h;
@@ -691,7 +730,8 @@ static bool tex_setup(int s, Tex *t)
         t->pal_n = 256u >> ((pv >> 2) & 3);
         t->pal = mem(((pv & 3) ? S.dma_b : S.dma_a) + (pv & ~0x3Fu), t->pal_n * 4);
     }
-    if (!t->linear && !dxt) {
+    t->xm = t->ym = NULL;
+    if (!t->linear && !dxt && !t->depth) {
         swz_tables(s, t->w, t->h, &t->xm, &t->ym);
         if (!t->xm || !t->ym) {
             return false;
@@ -699,6 +739,7 @@ static bool tex_setup(int s, Tex *t)
     }
     t->au = S.t_addr[s] & 0xF;
     t->av = (S.t_addr[s] >> 8) & 0xF;
+    t->aw = (S.t_addr[s] >> 16) & 0xF;
     t->bilinear = ((S.t_filter[s] >> 24) & 0xF) == 2;
     return true;
 }
@@ -710,9 +751,8 @@ static void rgb565(uint16_t p, float c[4])
 
 static void dxt_texel(const Tex *t, uint32_t x, uint32_t y, float c[4])
 {
-    uint32_t bw = (t->w + 3) / 4;
     unsigned bs = t->fmt == 0x0C ? 8 : 16;
-    const uint8_t *b = t->base + ((y / 4) * bw + x / 4) * bs;
+    const uint8_t *b = dxt_block(t, x / 4, y / 4, bs);
     const uint8_t *cb = t->fmt == 0x0C ? b : b + 8;
     uint16_t c0 = (uint16_t)(cb[0] | cb[1] << 8), c1 = (uint16_t)(cb[2] | cb[3] << 8);
     unsigned idx = (cb[4 + (y & 3)] >> (2 * (x & 3))) & 3;
@@ -790,7 +830,7 @@ static void texel(const Tex *t, uint32_t x, uint32_t y, float c[4])
         }
         p = t->base + y * t->pitch + x * bpp;
     } else {
-        p = t->base + (t->xm[x] | t->ym[y]) * bpp;
+        p = t->base + (t->depth ? swz3(t, x, y) : t->xm[x] | t->ym[y]) * bpp;
     }
     uint32_t v = bpp == 4 ? (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24)
                           : bpp == 2 ? (uint32_t)(p[0] | p[1] << 8) : p[0];
@@ -869,6 +909,33 @@ static int32_t addr_mode(int32_t i, uint32_t n, unsigned mode)
     }
     default: /* los clamp */
         return i < 0 ? 0 : i >= (int32_t)n ? (int32_t)n - 1 : i;
+    }
+}
+
+static void sample(const Tex *t, float u, float v, float c[4]);
+
+/* v0.20.15: una textura 3D: las dos capas vecinas, mezcladas */
+static void sample3(const Tex *t, float u, float v, float w, float c[4])
+{
+    if (!t->depth) {
+        sample(t, u, v, c);
+        return;
+    }
+    Tex q = *t;
+    w = isfinite(w) ? fmaxf(fminf(w, 1e5f), -1e5f) * t->depth : 0;
+    if (!t->bilinear) {
+        q.slice = (uint32_t)addr_mode((int32_t)floorf(w), t->depth, t->aw);
+        sample(&q, u, v, c);
+        return;
+    }
+    w -= 0.5f;
+    float fw = floorf(w), dw = w - fw, b[4];
+    q.slice = (uint32_t)addr_mode((int32_t)fw, t->depth, t->aw);
+    sample(&q, u, v, c);
+    q.slice = (uint32_t)addr_mode((int32_t)fw + 1, t->depth, t->aw);
+    sample(&q, u, v, b);
+    for (int i = 0; i < 4; i++) {
+        c[i] += (b[i] - c[i]) * dw;
     }
 }
 
@@ -1262,15 +1329,16 @@ static void stage_indirect(int s, const float tc[4][4], float R[16][4], float dt
         dot_vec(3, R[8 + stage_input(3)], v);
         const float n[3] = {dt[1], d, tc[3][0] * v[0] + tc[3][1] * v[1] + tc[3][2] * v[2]};
         cube_sample(t, n, o);
-    } else if (m == 0x0C && s == 3) { /* DOT_RFLCT_SPEC: el ojo, en la w de las coordenadas */
-        const float n[3] = {dt[1], dt[2], d}, e[3] = {tc[1][3], tc[2][3], tc[3][3]};
+    } else if ((m == 0x0C || m == 0x12) && s == 3) { /* DOT_RFLCT_SPEC: el ojo, en la w de las coordenadas; _CONST: SET_EYE_VECTOR */
+        const float n[3] = {dt[1], dt[2], d};
+        const float e[3] = {m == 0x12 ? f32(g_eye[0]) : tc[1][3], m == 0x12 ? f32(g_eye[1]) : tc[2][3], m == 0x12 ? f32(g_eye[2]) : tc[3][3]};
         float nn = n[0] * n[0] + n[1] * n[1] + n[2] * n[2], ne = n[0] * e[0] + n[1] * e[1] + n[2] * e[2], r[3];
         for (int i = 0; i < 3; i++) {
             r[i] = nn != 0 ? 2 * n[i] * ne / nn - e[i] : -e[i];
         }
         cube_sample(t, r, o);
-    } else if (m == 0x0D && s == 3) { /* DOT_STR_3D: aquí, su primera capa */
-        sample(t, dt[1], dt[2], o);
+    } else if (m == 0x0D && s == 3) { /* DOT_STR_3D */
+        sample3(t, dt[1], dt[2], d, o);
     } else if (m == 0x0E && s == 3) { /* DOT_STR_CUBE */
         const float n[3] = {dt[1], dt[2], d};
         cube_sample(t, n, o);
@@ -1343,12 +1411,11 @@ static void shade(const Target *t, int x, int y, const float l[3], const OutVert
             cube_sample(&g_tex[s], tc, R[8 + s]);
             continue;
         }
-        float u = tc[0], w = tc[1];
-        if (g_tex_mode[s] == 1 && tc[3] != 0 && tc[3] != 1) {
-            u /= tc[3];
-            w /= tc[3];
+        float q = tc[3] != 0 ? tc[3] : 1;
+        if (g_tex_mode[s] == 3) { /* como xbox.frag: un cubo sin cubo */
+            q = g_tex[s].depth ? q : 1;
         }
-        sample(&g_tex[s], u, w, R[8 + s]);
+        sample3(&g_tex[s], tc[0] / q, tc[1] / q, tc[2] / q, R[8 + s]);
     }
     for (unsigned m = g_akill; m; m &= m - 1) { /* v0.18.85: ALPHAKILLEN */
         if (R[8 + __builtin_ctz(m)][3] == 0) {
@@ -1634,10 +1701,11 @@ static bool target(Target *t)
      * pasa con swizzle (Halo 2: superficies de 64x64 que luego usa como
      * textura; antes esos dibujos se saltaban) */
     unsigned lw = (S.surf_format >> 16) & 0xFF, lh = (S.surf_format >> 24) & 0xFF;
-    bool swz = type == 2 && t->bpp == 4 && gpu_enabled() && lw >= 1 && lw <= 11 && lh <= 11;
+    /* v0.20.15: y las de 16 bits (con Vulkan): las sombras de Conker */
+    bool swz = type == 2 && (t->bpp == 4 || (t->bpp == 2 && gpu_vulkan())) && gpu_enabled() && lw >= 1 && lw <= 11 && lh <= 11;
     if (swz) {
         t->swz = true;
-        t->pitch = (1u << lw) * 4u;
+        t->pitch = (1u << lw) * t->bpp;
     }
     S.st.no_target_why = !t->bpp ? 1 : !t->pitch ? 2 : (type != 1 && !swz) ? 3 : !S.has_color ? 4 : 0;
     if (S.st.no_target_why) {
@@ -1739,7 +1807,7 @@ static void decode_dxt(const Tex *t, uint32_t *out)
     unsigned bs = t->fmt == 0x0C ? 8 : 16;
     for (uint32_t by = 0; by < bh; by++) {
         for (uint32_t bx = 0; bx < bw; bx++) {
-            const uint8_t *b = t->base + (by * bw + bx) * bs;
+            const uint8_t *b = dxt_block(t, bx, by, bs);
             const uint8_t *cb = t->fmt == 0x0C ? b : b + 8;
             uint16_t c0 = (uint16_t)(cb[0] | cb[1] << 8), c1 = (uint16_t)(cb[2] | cb[3] << 8);
             float a[4], bb[4], pal[4][4];
@@ -1822,6 +1890,9 @@ static void decode_dxt(const Tex *t, uint32_t *out)
  * cuentas que texel). false: no es una de estas. */
 static bool decode_fast(const Tex *t, uint32_t *out)
 {
+    if (t->depth) {
+        return false;
+    }
     static uint8_t l5[32], l6[64], l4[16];
     static bool init;
     if (!init) {
@@ -1897,6 +1968,9 @@ static void gpu_decode(const void *ctx, int face, uint32_t *out)
             memset(out, 0, (size_t)t.w * t.h * 4);
             return;
         }
+    }
+    if (t.depth) {
+        t.slice = (uint32_t)face;
     }
     t.base += (uint32_t)face * t.face_bytes;
     if (t.fmt == 0x0C || t.fmt == 0x0E || t.fmt == 0x0F) {
@@ -2210,6 +2284,9 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     d.swz = t->swz;
     d.swz_h = t->swz ? 1 << ((S.surf_format >> 24) & 0xFF) : 0;
     d.fmt = t->bpp == 4 ? t->fmt : 0;
+    if (t->swz && t->bpp == 2) {
+        d.fmt = 5, d.pitch *= 2; /* en la GPU, de 32 bits sin alfa */
+    }
     d.w = (int)(t->pitch / (t->bpp ? t->bpp : 4));
     d.h = t->y1;
     if (t->zeta) {
@@ -2222,6 +2299,9 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     d.blend = S.blend, d.dtest = S.dtest, d.dmask = S.dmask, d.cull = S.cull, d.atest = S.atest;
     d.sfac = S.sfac, d.dfac = S.dfac, d.beq = S.beq, d.bcolor = S.bcolor, d.dfunc = S.dfunc;
     d.cull_face = S.cull_face, d.front_face = S.front_face, d.cmask = S.cmask, d.afunc = S.afunc, d.aref = S.aref;
+    if (t->swz && t->bpp == 2) {
+        d.cmask &= 0x00FFFFFFu; /* no guarda la alfa: vale 1 */
+    }
     d.cctl = S.cctl, d.fcw0 = S.fcw0, d.fcw1 = S.fcw1, d.fog_color = S.fog_color;
     d.fc0 = S.fc0, d.fc1 = S.fc1;
     d.fog = S.fog_en != 0; /* el factor lo da oFog del vertex program */
@@ -2251,6 +2331,7 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     memcpy(d.factor0, S.factor0, sizeof(d.factor0));
     memcpy(d.factor1, S.factor1, sizeof(d.factor1));
     d.other_input = (g_stage_in & ~0xFFFu) | (g_dotmap & 0xFFFu);
+    d.eye[0] = f32(g_eye[0]), d.eye[1] = f32(g_eye[1]), d.eye[2] = f32(g_eye[2]);
     unsigned bump_from = 0, dot_from = 0; /* las etapas que otra lee como desplazamiento o como vector */
     for (int s = 1; s < 4; s++) {
         unsigned m = g_tex_mode[s];
@@ -2275,7 +2356,7 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         }
         const Tex *x = &g_tex[s];
         g->addr = (uint32_t)(x->base - S.ram);
-        g->fmt = x->fmt, g->w = x->w, g->h = x->h;
+        g->fmt = x->fmt, g->w = x->w, g->h = x->h, g->depth = x->depth, g->aw = x->aw;
         g->cube = x->cube && mode_cube(g->mode);
         g->linear = x->linear;
         g->bilinear = x->bilinear;
@@ -2733,6 +2814,7 @@ static void sw_method_(uint32_t m, uint32_t v)
     case 0x1E60: S.cctl = v; return;
     case 0x1E70: S.shader_prog = v; return;
     case 0x1E74: g_dotmap = v; return;
+    case 0x181C: case 0x1820: case 0x1824: g_eye[(m - 0x181C) / 4] = v; return;
     case 0x1E78: g_stage_in = v; return;
     case 0x1E94: S.xform_mode = v; return;
     case 0x1E9C: S.pload = v; S.pword = 0; return;

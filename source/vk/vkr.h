@@ -61,9 +61,11 @@ typedef struct {
     uint32_t write_mask;            /* bit0 R, bit1 G, bit2 B, bit3 A */
     uint32_t alpha_func;            /* 0 = alpha test off, else 0x200..0x207 */
     uint32_t alpha_ref;             /* 0..255 */
+    int      vol;                   /* XboxNX: 1 a volume texture (VOL), 2 DOT_RFLCT_SPEC_CONST (EYE) */
     int      sbump;                 /* h2nx: the bump-environment stages' input is signed bytes + 128 */
     VkrUniforms u;
     VkrTex  *tex[4];                /* NULL = white */
+    uint32_t addr_w[4];             /* XboxNX: volumes */
     uint32_t addr_u[4], addr_v[4];  /* 1 wrap 2 mirror 3 clamp 4 border 5 clamp-to-edge */
     uint32_t border[4];             /* h2nx: border mode's colour, 0xAARRGGBB (SET_TEXTURE_BORDER_COLOR) */
     int      linear[4];             /* 0 nearest, 1 linear; h2nx: 2 linear, never anisotropic */
@@ -131,6 +133,11 @@ int     vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, u
                           float scale, float zmax);
 void    vkr_offscreen_done(VkrContext *c);
 VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key);
+/* XboxNX: a copy of offscreen target key as it is now, when it is the one being
+ * drawn (a draw that reads its own target: Conker's shadow blur); else NULL. */
+VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key);
+/* XboxNX: a volume, w x h x d texels slice after slice, with its mip chain. */
+VkrTex *vkr_tex_create_3d(VkrContext *c, uint64_t key, uint32_t w, uint32_t h, uint32_t d, const uint32_t *px, int mips);
 int     vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h);
 /* h2nx: draw the current target with the depth buffer of the guest's zeta
  * address `key`, shared by every target of the same size drawn with it (0: the
@@ -139,6 +146,7 @@ int     vkr_use_zeta(VkrContext *c, uint32_t key);
 /* h2nx: a copy of the main target as it is now, to sample (NULL with MSAA). */
 VkrTex *vkr_main_tex(VkrContext *c);
 /* BC7 with mips (levels back to back, as in a DDS); NULL if not possible now. */
+#define VKR_TEX_3D 4u                    /* XboxNX: a volume */
 #define VKR_TEX_ALPHA2 1u
 #define VKR_TEX_CUBE 2u                  /* h2nx: a cube image (six layers, a cube view) */                /* alpha on the PS2 scale: x2 when sampled */
 VkrTex *vkr_tex_create_bc7(VkrContext *c, uint64_t key, uint32_t w, uint32_t h,

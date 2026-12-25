@@ -55,6 +55,9 @@ static int dyn_find(uint32_t hash)
 #include "present_frag_spv.h"
 #include "speedlines_frag_spv.h"
 #include "xbox_frag_sbump_spv.h"
+#include "xbox_frag_vol_spv.h"          /* XboxNX: shaders/xbox.frag with VOL */
+#include "xbox_frag_vol_sbump_spv.h"
+#include "xbox_frag_eye_spv.h"          /* with EYE */
 #include "xbox_frag_wdepth_sbump_spv.h"
 #include "xbox_vsh_open_spv.h"
 #ifdef _WIN32
@@ -284,6 +287,7 @@ struct VkrContext {
     int vc_on;                      /* RECOMP_VKR_VCACHE: vertex spans kept between frames */
     uint64_t vc_hits, vc_copies, vc_saved, vc_copied, vc_checked;   /* per report: spans, bytes */
     VkShaderModule fs_tags[2];                 /* fs, fs_wdepth with rider tags (TAGS) */
+    VkShaderModule fs_vol[3];                  /* XboxNX: with volume textures: plain, SBUMP; EYE */
     VkShaderModule fs_sbump[2];                /* h2nx: fs, fs_wdepth with signed bump textures (SBUMP) */
     VkShaderModule *fs_spec;                   /* h2nx: k_spec_frag's, one each (spec_frag_module) */
     int dual_src;                              /* dualSrcBlend enabled */
@@ -418,6 +422,8 @@ struct VkrContext {
     VkImageView main_own_depth_view;
     /* h2nx: a copy of the main target for draws that sample the frame being
      * built (vkr_main_tex) */
+    /* XboxNX: copies of offscreen targets (vkr_offscreen_self), one a size */
+    struct { VkImage img; VkDeviceMemory mem; VkImageView view; uint32_t w, h; struct VkrTex *tex; } ocopy[8];
     VkImage mcopy;
     VkDeviceMemory mcopy_mem;
     VkImageView mcopy_view;
@@ -1593,7 +1599,10 @@ static int make_layout(VkrContext *c)
     c->vs_vsh_open = shader(c, xbox_vsh_open_spv, xbox_vsh_open_spv_len);
     c->fs_sbump[0] = shader(c, xbox_frag_sbump_spv, xbox_frag_sbump_spv_len);
     c->fs_sbump[1] = shader(c, xbox_frag_wdepth_sbump_spv, xbox_frag_wdepth_sbump_spv_len);
-    if (!c->vs || !c->fs || !c->fs_wdepth || !c->vs_vsh || !c->vs_vsh_open || !c->fs_sbump[0] || !c->fs_sbump[1]) { fprintf(stderr, "[VKR] shader module failed\n"); return 0; }
+    c->fs_vol[0] = shader(c, xbox_frag_vol_spv, xbox_frag_vol_spv_len);
+    c->fs_vol[1] = shader(c, xbox_frag_vol_sbump_spv, xbox_frag_vol_sbump_spv_len);
+    c->fs_vol[2] = shader(c, xbox_frag_eye_spv, xbox_frag_eye_spv_len);
+    if (!c->fs_vol[0] || !c->fs_vol[1] || !c->fs_vol[2] || !c->vs || !c->fs || !c->fs_wdepth || !c->vs_vsh || !c->vs_vsh_open || !c->fs_sbump[0] || !c->fs_sbump[1]) { fprintf(stderr, "[VKR] shader module failed\n"); return 0; }
     if (c->dual_src) {
         c->fs_tags[0] = shader(c, xbox_frag_tags_spv, xbox_frag_tags_spv_len);
         c->fs_tags[1] = shader(c, xbox_frag_wdepth_tags_spv, xbox_frag_wdepth_tags_spv_len);
@@ -1846,6 +1855,8 @@ static void spec_words(const VkrContext *c, const VkrDrawState *st, uint32_t *w)
     w[35] = u->control; w[36] = u->stage_program; w[37] = u->rc_seen;
 }
 
+#define KEY_VOL (1u << 20)              /* XboxNX: key[7]: the VOL shader */
+#define KEY_EYE (1u << 21)              /* and the EYE one */
 static uint32_t pipe_hash(const uint32_t *key)
 {
     uint32_t h = 2166136261u, i;
@@ -1898,6 +1909,10 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
         stg[0].module = gpu_vsh >= 2 ? c->vs_prog[gpu_vsh - 2] : c->vs_vsh_open;
     if (key[7] & 64u)                   /* h2nx: a signed bump texture (get_pipeline) */
         stg[1].module = c->fs_sbump[w_buffer];
+    if (key[7] & KEY_VOL)               /* XboxNX */
+        stg[1].module = c->fs_vol[(key[7] & 64u) != 0];
+    if (key[7] & KEY_EYE)
+        stg[1].module = c->fs_vol[2];
     if (key[7] & 16u)
         stg[1].module = c->fs_tags[w_buffer];
     for (i = 0; i < VKR_SPEC_WORDS; i++) {
@@ -1908,7 +1923,7 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
     spi.mapEntryCount = VKR_SPEC_WORDS; spi.pMapEntries = sme;
     spi.dataSize = VKR_SPEC_WORDS * sizeof key[0]; spi.pData = key + 8;
     stg[1].pSpecializationInfo = &spi;
-    if (c->fs_spec && key[8] == 1u) {   /* h2nx: specialized at build time (gen_spec_frag.py) */
+    if (c->fs_spec && key[8] == 1u && !(key[7] & (KEY_VOL | KEY_EYE))) {   /* h2nx: specialized at build time (gen_spec_frag.py) */
         uint32_t m = (key[7] & 16u) ? 4u + (uint32_t)w_buffer : (key[7] & 64u) ? 2u + (uint32_t)w_buffer
                                                                                : (uint32_t)w_buffer;
         for (i = 0; i < (int)SPEC_FRAG_N; i++)
@@ -1937,7 +1952,7 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
     rs.depthBiasEnable = (key[7] & 4u) ? VK_TRUE : VK_FALSE;     /* h2nx: polygon offset */
     rs.frontFace = VK_FRONT_FACE_CLOCKWISE;
     rs.lineWidth = c->wide_lines ? (c->scale < c->max_line ? c->scale : c->max_line) : 1.0f;
-    ms.rasterizationSamples = (VkSampleCountFlagBits)(key[7] >> 8 ? key[7] >> 8 : 1);  /* MSAA (get_pipeline) */
+    ms.rasterizationSamples = (VkSampleCountFlagBits)(key[7] >> 8 & 255u ? key[7] >> 8 & 255u : 1);  /* MSAA (get_pipeline) */
     ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     cba.colorWriteMask = write_mask & 0xF;
     if (key[7] & 16u) {
@@ -2417,6 +2432,8 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
     spec_words(c, st, key + 8);
     if (st->sbump && key[8])            /* h2nx: the interpreting shader has no bump stages */
         key[7] |= 64u;
+    if (st->vol && key[8])
+        key[7] |= st->vol == 2 ? KEY_EYE : KEY_VOL;
     if (st->near_open && gpu_vsh)       /* h2nx: nothing cut at the near plane */
         key[7] |= 128u;
     if (st->zbias) {    /* H2VK_DECAL_INTERP (test): decals as while their pipeline compiles */
@@ -2468,28 +2485,28 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
         }
     }
     memset(key + 8, 0, VKR_SPEC_WORDS * sizeof key[0]);
-    key[7] &= ~64u;
+    key[7] &= ~(64u | KEY_VOL | KEY_EYE);
     e = pipe_entry(c, key);
     return e ? e->pipe : VK_NULL_HANDLE;
 }
 
-static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, int linear, uint32_t border)
+static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, uint32_t aw, int linear, uint32_t border)
 {
-    uint32_t key = (au & 7) | (av & 7) << 3 | (uint32_t)(linear != 0) << 6 | (uint32_t)(linear == 2) << 7;
+    uint32_t key = (aw & 7) << 8 | (au & 7) | (av & 7) << 3 | (uint32_t)(linear != 0) << 6 | (uint32_t)(linear == 2) << 7;
     VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     VkSamplerCustomBorderColorCreateInfoEXT cb = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
-    VkSamplerAddressMode m[2];
-    uint32_t a[2] = {au, av}, k;
+    VkSamplerAddressMode m[3];
+    uint32_t a[3] = {au, av, aw}, k;
     int i;
 
-    if (au != 4 && av != 4)
+    if (au != 4 && av != 4 && aw != 4)
         border = 0;                     /* only BORDER addressing reads it */
     for (i = 0; i < c->nsamplers; i++)
         if (c->samplers[i].key == key && c->samplers[i].border == border)
             return c->samplers[i].s;
     if (c->nsamplers == (int)(sizeof c->samplers / sizeof c->samplers[0]))
         return c->samplers[0].s;
-    for (k = 0; k < 2; k++)
+    for (k = 0; k < 3; k++)
         switch (a[k]) {
         case 2:  m[k] = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
         case 3: case 5: m[k] = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;
@@ -2505,7 +2522,7 @@ static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, int linear
         si.anisotropyEnable = VK_TRUE;
         si.maxAnisotropy = c->aniso;
     }
-    si.addressModeU = m[0]; si.addressModeV = m[1]; si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    si.addressModeU = m[0]; si.addressModeV = m[1]; si.addressModeW = m[2];
     /* h2nx: the border colour the title set (0xAARRGGBB): exactly with
      * VK_EXT_custom_border_color, else the nearest of Vulkan's three. */
     if (border == 0)
@@ -3319,6 +3336,7 @@ static void tex_evict_old(VkrContext *c, uint32_t age)
     tex_rehash(c);
 }
 
+static void zeta_release(VkrContext *c);
 void vkr_destroy(VkrContext *c)
 {
     if (!c) return;
@@ -3330,8 +3348,41 @@ void vkr_destroy(VkrContext *c)
         if (c->warm_join)
             pthread_join(c->warm_th, NULL);
     }
+    vkr_offscreen_done(c);              /* XboxNX: else free_target frees another target's images */
+    zeta_release(c);
     free_target(c);
     vkDeviceWaitIdle(c->dev);
+    for (int i = 0; i < c->nzeta; i++) {
+        vkDestroyImageView(c->dev, c->zeta[i].view, NULL);
+        vkDestroyImage(c->dev, c->zeta[i].img, NULL);
+        vkFreeMemory(c->dev, c->zeta[i].mem, NULL);
+    }
+    c->nzeta = 0;
+    /* XboxNX v0.20.15: the offscreen targets and the copies were left: GPU
+     * memory still mapped when the homebrew menu loaded next. */
+    for (int i = 0; i < c->noff; i++) {
+        vkDestroyImageView(c->dev, c->off[i].color_view, NULL);
+        vkDestroyImage(c->dev, c->off[i].color, NULL);
+        vkFreeMemory(c->dev, c->off[i].color_mem, NULL);
+        vkDestroyImageView(c->dev, c->off[i].depth_view, NULL);
+        vkDestroyImage(c->dev, c->off[i].depth, NULL);
+        vkFreeMemory(c->dev, c->off[i].depth_mem, NULL);
+        free(c->off[i].tex);
+    }
+    c->noff = 0;
+    for (int i = 0; i < 8; i++)
+        if (c->ocopy[i].tex) {
+            vkDestroyImageView(c->dev, c->ocopy[i].view, NULL);
+            vkDestroyImage(c->dev, c->ocopy[i].img, NULL);
+            vkFreeMemory(c->dev, c->ocopy[i].mem, NULL);
+            free(c->ocopy[i].tex);
+        }
+    if (c->mcopy) {
+        vkDestroyImageView(c->dev, c->mcopy_view, NULL);
+        vkDestroyImage(c->dev, c->mcopy, NULL);
+        vkFreeMemory(c->dev, c->mcopy_mem, NULL);
+    }
+    free(c->mcopy_tex);
     tex_free_all(c);
     tex_pool_free(c);
     if (c->pj_started) {
@@ -3379,6 +3430,8 @@ void vkr_destroy(VkrContext *c)
         if (c->fs_tags[i]) vkDestroyShaderModule(c->dev, c->fs_tags[i], NULL);
     for (int i = 0; i < 2; i++)
         if (c->fs_sbump[i]) vkDestroyShaderModule(c->dev, c->fs_sbump[i], NULL);
+    for (int i = 0; i < 3; i++)
+        if (c->fs_vol[i]) vkDestroyShaderModule(c->dev, c->fs_vol[i], NULL);
     if (c->fs_spec) {
         for (uint32_t i = 0; i < SPEC_FRAG_N; i++)
             if (c->fs_spec[i]) vkDestroyShaderModule(c->dev, c->fs_spec[i], NULL);
@@ -4368,7 +4421,8 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
         o->sw = (uint32_t)((float)w * sx + 0.5f); o->sh = (uint32_t)((float)h * sy + 0.5f);
         end_pass(c);
         if (!make_image(c, VK_FORMAT_B8G8R8A8_UNORM,
-                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                            | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,   /* XboxNX: vkr_offscreen_self */
                         VK_IMAGE_ASPECT_COLOR_BIT, &o->color, &o->color_mem, &o->color_view,
                         o->sw, o->sh)
             || !make_image(c, c->depth_fmt, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
@@ -4498,6 +4552,56 @@ VkrTex *vkr_main_tex(VkrContext *c)
     c->mcopy_ok = 1;
     c->mcopy_n++;
     return c->mcopy_tex;
+}
+
+/* XboxNX v0.20.15 (vkr.h). As vkr_main_tex, for the offscreen target in use. */
+VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key)
+{
+    struct VkrOff *o = c->cur_off >= 0 ? &c->off[c->cur_off] : NULL;
+    const VkPipelineStageFlags2 FS = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, TR = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                CO = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const VkAccessFlags2 RW = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    VkImageCopy r;
+    int i;
+    if (!o || o->key != key || !begin_cmd(c))
+        return NULL;
+    for (i = 0; i < 8 && c->ocopy[i].tex && (c->ocopy[i].w != o->sw || c->ocopy[i].h != o->sh); i++)
+        ;
+    if (i == 8)
+        return NULL;
+    end_pass(c);
+    if (!c->ocopy[i].tex) {
+        if (!make_image(c, VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT, &c->ocopy[i].img, &c->ocopy[i].mem, &c->ocopy[i].view, o->sw, o->sh))
+            return NULL;
+        if (!(c->ocopy[i].tex = (VkrTex *)calloc(1, sizeof *c->ocopy[i].tex)))
+            return NULL;
+        c->ocopy[i].w = o->sw; c->ocopy[i].h = o->sh;
+        c->ocopy[i].tex->img = c->ocopy[i].img; c->ocopy[i].tex->view = c->ocopy[i].view;
+        c->ocopy[i].tex->w = o->sw; c->ocopy[i].tex->h = o->sh;
+        c->ocopy[i].tex->key = 0x0FF5C2000000000ull | (uint32_t)i;
+        barrier(c, c->ocopy[i].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0, FS,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+    barrier(c, o->color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, CO, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, TR,
+            VK_ACCESS_2_TRANSFER_READ_BIT);
+    barrier(c, c->ocopy[i].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, FS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, TR,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    memset(&r, 0, sizeof r);
+    r.srcSubresource.aspectMask = r.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    r.srcSubresource.layerCount = r.dstSubresource.layerCount = 1;
+    r.extent.width = o->sw; r.extent.height = o->sh; r.extent.depth = 1;
+    vkCmdCopyImage(c->cmd, o->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c->ocopy[i].img,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    barrier(c, o->color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, TR, VK_ACCESS_2_TRANSFER_READ_BIT, CO, RW);
+    barrier(c, c->ocopy[i].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, TR, VK_ACCESS_2_TRANSFER_WRITE_BIT, FS,
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    return c->ocopy[i].tex;
 }
 
 /* 1 and its guest size if key is an offscreen target already. */
@@ -4890,6 +4994,83 @@ VkrTex *vkr_tex_create_cube(VkrContext *c, uint64_t key, uint32_t size, const ui
     return t;
 }
 
+/* XboxNX v0.20.15 (vkr.h). The mip levels are averaged here, not blitted. */
+VkrTex *vkr_tex_create_3d(VkrContext *c, uint64_t key, uint32_t w, uint32_t h, uint32_t d, const uint32_t *px, int mips)
+{
+    VkrTex *t = (VkrTex *)calloc(1, sizeof *t);
+    VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    VkBufferImageCopy cp[13];
+    uint32_t off = (c->buf_used + 15) & ~15u, levels = 1, l, m = w > h ? w : h, W = w, H = h, D = d;
+    size_t bytes = (size_t)w * h * d * 4, at = 0;
+    if (d > m) m = d;
+    if (mips)
+        for (; m > 1 && levels < 13; m >>= 1) {
+            levels++;
+            W = W > 1 ? W / 2 : 1; H = H > 1 ? H / 2 : 1; D = D > 1 ? D / 2 : 1;
+            bytes += (size_t)W * H * D * 4;
+        }
+    if (!t || !w || !h || !d || off + bytes > VKR_BUF_BYTES) { free(t); return NULL; }
+    ii.imageType = VK_IMAGE_TYPE_3D; ii.format = VK_FORMAT_B8G8R8A8_UNORM;
+    ii.extent.width = w; ii.extent.height = h; ii.extent.depth = d;
+    ii.mipLevels = levels; ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT;
+    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (vkCreateImage(c->dev, &ii, NULL, &t->img) != VK_SUCCESS) { free(t); return NULL; }
+    if (!tex_mem_alloc(c, t)) { vkDestroyImage(c->dev, t->img, NULL); free(t); return NULL; }
+    vi.image = t->img; vi.viewType = VK_IMAGE_VIEW_TYPE_3D; vi.format = ii.format;
+    vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    vi.subresourceRange.levelCount = levels; vi.subresourceRange.layerCount = 1;
+    if (vkCreateImageView(c->dev, &vi, NULL, &t->view) != VK_SUCCESS) {
+        tex_mem_free(c, t, 1); vkDestroyImage(c->dev, t->img, NULL); free(t); return NULL;
+    }
+    t->key = key; t->w = w; t->h = h; t->flags = VKR_TEX_3D;
+    if (!begin_cmd(c)) return NULL;
+    /* in the heap first: the buffer the GPU reads is slow to read back */
+    uint32_t *tmp = (uint32_t *)malloc(bytes);
+    if (!tmp) { tex_mem_free(c, t, 1); vkDestroyImageView(c->dev, t->view, NULL); vkDestroyImage(c->dev, t->img, NULL); free(t); return NULL; }
+    memcpy(tmp, px, (size_t)w * h * d * 4);
+    memset(cp, 0, sizeof cp);
+    for (l = 0, W = w, H = h, D = d; l < levels; l++) {
+        cp[l].bufferOffset = off + at * 4;
+        cp[l].imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        cp[l].imageSubresource.mipLevel = l; cp[l].imageSubresource.layerCount = 1;
+        cp[l].imageExtent.width = W; cp[l].imageExtent.height = H; cp[l].imageExtent.depth = D;
+        if (l + 1 < levels) {
+            const uint32_t *s = tmp + at;
+            uint32_t *o = tmp + at + (size_t)W * H * D, nw = W > 1 ? W / 2 : 1, nh = H > 1 ? H / 2 : 1, nd = D > 1 ? D / 2 : 1;
+            for (uint32_t z = 0; z < nd; z++) for (uint32_t y = 0; y < nh; y++) for (uint32_t x = 0; x < nw; x++) {
+                uint32_t rb = 0, ag = 0;
+                for (int k = 0; k < 8; k++) {
+                    uint32_t sx = W > 1 ? x * 2 + (k & 1) : 0, sy = H > 1 ? y * 2 + (k >> 1 & 1) : 0, sz = D > 1 ? z * 2 + (k >> 2) : 0;
+                    uint32_t v = s[((size_t)sz * H + sy) * W + sx];
+                    rb += v & 0x00FF00FFu; ag += v >> 8 & 0x00FF00FFu;
+                }
+                *o++ = ((rb + 0x00040004u) >> 3 & 0x00FF00FFu) | ((ag + 0x00040004u) >> 3 & 0x00FF00FFu) << 8;
+            }
+            at += (size_t)W * H * D; W = nw; H = nh; D = nd;
+        }
+    }
+    VkCommandBuffer um = upload_begin(c);
+    memcpy(c->buf_map + off, tmp, bytes);
+    free(tmp);
+    c->up_tex += off + (uint32_t)bytes - c->buf_used;
+    c->buf_used = off + (uint32_t)bytes;
+    barrier_mips_layers(c, t->img, 0, levels, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdCopyBufferToImage(c->cmd, c->buf, t->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, cp);
+    barrier_mips_layers(c, t->img, 0, levels, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                        VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    upload_end(c, um);
+    t->last_use = c->flip_serial;
+    c->tex_bytes += (uint32_t)bytes;
+    t->bytes = (uint32_t)bytes;
+    tex_index_add(c, t);
+    return t;
+}
+
 /* The fallbacks a draw binds where a stage has nothing of that kind. */
 static int ensure_white(VkrContext *c)
 {
@@ -5225,11 +5406,13 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
         int is_cube = (t->flags & VKR_TEX_CUBE) != 0;
         /* h2nx: a cube map goes to the stage's cube binding (texc), the
          * white 2D texture to its 2D one, and the other way round */
-        di[k].sampler = get_sampler(c, st->addr_u[k], st->addr_v[k], st->linear[k], st->border[k]);
-        di[k].imageView = is_cube ? c->white->view : t->view;
+        di[k].sampler = get_sampler(c, st->addr_u[k], st->addr_v[k], 0, st->linear[k], st->border[k]);
+        int is_vol = (t->flags & VKR_TEX_3D) != 0;
+        di[k].imageView = is_cube || is_vol ? c->white->view : t->view;
         di[k].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        dc[k].sampler = get_sampler(c, 3, 3, st->linear[k], 0);   /* clamped: a cube's edges are seamless */
-        dc[k].imageView = is_cube ? t->view : c->white_cube->view;
+        dc[k].sampler = is_vol ? get_sampler(c, st->addr_u[k], st->addr_v[k], st->addr_w[k], st->linear[k], st->border[k])
+                               : get_sampler(c, 3, 3, 0, st->linear[k], 0);   /* clamped: a cube's edges are seamless */
+        dc[k].imageView = is_cube || is_vol ? t->view : c->white_cube->view;
         dc[k].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         if (di[k].sampler != b->di[k].sampler || di[k].imageView != b->di[k].imageView
             || dc[k].sampler != b->dc[k].sampler || dc[k].imageView != b->dc[k].imageView)

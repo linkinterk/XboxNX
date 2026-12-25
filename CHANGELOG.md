@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.15
+
+- **Texturas 3D** (con Vulkan): el juego las guarda con los bloques de cuatro capas intercalados, y XboxNX las leía como planas: salían hechas cuadritos. Ahora se leen con todas sus capas, también en DXT, y se mezclan como en el Xbox. En Conker, el agua del fondo; es la causa más probable de los colores de arcoíris que quedaban en el bar.
+- **Sombras de los personajes en Conker**: el juego las dibuja aparte, en superficies de 16 bits con swizzle, y las suaviza leyendo la misma superficie que dibuja. XboxNX se saltaba esos dibujos.
+- Reflejos con el ojo fijo (DOT_RFLCT_SPEC_CONST) y texturas 3D por vector (DOT_STR_3D).
+
 ## 0.20.14
 
 - **Relieve y reflejos** (con Vulkan): los cascos y las botellas de Conker salían con colores de arcoíris. El juego los pinta con etapas de textura que leen a otra etapa, y XboxNX no guardaba cómo se conectan ni las matrices del relieve, y usaba el mapa de reflejos como una imagen plana. Ahora funcionan los reflejos con brillo y difusos, el desplazamiento por relieve y las lecturas encadenadas. Se comprueban contra un cálculo aparte.

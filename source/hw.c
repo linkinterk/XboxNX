@@ -609,6 +609,19 @@ static void clear_color(Kernel *k, uint32_t flags)
     /* v0.18.65: con swizzle, solo en la GPU (la superficie es una textura normal) */
     unsigned lw = (g_hw.surf_format >> 16) & 0xFF, lh = (g_hw.surf_format >> 24) & 0xFF;
     bool swz = type == 2 && bpp == 4 && gpu_enabled() && lw >= 1 && lw <= 11 && lh <= 11;
+    /* v0.20.15: las de 16 bits que se dibujan con swizzle (las sombras de
+     * Conker). El juego las borra como lineales, enteras: el tamaño va igual en
+     * el formato. En la GPU son de 32 bits, con la alfa en 1. */
+    if (bpp == 2 && fmt == 3 && gpu_enabled() && gpu_vulkan() && lw >= 1 && lw <= 11 && lh >= 1 && lh <= 11 &&
+        (type == 2 || (type == 1 && pitch == 2u << lw))) {
+        uint32_t c = g_hw.clear_value, pw = 1u << lw, ph = 1u << lh;
+        uint32_t argb = 0xFF000000u | ((c >> 11 & 31) * 255 / 31) << 16 | ((c >> 5 & 63) * 255 / 63) << 8 | (c & 31) * 255 / 31;
+        uint32_t cx = (g_hw.clear_h >> 16) + 1, cy = (g_hw.clear_v >> 16) + 1;
+        unsigned m = (flags & 0x10 ? 4u : 0) | (flags & 0x20 ? 2u : 0) | (flags & 0x40 ? 1u : 0);
+        gpu_clear_color(dma_base(g_hw.color_inst) + g_hw.color_offset, pw * 4, (int)ph, (int)(g_hw.clear_h & 0xFFFF),
+                        (int)(g_hw.clear_v & 0xFFFF), (int)(cx < pw ? cx : pw), (int)(cy < ph ? cy : ph), argb,
+                        m | (m ? 8u : 0) | 0x10u | lh << 8);
+    }
     if (type != 1 && !swz) {
         return;
     }
