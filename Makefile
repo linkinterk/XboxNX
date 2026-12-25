@@ -40,7 +40,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	XboxNX
 APP_TITLE	:=	XboxNX
 APP_AUTHOR	:=	Jairo (basado en hakuX)
-APP_VERSION	:=	0.20.15
+APP_VERSION	:=	0.20.16
 BUILD		:=	build
 SOURCES		:=	source source/apu source/apu/vp source/apu/dsp source/vsh source/usb
 DATA		:=	data
@@ -63,7 +63,9 @@ ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
 		-Wl,--wrap=abort,--wrap=__assert_func,--wrap=diagAbortWithResult
 
-LIBS	:= -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lm
+# v0.20.16: libcurl para el actualizador (HTTPS)
+CURL	:= $(shell $(PORTLIBS)/bin/curl-config --static-libs 2>/dev/null || echo -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz)
+LIBS	:= $(CURL) -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -75,7 +77,7 @@ LIBDIRS	:= $(PORTLIBS) $(LIBNX)
 # mismo que usa h2nx) se enlaza su mesa: OpenGL más nuevo (26.x) y Vulkan
 ifneq ($(strip $(NVK_SDK)),)
 LIBDIRS	:= $(NVK_SDK) $(PORTLIBS) $(LIBNX)
-LIBS	:= -Wl,--start-group -lEGL -lglapi -lvulkan -lexpat -lzstd -lz -Wl,--end-group -lstdc++ -lnx -lm
+LIBS	:= -Wl,--start-group -lEGL -lglapi -lvulkan -lexpat -lzstd -lz $(CURL) -Wl,--end-group -lstdc++ -lnx -lm
 CFLAGS	+= -DXBOXNX_VULKAN
 endif
 

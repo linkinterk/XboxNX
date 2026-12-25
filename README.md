@@ -36,6 +36,10 @@ Hace falta una Switch con Atmosphère y el Homebrew Menu.
 
 `XboxNX.nro` es la versión solo con OpenGL, por si la de Vulkan falla.
 
+### Actualizar o volver a otra versión
+
+En la biblioteca pulsa **−** (o toca el botón de arriba): salen las versiones publicadas aquí, y si hay una nueva el botón se pone verde. Elige una, **A** y otra vez **A** para confirmar; después sal con **+** y vuelve a abrir XboxNX. Hace falta Internet en la consola. La versión que tenías queda al lado, con `.anterior` al final del nombre. Las de antes de la 0.20.16 no traen esta pantalla: para volver desde una de esas, copia el `.nro` a mano.
+
 ## Controles
 
 | Xbox | Switch |

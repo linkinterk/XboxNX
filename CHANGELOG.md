@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.16
+
+- **Versiones y actualización desde la Switch**: en la biblioteca, − (o tocar el botón de arriba) muestra las versiones publicadas en GitHub y avisa si hay una nueva. A dos veces la baja y la pone en el lugar del `.nro`; sirve igual para volver a una anterior. Solo se instala si coincide con el tamaño y la firma SHA-256 que da GitHub, y la que tenías queda al lado como `.anterior`. Para que no busque sola al abrir: crear `sin_buscar_version.txt`.
+- **Texturas con signo** (con Vulkan): los mapas de relieve guardan números de −1 a 1. XboxNX solo lo respetaba al desplazar otra textura; usados directo en los combinadores o en un producto punto, un −0.01 se leía 0.99 y el material salía blanco y de colores de arcoíris.
+- `diagnostico.txt` lleva la lista de materiales que usa el juego: cómo mezcla las texturas, sin la RAM ni las texturas.
+
 ## 0.20.15
 
 - **Texturas 3D** (con Vulkan): el juego las guarda con los bloques de cuatro capas intercalados, y XboxNX las leía como planas: salían hechas cuadritos. Ahora se leen con todas sus capas, también en DXT, y se mezclan como en el Xbox. En Conker, el agua del fondo; es la causa más probable de los colores de arcoíris que quedaban en el bar.

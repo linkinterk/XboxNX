@@ -14,6 +14,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* La base física de un objeto DMA por su handle (0 si no existe). */
 typedef uint32_t (*SwDmaFn)(uint32_t handle);
@@ -56,6 +57,8 @@ const SwStats *sw_stats(void);
 /* v0.20.14: cuántas veces se usó cada modo del texture shader (32) y cada formato de textura (256). */
 const uint32_t *sw_tex_modes(void);
 const uint32_t *sw_tex_formats(void);
+void sw_materials_track(bool on);  /* v0.20.16 */
+void sw_materials_write(FILE *f);
 /* El estado de Kelvin, para la captura de un cuadro (tools/replay.c). */
 #include <stddef.h>
 size_t sw_state_size(void);

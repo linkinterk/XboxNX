@@ -35,6 +35,7 @@ void diag_start(const char *path, const char *version, const Game *g, const Load
     uint32_t tid = g && g->xbe_rc == XBE_OK ? g->xbe.title_id : 0;
     D.on = tid != 0x4D530064; /* Halo 2 ya se conoce: nada que cueste tiempo */
     hw_count_methods(D.on);
+    sw_materials_track(D.on); /* v0.20.16 */
     if (!D.on) {
         return;
     }
@@ -146,7 +147,9 @@ void diag_full(const Runner *r, const char *why)
             fprintf(f, " %02X×%u", i, (unsigned)sw_tex_formats()[i]);
         }
     }
-    fprintf(f, "\nregistros tocados:");
+    fprintf(f, "\n");
+    sw_materials_write(f);
+    fprintf(f, "registros tocados:");
     for (unsigned i = 0; i < HW_RECENT; i++) {
         if (h->recent[i].count) {
             fprintf(f, " %08X%s%08X×%u", (unsigned)h->recent[i].addr, h->recent[i].write ? "=" : ":", (unsigned)h->recent[i].value,

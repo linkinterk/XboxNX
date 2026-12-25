@@ -28,7 +28,7 @@ typedef struct UiCard {
     char error[128];
 } UiCard;
 
-typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES } UiScreen;
+typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS } UiScreen;
 
 /* v0.20.0: el menú encima del juego (main.c llena las filas). */
 #define UI_MENU_TABS 6
@@ -76,6 +76,8 @@ typedef struct UiState {
     UiMenuRow menu_rows[UI_MENU_ROWS];
     char menu_note[120];
     char toast[160];         /* un aviso en el registro (el volcado) */
+    int ver_sel, ver_first;  /* v0.20.16: la pantalla de versiones */
+    bool ver_ask;            /* A otra vez para confirmar */
     char last_crash[240];    /* el cierre de la vez anterior (cierre.txt) */
     /* pruebas */
     const ProbeResult *probe;
@@ -98,6 +100,10 @@ void ui_resumen_exit(Runner *r); /* al salir: las instrucciones lentas, a resume
 int ui_detail_rows(void);
 /* Filas visibles de la lista de importaciones de la etapa 2a. */
 int ui_memory_rows(void);
+/* v0.20.16: filas visibles de la lista de versiones, y la que se tocó (-1: ninguna). */
+int ui_versions_rows(void);
+int ui_version_at(const UiState *s, int x, int y);
+bool ui_update_at(const UiState *s, int x, int y); /* biblioteca: el botón de actualizar */
 /* Filas visibles del registro de llamadas de la etapa 2c. */
 int ui_run_rows(void);
 /* La tabla de etapas: cuántas hay y cuántas filas se ven. */

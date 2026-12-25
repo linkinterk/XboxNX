@@ -10,6 +10,8 @@
 #include "../source/gfx.h"
 #include "../source/ui.h"
 #include "../source/hw.h"
+#include "../source/actualizar.h"
+#include <unistd.h>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -108,6 +110,18 @@ int main(int argc, char **argv)
     ui_draw(&s);
     save(argv[3], "1_cargando");
 
+    if (getenv("ACTUALIZAR")) { /* v0.20.16: con la lista de verdad, de Internet */
+        act_init("/tmp/nada.nro", "XboxNX_vulkan.nro", "0.20.14");
+        s.version = "0.20.14";
+        act_buscar();
+        while (act_estado() == ACT_BUSCANDO) usleep(20000);
+        s.screen = UI_VERSIONS;
+        ui_draw(&s);
+        save(argv[3], "20_versiones");
+        s.ver_sel = 3, s.ver_ask = true;
+        ui_draw(&s);
+        save(argv[3], "21_versiones_pregunta");
+    }
     s.screen = UI_LIBRARY;
     s.ncards = 5;
     s.sel = 0;

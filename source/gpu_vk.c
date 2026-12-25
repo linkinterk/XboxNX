@@ -320,7 +320,8 @@ static uint64_t hash64(const uint8_t *p, size_t n, uint64_t h)
 
 typedef struct {
     uint32_t addr, fmt, w, h, bytes, frame, gen;
-    bool cube, sgn;
+    bool cube;
+    uint8_t sgn;
     uint32_t depth;
     uint64_t key;
     VkrTex *vt;
@@ -346,6 +347,15 @@ static struct {
     uint32_t pa;
     VkrTex *t;
 } s_self;
+
+/* Los componentes con signo, + 128: así el filtro mezcla números (h2nx, SBUMP). */
+static void sgn_offset(uint32_t *px, size_t n, unsigned m)
+{
+    uint32_t x = (m & 1 ? 0x800000u : 0) | (m & 2 ? 0x8000u : 0) | (m & 4 ? 0x80u : 0) | (m & 8 ? 0x80000000u : 0);
+    for (size_t i = 0; x && i < n; i++) {
+        px[i] ^= x;
+    }
+}
 
 static VkrTex *texture_for(const GpuTex *t)
 {
@@ -393,7 +403,7 @@ static VkrTex *texture_for(const GpuTex *t)
     if (same_id && m->frame == s_frame) {
         return m->vt; /* ya se miró en este cuadro */
     }
-    uint64_t key = 0xC0FFEEull ^ (uint64_t)t->fmt << 40 ^ (uint64_t)t->w << 20 ^ t->h ^ (uint64_t)t->cube << 63 ^ (uint64_t)t->sgn << 62 ^ (uint64_t)t->depth << 48;
+    uint64_t key = 0xC0FFEEull ^ (uint64_t)t->fmt << 40 ^ (uint64_t)t->w << 20 ^ t->h ^ (uint64_t)t->cube << 63 ^ (uint64_t)t->sgn << 58 ^ (uint64_t)t->depth << 48;
     if (t->data && t->bytes) {
         key = hash64(t->data, t->bytes, key);
     }
@@ -416,6 +426,7 @@ static VkrTex *texture_for(const GpuTex *t)
             for (int f = 0; f < 6; f++) {
                 t->decode(t->ctx, f, px + texels * f);
             }
+            sgn_offset(px, texels * 6, t->sgn);
             vt = vkr_tex_create_cube(V, key, t->w, px);
         } else if (t->depth) { /* v0.20.15: 3D */
             uint32_t *px = texels * t->depth <= (16u << 20) ? texbuf(texels * t->depth) : NULL;
@@ -425,6 +436,7 @@ static VkrTex *texture_for(const GpuTex *t)
             for (uint32_t z = 0; z < t->depth; z++) {
                 t->decode(t->ctx, (int)z, px + texels * z);
             }
+            sgn_offset(px, texels * t->depth, t->sgn);
             vt = vkr_tex_create_3d(V, key, t->w, t->h, t->depth, px, t->mip != 0);
         } else {
             uint32_t *px = texbuf(texels);
@@ -432,11 +444,7 @@ static VkrTex *texture_for(const GpuTex *t)
                 return NULL;
             }
             t->decode(t->ctx, 0, px);
-            if (t->sgn) { /* + 128, para que el filtro mezcle números (h2nx, SBUMP) */
-                for (size_t i = 0; i < texels; i++) {
-                    px[i] ^= 0x80808080u;
-                }
-            }
+            sgn_offset(px, texels, t->sgn);
             vt = vkr_tex_create_ex(V, key, t->w, t->h, px, t->mip != 0);
         }
         g_st->uploads++;
@@ -618,7 +626,11 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
         if (t->mode == 4 || t->mode == 5 || t->mode == 0x0A || t->mode == 0x11) {
             continue; /* sin textura: pasa las coordenadas, o un producto punto para la que sigue */
         }
-        st->sbump |= t->sgn;
+        if (d->sgn_val) {
+            u->tex_sgn |= (uint32_t)t->sgn << (4 * k);
+        } else {
+            st->sbump |= t->sgn != 0;
+        }
         VkrTex *vt = texture_for(t);
         st->tex[k] = vt;
         st->addr_u[k] = t->au ? t->au : 1;
@@ -644,7 +656,7 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
     u->stage_program = prog;
     /* v0.20.14: relieve y reflejos (xbox.frag, stage_fetch) */
     u->other_input = d->other_input;
-    if (!st->vol && d->tex[3].on && d->tex[3].mode == 0x12) {
+    if (!st->vol && (d->sgn_val || (d->tex[3].on && d->tex[3].mode == 0x12))) {
         st->vol = 2;
     }
     for (int k = 1; k < 4; k++) {

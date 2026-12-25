@@ -33,13 +33,14 @@
 #include "vkprobe.h"
 #include "hw.h"
 #include "ui.h"
+#include "actualizar.h"
 #include "usb/usb.h"
 #include "prof.h"
 #include "workers.h"
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.15"
+#define APP_VER   "0.20.16"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -392,6 +393,7 @@ static bool relaunch_apply(void)
 #define HDD_ROOT "sdmc:/switch/XboxNX/hdd"
 static void load_into_memory(void)
 {
+    act_parar(); /* v0.20.16: con el juego, sin descargas */
     g_ui.screen = UI_LOADING;
     g_ui.load_total = 0;
     g_ui.load_name = "Cargando en la memoria del Xbox...";
@@ -1202,7 +1204,7 @@ static void menu_build(int act)
         MENU_VAL(r, "%s", kernel_region_name(g_region));
         MENU_VAL(menu_add("EEPROM", false, false), "%s", kernel_eeprom_info());
         MENU_VAL(menu_add("Gráficos", false, false), "%s", gpu_info());
-        MENU_VAL(menu_add("Versión", false, false), "%s", APP_VER);
+        MENU_VAL(menu_add("Versión", false, false), act_nueva() ? "%s (hay %s: − en la biblioteca)" : "%s", APP_VER, act_nueva());
         { /* v0.22.0: el cuadro para repetirlo en la PC, sin el volcado entero */
             int cs = hw_capture_state();
             bool puede = g_run.state == RUN_ACTIVE && cs != 1 && cs != 2;
@@ -1274,8 +1276,6 @@ static void menu_input(u64 k, int tx, int ty)
 
 int main(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
 
     /* 4c: OpenGL en la ventana; si no se puede, el framebuffer de siempre
      * y el dibujo por software. Si el intento anterior cerró la app a medias
@@ -1417,6 +1417,20 @@ int main(int argc, char **argv)
     }
     cierre_anterior(); /* después de cierre.txt: si hubo, ese manda */
     bool dirty = true;
+    { /* v0.20.16: ¿hay una versión nueva en GitHub? En otro hilo; sin Internet, nada */
+        struct stat sn;
+        size_t al = argc > 0 && argv[0] ? strlen(argv[0]) : 0;
+        bool propia = al > 9 && !strncmp(argv[0], "sdmc:/", 6) && !strcmp(argv[0] + al - 4, ".nro") && stat(argv[0], &sn) == 0;
+#ifdef XBOXNX_VULKAN
+        const char *asset = "XboxNX_vulkan.nro";
+#else
+        const char *asset = "XboxNX.nro";
+#endif
+        act_init(propia ? argv[0] : "sdmc:/switch/XboxNX/XboxNX_vulkan.nro", asset, APP_VER);
+        if (stat("sdmc:/switch/XboxNX/sin_buscar_version.txt", &sn) != 0) {
+            act_buscar();
+        }
+    }
 
     while (appletMainLoop()) {
         clocks_hold(); /* v0.22.9 */
@@ -1436,6 +1450,12 @@ int main(int argc, char **argv)
                 ty = (int)ts.touches[0].y;
             }
             prev_touches = ts.count;
+        }
+
+        static unsigned act_seen; /* v0.20.16: la búsqueda o la descarga avanzó */
+        if (act_seen != act_cambios() && (g_ui.screen == UI_LIBRARY || g_ui.screen == UI_VERSIONS)) {
+            act_seen = act_cambios();
+            dirty = true;
         }
 
         switch (g_ui.screen) {
@@ -1486,9 +1506,13 @@ int main(int argc, char **argv)
                 console_apply();
                 ajustes_guardar();
                 dirty = true;
-            } else if (k & HidNpadButton_Minus) {
-                g_ui.stage_back = UI_LIBRARY;
-                g_ui.screen = UI_STAGES;
+            } else if ((k & HidNpadButton_Minus) || (tx >= 0 && ui_update_at(&g_ui, tx, ty))) { /* v0.20.16 */
+                g_ui.ver_sel = g_ui.ver_first = 0;
+                g_ui.ver_ask = false;
+                g_ui.screen = UI_VERSIONS;
+                if (!act_cuantas()) {
+                    act_buscar();
+                }
                 dirty = true;
             } else if (k & HidNpadButton_X) {
                 if (!g_probe_done) {
@@ -1794,7 +1818,57 @@ int main(int argc, char **argv)
             }
             break;
         }
+        case UI_VERSIONS: {
+            int n = act_cuantas(), rows = ui_versions_rows(), hit = tx >= 0 ? ui_version_at(&g_ui, tx, ty) : -1, sel = g_ui.ver_sel;
+            bool baja = act_estado() == ACT_BAJANDO, ok = (k & HidNpadButton_A) != 0;
+            if (hit >= 0) {
+                ok = hit == sel; /* el primer toque elige */
+                sel = hit;
+            }
+            if ((k & HidNpadButton_AnyDown) && sel + 1 < n) {
+                sel++;
+            }
+            if ((k & HidNpadButton_AnyUp) && sel > 0) {
+                sel--;
+            }
+            if (sel != g_ui.ver_sel && !baja) {
+                g_ui.ver_sel = sel;
+                g_ui.ver_ask = ok = false;
+            }
+            g_ui.ver_first = g_ui.ver_sel < g_ui.ver_first ? g_ui.ver_sel :
+                             g_ui.ver_sel >= g_ui.ver_first + rows ? g_ui.ver_sel - rows + 1 : g_ui.ver_first;
+            if (ok && !baja && n) {
+                if (g_ui.ver_ask) {
+                    g_ui.ver_ask = false;
+                    act_instalar(g_ui.ver_sel);
+                } else {
+                    g_ui.ver_ask = true;
+                }
+            } else if ((k & HidNpadButton_Y) && !baja) {
+                g_ui.ver_sel = g_ui.ver_first = 0;
+                g_ui.ver_ask = false;
+                act_buscar();
+            } else if (k & HidNpadButton_B) {
+                if (baja) {
+                    act_parar();
+                } else if (g_ui.ver_ask) {
+                    g_ui.ver_ask = false;
+                } else {
+                    g_ui.screen = UI_LIBRARY;
+                }
+            }
+            if (k || tx >= 0) {
+                dirty = true;
+            }
+            break;
+        }
         case UI_PROBE:
+            if (k & HidNpadButton_Minus) {
+                g_ui.stage_back = UI_PROBE;
+                g_ui.screen = UI_STAGES;
+                dirty = true;
+                break;
+            }
             if ((k & HidNpadButton_A) && !g_ui.exc_tried) {
                 g_ui.exc_ok = probe_exception(&g_ui.exc_desc, &g_ui.exc_far);
                 g_ui.exc_tried = true;
@@ -1829,6 +1903,8 @@ int main(int argc, char **argv)
     sampler_stop();
     crash_step("terminar el hilo del push buffer");
     hw_pfifo_exit(); /* v0.18.81: que no toque la RAM del Xbox ni la GPU, y que termine (si no: error al salir) */
+    crash_step("parar el actualizador");
+    act_exit();
     crash_step("parar la red");
     net_exit();
     crash_step("parar el audio del Xbox");

@@ -31,7 +31,8 @@ typedef struct {
     float    bump_so[4][4];         /* per stage: x scale, y offset */
     uint32_t other_input;           /* SET_SHADER_OTHER_STAGE_INPUT */
     uint32_t alpha_kill;            /* h2nx: bit k: stage k's SET_TEXTURE_CONTROL0 ALPHA_KILL_ENABLE */
-    uint32_t pad_[2];
+    uint32_t tex_sgn;               /* XboxNX: signed components, 4 bits a stage (R G B A), stored + 128; VOL and EYE */
+    uint32_t pad_;
 } VkrUniforms;
 
 /* Per-draw state. GL enums as the NV2A takes them. */

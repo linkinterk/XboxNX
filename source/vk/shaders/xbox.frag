@@ -28,6 +28,12 @@ layout(location = 0, index = 1) out vec4 out_src1;
 layout(set = 0, binding = 0) uniform sampler2D tex[4];
 /* h2nx: the stages' cube maps as cube images (vkr_tex_create_cube); a
  * stage whose texture is one has tex_scale.z = 2 (nx_vk_backend.c) */
+/* XboxNX v0.20.16: textures with signed components (SET_TEXTURE_FILTER bits
+ * 28-31), read as the numbers they are: stored offset by 128, so that they
+ * filter as such. misc2.z: 4 bits a stage, R G B A. */
+#if defined(VOL) || defined(EYE)
+#define SGN 1
+#endif
 #ifndef VOL
 layout(set = 0, binding = 6) uniform samplerCube texc[4];
 #else
@@ -270,28 +276,6 @@ vec4 cube_fetch(int st, vec3 r)
     return texture(tex[st], vec2(u, (face + v) / 6.0));
 }
 
-/* The texel a dot-product stage reads as a vector, by the stage's mapping
- * (SET_SHADER_OTHER_STAGE_INPUT bits 4(st-1)..: xemu psh.c dotmap_*). */
-float sign1(float x) { return (x * 255.0 - 128.0) / 127.0; }
-float sign2(float x)
-{
-    x *= 255.0;
-    return x >= 128.0 ? (x - 255.5) / 127.5 : (x + 0.5) / 127.5;
-}
-vec3 dotmap(int st, vec4 c)
-{
-    uint m = (rc.misc2.x >> (uint(st - 1) * 4u)) & 15u;
-    if (m == 1u) return vec3(sign1(c.r), sign1(c.g), sign1(c.b));
-    if (m == 2u) return vec3(sign2(c.r), sign2(c.g), sign2(c.b));
-    if (m == 3u) return vec3(sign3(c.r), sign3(c.g), sign3(c.b));
-    if (m == 4u) {                          /* HILO_1 */
-        float hi = (floor(c.a * 255.0 + 0.5) * 256.0 + floor(c.r * 255.0 + 0.5)) / 65535.0;
-        float lo = (floor(c.g * 255.0 + 0.5) * 256.0 + floor(c.b * 255.0 + 0.5)) / 65535.0;
-        return vec3(hi, lo, 1.0);
-    }
-    return c.rgb;                           /* ZERO_TO_ONE, and the hemisphere ones as xemu */
-}
-
 /* The stage an indirect stage reads: stage 1 reads stage 0, stages 2 and 3
  * the one SET_SHADER_OTHER_STAGE_INPUT names. h2nx: specialized (S37 bits
  * 24-25 stage 2's, 26-27 stage 3's; vkr.c spec_words) so the result arrays
@@ -306,6 +290,48 @@ uint input_of(int st)
     if (SPEC != 0u)
         return (S37 >> (st == 2 ? 24u : 26u)) & 3u;
     return min((rc.misc2.x >> (st == 2 ? 16u : 20u)) & 15u, 3u);
+}
+
+/* The texel a dot-product stage reads as a vector, by the stage's mapping
+ * (SET_SHADER_OTHER_STAGE_INPUT bits 4(st-1)..: xemu psh.c dotmap_*). */
+float sign1(float x) { return (x * 255.0 - 128.0) / 127.0; }
+float sign2(float x)
+{
+    x *= 255.0;
+    return x >= 128.0 ? (x - 255.5) / 127.5 : (x + 0.5) / 127.5;
+}
+#ifdef SGN
+uint sgn_of(int st) { return (rc.misc2.z >> (uint(st) * 4u)) & 15u; }
+bvec4 sgn_mask(int st)
+{
+    uint m = sgn_of(st);
+    return bvec4((m & 1u) != 0u, (m & 2u) != 0u, (m & 4u) != 0u, (m & 8u) != 0u);
+}
+vec4 sgn_tex(int st, vec4 t) { return mix(t, max((t * 255.0 - 128.0) / 127.0, vec4(-1.0)), sgn_mask(st)); }
+#endif
+vec3 dotmap(int st, vec4 c)
+{
+    uint m = (rc.misc2.x >> (uint(st - 1) * 4u)) & 15u;
+#ifdef SGN
+    if (m < 4u && sgn_of(int(input_of(st))) != 0u) {
+        vec3 v = m == 1u ? vec3(sign1(c.r), sign1(c.g), sign1(c.b)) : m == 2u ? vec3(sign2(c.r), sign2(c.g), sign2(c.b))
+               : m == 3u ? vec3(sign3(c.r), sign3(c.g), sign3(c.b)) : c.rgb;
+        return mix(v, c.rgb, sgn_mask(int(input_of(st))).rgb);
+    }
+#endif
+#ifdef SGN
+    if (m >= 4u)                            /* HILO: the bits as they are */
+        c = mix(c, mod(floor(c * 127.0 + 0.5) + 256.0, 256.0) / 255.0, sgn_mask(int(input_of(st))));
+#endif
+    if (m == 1u) return vec3(sign1(c.r), sign1(c.g), sign1(c.b));
+    if (m == 2u) return vec3(sign2(c.r), sign2(c.g), sign2(c.b));
+    if (m == 3u) return vec3(sign3(c.r), sign3(c.g), sign3(c.b));
+    if (m == 4u) {                          /* HILO_1 */
+        float hi = (floor(c.a * 255.0 + 0.5) * 256.0 + floor(c.r * 255.0 + 0.5)) / 65535.0;
+        float lo = (floor(c.g * 255.0 + 0.5) * 256.0 + floor(c.b * 255.0 + 0.5)) / 65535.0;
+        return vec3(hi, lo, 1.0);
+    }
+    return c.rgb;                           /* ZERO_TO_ONE, and the hemisphere ones as xemu */
 }
 
 /* One stage's contribution by its SHADER_STAGE_PROGRAM mode (psh.c).
@@ -341,7 +367,11 @@ vec4 stage_fetch(int st, vec4 tc[4], vec4 tp[4], inout float dt[4], out bool kil
              * 0x80, the most negative there is, and Halo 2's sea was noise. */
             vec2 dsdt = mat2(m.x, m.y, m.z, m.w) * vec2(sign1(s.b), sign1(s.g));
 #else
-            vec2 dsdt = mat2(m.x, m.y, m.z, m.w) * vec2(sign3(s.b), sign3(s.g));
+            vec2 bg = vec2(sign3(s.b), sign3(s.g));
+#ifdef SGN
+            bg = mix(bg, s.bg, sgn_mask(int(input_of(st))).bg);
+#endif
+            vec2 dsdt = mat2(m.x, m.y, m.z, m.w) * bg;
 #endif
             vec4 r = texture(tex[st], (c.xy + dsdt) * rc.tex_scale[st].xy);
             if (mode == 7u)
@@ -491,10 +521,19 @@ void main()
                              (pc.point_sprite & 1u) != 0u ? vec4(gl_PointCoord, 1.0, 1.0) : v_tex3);
         float dt[4] = float[4](0.0, 0.0, 0.0, 0.0);
         bool kill;
+#ifdef SGN
+#define SGN_TEX(k) t[k] = sgn_tex(k, t[k]);
+#else
+#define SGN_TEX(k)
+#endif
         t[0] = stage_fetch(0, tc, t, dt, kill);
+        SGN_TEX(0)
         t[1] = stage_fetch(1, tc, t, dt, kill);
+        SGN_TEX(1)
         t[2] = stage_fetch(2, tc, t, dt, kill);
+        SGN_TEX(2)
         t[3] = stage_fetch(3, tc, t, dt, kill);
+        SGN_TEX(3)
         kill_test(0, t[0]); kill_test(1, t[1]); kill_test(2, t[2]); kill_test(3, t[3]);
 
         for (int i = 0; i < 16; i++)

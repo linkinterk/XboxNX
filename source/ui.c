@@ -6,6 +6,7 @@
  */
 #include "net.h"
 #include "ui.h"
+#include "actualizar.h"
 #include "crash.h"
 
 #include <stdio.h>
@@ -261,12 +262,33 @@ static void draw_card(const UiCard *c, int x, int y, bool sel)
     chip(cx, y + CARD_H - 44, sz, C_VARIANT, C_ON_VAR);
 }
 
+/* v0.20.16: el botón de arriba: versiones, y si hay una nueva */
+#define UPD_W 300
+#define UPD_X (UI_W - 40 - 250 - UPD_W)
+#define UPD_Y 22
+#define UPD_H 42
+
+bool ui_update_at(const UiState *s, int x, int y)
+{
+    return s->screen == UI_LIBRARY && x >= UPD_X && x < UPD_X + UPD_W && y >= UPD_Y - 10 && y < UPD_Y + UPD_H + 10;
+}
+
+static void draw_update_button(void)
+{
+    const char *n = act_nueva(), *p = act_instalada();
+    char t[64];
+    snprintf(t, sizeof(t), n ? "Actualizar a la %s  (−)" : p ? "Reabre: quedó la %s" : "Versiones  (−)", n ? n : p);
+    gfx_rrect(UPD_X, UPD_Y, UPD_W, UPD_H, 21, n ? C_GREEN : C_VARIANT);
+    gfx_text_center(UPD_X, UPD_W, UPD_Y + 10, 19, n ? C_ON_GREEN : C_ON_VAR, t);
+}
+
 static void draw_library(const UiState *s)
 {
     char sub[192];
     snprintf(sub, sizeof(sub), "%d %s en sd:/xbox/  ·  %s", s->ncards, s->ncards == 1 ? "juego" : "juegos",
              s->console);
     top_bar(s, s->ncards ? sub : "Emulador de Xbox original para Nintendo Switch");
+    draw_update_button();
 
     if (s->ncards == 0) {
         int px = (UI_W - 760) / 2, py = 170;
@@ -277,8 +299,8 @@ static void draw_library(const UiState *s)
         gfx_text_center(px, 760, py + 210, 21, C_ON_VAR, "Copia tu ISO (.iso o .xiso, de un disco tuyo) a");
         gfx_text_center(px, 760, py + 240, 21, C_GREEN, "sd:/xbox/");
         gfx_text_center(px, 760, py + 290, 18, C_ON_VAR, "Si pesa más de 4 GB, la tarjeta SD tiene que estar en exFAT.");
-        Hint h[] = {{"Y", "Buscar"}, {"R", "Idioma"}, {"L", "Región"}, {"ZR", "Pantalla"}, {"+", "Salir"}};
-        bottom_bar(h, 5);
+        Hint h[] = {{"Y", "Buscar"}, {"R", "Idioma"}, {"L", "Región"}, {"ZR", "Pantalla"}, {"-", "Versiones"}, {"+", "Salir"}};
+        bottom_bar(h, 6);
         return;
     }
 
@@ -295,8 +317,8 @@ static void draw_library(const UiState *s)
         gfx_rrect(UI_W - 18, GRID_Y, 6, th, 3, C_SURF_HI);
         gfx_rrect(UI_W - 18, by, 6, bh, 3, C_GREEN);
     }
-    Hint h[] = {{"A", "Abrir"}, {"Y", "Buscar"}, {"R", "Idioma"}, {"L", "Región"}, {"ZR", "Pantalla"}, {"+", "Salir"}};
-    bottom_bar(h, 6);
+    Hint h[] = {{"A", "Abrir"}, {"Y", "Buscar"}, {"R", "Idioma"}, {"L", "Región"}, {"ZR", "Pantalla"}, {"-", "Versiones"}, {"+", "Salir"}};
+    bottom_bar(h, 7);
 }
 
 /* ---- detalle ---- */
@@ -1962,6 +1984,84 @@ static void draw_probe(const UiState *s)
     }
 }
 
+/* ---- v0.20.16: versiones publicadas en GitHub ---- */
+
+#define VER_Y 176
+#define VER_H 56
+
+int ui_versions_rows(void) { return (BOTBAR_Y - 12 - VER_Y) / VER_H; }
+
+int ui_version_at(const UiState *s, int x, int y)
+{
+    int r = y >= VER_Y ? (y - VER_Y) / VER_H : -1;
+    return x >= 40 && x < UI_W - 40 && r >= 0 && r < ui_versions_rows() && s->ver_first + r < act_cuantas() ? s->ver_first + r : -1;
+}
+
+static void draw_versions(const UiState *s)
+{
+    ActEstado e = act_estado();
+    int n = act_cuantas();
+    char t[256];
+    uint32_t bg = C_SURF, fg = C_ON;
+    top_bar(s, "Versiones publicadas en GitHub");
+    const ActVersion *v = act_version(s->ver_sel);
+    if (e == ACT_BUSCANDO) {
+        snprintf(t, sizeof(t), "Buscando versiones...");
+    } else if (e == ACT_BAJANDO) {
+        snprintf(t, sizeof(t), "Bajando... %u%%   (no apagues la consola)", act_avance() / 10);
+        bg = C_GREEN_BG, fg = C_GREEN;
+    } else if (e == ACT_ERROR) {
+        snprintf(t, sizeof(t), "%s", act_error());
+        bg = C_ERROR_BG, fg = C_ERROR;
+    } else if (act_instalada()) {
+        snprintf(t, sizeof(t), "Lista la %s. Pulsa + para salir y vuelve a abrir XboxNX.", act_instalada());
+        bg = C_GREEN_BG, fg = C_GREEN;
+    } else if (s->ver_ask && v) {
+        bool vieja = act_comparar(v->version, "0.20.16") < 0;
+        snprintf(t, sizeof(t), "¿Poner la %s? A: sí · B: no.%s", v->version,
+                 vieja ? " Esa no trae esta pantalla: para volver, copia el .nro a mano." : "");
+        bg = C_WARN_BG, fg = C_WARN;
+    } else {
+        const char *nv = act_nueva();
+        snprintf(t, sizeof(t), nv ? "Hay una versión nueva: %s" : n ? "Tienes la más nueva." : "Pulsa Y para buscar.", nv);
+        fg = nv ? C_GREEN : C_ON;
+    }
+    gfx_rrect(40, 100, UI_W - 80, 60, 18, bg);
+    if (e == ACT_BAJANDO) {
+        gfx_rrect(64, 146, UI_W - 128, 6, 3, C_SURF_HI);
+        int w = (int)((UI_W - 128) * act_avance() / 1000);
+        if (w > 6) {
+            gfx_rrect(64, 146, w, 6, 3, C_GREEN);
+        }
+    }
+    gfx_text_fit(64, 116, 22, UI_W - 128, fg, t);
+    for (int i = 0; i < ui_versions_rows() && s->ver_first + i < n; i++) {
+        int k = s->ver_first + i, y = VER_Y + i * VER_H;
+        const ActVersion *x = act_version(k);
+        if (!x) {
+            break;
+        }
+        gfx_rrect(40, y, UI_W - 80, VER_H - 6, 14, k == s->ver_sel ? C_SURF_TOP : C_SURF);
+        if (k == s->ver_sel) {
+            gfx_rrect_outline(40, y, UI_W - 80, VER_H - 6, 14, 2, C_GREEN);
+        }
+        gfx_text(64, y + 12, 23, C_ON, x->version);
+        gfx_text(230, y + 15, 18, C_ON_VAR, x->date);
+        snprintf(t, sizeof(t), "%.1f MB", x->size / 1048576.0);
+        gfx_text(400, y + 15, 18, C_ON_VAR, t);
+        int cx = 540;
+        if (k == 0) {
+            chip(cx, y + 12, "La más nueva", C_VARIANT, C_ON);
+            cx += chip_w("La más nueva") + 10;
+        }
+        if (act_instalada() ? !strcmp(x->version, act_instalada()) : !strcmp(x->version, s->version)) {
+            chip(cx, y + 12, act_instalada() ? "Recién puesta" : "La que tienes", C_GREEN_BG, C_GREEN);
+        }
+    }
+    Hint h[] = {{"A", "Poner esta"}, {"Y", "Buscar"}, {"B", e == ACT_BAJANDO ? "Cancelar" : "Volver"}, {"+", "Salir"}};
+    bottom_bar(h, 4);
+}
+
 /* ---- etapas del proyecto ---- */
 
 typedef struct Stage {
@@ -2061,6 +2161,7 @@ void ui_draw(const UiState *s)
     case UI_MEMORY: draw_memory(s); break;
     case UI_RUN: draw_run(s); break;
     case UI_STAGES: draw_stages(s); break;
+    case UI_VERSIONS: draw_versions(s); break;
     }
 }
 

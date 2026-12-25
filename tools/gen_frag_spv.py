@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """XboxNX: las variantes propias de xbox.frag (VOL: texturas con volumen;
-EYE: DOT_RFLCT_SPEC_CONST) a
+EYE: DOT_RFLCT_SPEC_CONST; las dos, con componentes con signo) a
 source/vk/xbox_frag_{vol,vol_sbump,eye}_spv.h. Uso: gen_frag_spv.py (hacen falta glslangValidator y spirv-opt)"""
 import os, subprocess, tempfile
 d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "source", "vk")

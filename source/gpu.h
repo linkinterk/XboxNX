@@ -30,7 +30,7 @@ typedef struct GpuTex {
     uint32_t fmt, w, h;
     uint32_t depth;         /* v0.20.15: capas de una textura 3D (0: no lo es); decode las da por face */
     bool cube, linear, bilinear;
-    bool sgn;               /* v0.20.14: bytes con signo que otra etapa usa de desplazamiento (Vulkan: se suben + 128) */
+    uint8_t sgn;            /* componentes con signo (1 R, 2 G, 4 B, 8 A): en Vulkan se suben + 128 */
     /* v0.18.85: ALPHAKILLEN (bit 2 del control 0): el píxel se descarta si
      * la alfa de la textura es 0 (la barra del escudo de Halo 2) */
     bool akill;
@@ -90,6 +90,7 @@ typedef struct GpuDraw {
      * corrimiento de BUMPENVMAP */
     uint32_t other_input;
     float bump[4][6];
+    bool sgn_val;           /* v0.20.16: el valor con signo cuenta (combinadores, productos punto); si no, solo el desplazamiento */
     float eye[3];           /* v0.20.15: SET_EYE_VECTOR (DOT_RFLCT_SPEC_CONST) */
     /* 4c: el vertex shader en el GPU. Si vs_in no es NULL, verts no se usa:
      * vs_in son las entradas de cada vértice (nverts x 16 x 4 floats), vs_mask

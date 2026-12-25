@@ -22,6 +22,7 @@ void net_attach(struct Kernel *k);
 void net_log_keep(void);
 void net_detach(void);
 void net_exit(void);
+bool net_sockets(void); /* v0.20.16: la red de la Switch lista (la suelta net_exit) */
 bool net_on(void); /* con un juego en marcha y la red encendida */
 
 /* La tarjeta (0xFEF00000, IRQ 4), en el hilo del juego. */

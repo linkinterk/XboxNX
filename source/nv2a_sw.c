@@ -93,6 +93,22 @@ static uint32_t g_clip_min; /* v0.22.6: SET_CLIP_MIN (float) */
 static uint32_t g_stage_in, g_dotmap, g_bump[4][6];
 static uint32_t g_eye[3]; /* v0.20.15: SET_EYE_VECTOR */
 static uint32_t g_mode_n[32], g_fmt_n[256]; /* para diagnostico.txt */
+
+/* v0.20.16: los materiales que usa el juego (cómo mezcla las texturas), para
+ * diagnostico.txt: con esto se ve qué falta sin necesitar la RAM. */
+typedef struct {
+    uint64_t h;
+    uint32_t n, w[80];
+} Material;
+static Material g_mat[512];
+static bool g_mat_on;
+static void material(void);
+void sw_materials_track(bool on)
+{
+    memset(g_mat, 0, sizeof(g_mat));
+    g_mat_on = on;
+}
+
 const uint32_t *sw_tex_modes(void) { return g_mode_n; }
 const uint32_t *sw_tex_formats(void) { return g_fmt_n; }
 
@@ -512,7 +528,10 @@ typedef struct Tex {
     uint32_t depth;      /* v0.20.15: textura 3D: sus capas (0: no lo es) */
     uint32_t slice;      /* y la que se lee */
     unsigned aw;
+    uint8_t sgn;         /* v0.20.16: componentes con signo (1 R, 2 G, 4 B, 8 A) */
 } Tex;
+
+static unsigned sgn_comps(unsigned fmt, uint32_t filter);
 
 /* v0.20.15: el bloque DXT (bx, by) de la capa puesta. En una textura 3D los
  * bloques van de a grupos de hasta 4 capas: el mismo bloque de cada una,
@@ -740,6 +759,7 @@ static bool tex_setup(int s, Tex *t)
     t->au = S.t_addr[s] & 0xF;
     t->av = (S.t_addr[s] >> 8) & 0xF;
     t->aw = (S.t_addr[s] >> 16) & 0xF;
+    t->sgn = (uint8_t)sgn_comps(t->fmt, S.t_filter[s]);
     t->bilinear = ((S.t_filter[s] >> 24) & 0xF) == 2;
     return true;
 }
@@ -939,6 +959,37 @@ static void sample3(const Tex *t, float u, float v, float w, float c[4])
     }
 }
 
+/* v0.20.16: SET_TEXTURE_FILTER, bits 28 a 31: los componentes que guardan
+ * números con signo (-1 a 1, en complemento a dos). Leídos como si no lo
+ * tuvieran, un -0.01 es 0.99: los materiales con brillo de Conker salían
+ * blancos y de colores de arcoíris. */
+static unsigned sgn_comps(unsigned fmt, uint32_t filter)
+{
+    unsigned m = (filter >> 29 & 1) | (filter >> 30 & 1) << 1 | (filter >> 31) << 2 | (filter >> 28 & 1) << 3;
+    switch (fmt) {
+    case 0x06: case 0x12: case 0x16: case 0x17: case 0x28: case 0x29: case 0x3A: case 0x3B: case 0x3C: case 0x3F: case 0x40: case 0x41:
+        return m;
+    case 0x07: case 0x1E:
+        return m & 7;
+    case 0x27:
+        return m & 6;
+    default:
+        return 0;
+    }
+}
+
+static void texel_s(const Tex *t, uint32_t x, uint32_t y, float c[4])
+{
+    texel(t, x, y, c);
+    for (int i = 0; t->sgn && i < 4; i++) {
+        if (t->sgn >> i & 1) {
+            int b = (int)(c[i] * 255 + 0.5f);
+            b = b >= 128 ? b - 256 : b;
+            c[i] = b < -127 ? -1 : b / 127.0f;
+        }
+    }
+}
+
 static void sample(const Tex *t, float u, float v, float c[4])
 {
     if (t->normalized) {
@@ -952,7 +1003,7 @@ static void sample(const Tex *t, float u, float v, float c[4])
     v = fmaxf(fminf(v, 1e8f), -1e8f);
     if (!t->bilinear) {
         int32_t x = addr_mode((int32_t)floorf(u), t->w, t->au), y = addr_mode((int32_t)floorf(v), t->h, t->av);
-        texel(t, (uint32_t)x, (uint32_t)y, c);
+        texel_s(t, (uint32_t)x, (uint32_t)y, c);
         return;
     }
     u -= 0.5f;
@@ -961,10 +1012,10 @@ static void sample(const Tex *t, float u, float v, float c[4])
     int32_t x0 = addr_mode((int32_t)fu, t->w, t->au), x1 = addr_mode((int32_t)fu + 1, t->w, t->au);
     int32_t y0 = addr_mode((int32_t)fv, t->h, t->av), y1 = addr_mode((int32_t)fv + 1, t->h, t->av);
     float a[4], b[4], d[4], e[4];
-    texel(t, (uint32_t)x0, (uint32_t)y0, a);
-    texel(t, (uint32_t)x1, (uint32_t)y0, b);
-    texel(t, (uint32_t)x0, (uint32_t)y1, d);
-    texel(t, (uint32_t)x1, (uint32_t)y1, e);
+    texel_s(t, (uint32_t)x0, (uint32_t)y0, a);
+    texel_s(t, (uint32_t)x1, (uint32_t)y0, b);
+    texel_s(t, (uint32_t)x0, (uint32_t)y1, d);
+    texel_s(t, (uint32_t)x1, (uint32_t)y1, e);
     for (int i = 0; i < 4; i++) {
         float top = a[i] + (b[i] - a[i]) * du, bot = d[i] + (e[i] - d[i]) * du;
         c[i] = top + (bot - top) * dv;
@@ -1257,12 +1308,21 @@ static float sgn3(float x)
 /* El color de una etapa como vector (SET_DOT_RGBMAPPING), como xemu (psh.c). */
 static void dot_vec(int s, const float c[4], float o[3])
 {
-    unsigned m = (g_dotmap >> (4 * (s - 1))) & 15;
+    unsigned m = (g_dotmap >> (4 * (s - 1))) & 15, sg = g_tex_on[stage_input(s)] ? g_tex[stage_input(s)].sgn : 0;
     for (int i = 0; i < 3; i++) {
         float x = c[i] * 255;
+        if (sg >> i & 1) {
+            o[i] = c[i];
+            continue;
+        }
         o[i] = m == 1 ? (x - 128) / 127 : m == 2 ? (x >= 128 ? (x - 255.5f) / 127.5f : (x + 0.5f) / 127.5f) : m == 3 ? sgn3(c[i]) : c[i];
     }
     if (m == 4) { /* HILO_1 */
+        float r[4];
+        for (int i = 0; i < 4; i++) { /* los bits, tal cual */
+            r[i] = sg >> i & 1 ? (float)((int)floorf(c[i] * 127 + 0.5f) & 255) / 255 : c[i];
+        }
+        c = r;
         o[0] = (floorf(c[3] * 255 + 0.5f) * 256 + floorf(c[0] * 255 + 0.5f)) / 65535;
         o[1] = (floorf(c[1] * 255 + 0.5f) * 256 + floorf(c[2] * 255 + 0.5f)) / 65535;
         o[2] = 1;
@@ -1306,7 +1366,8 @@ static void stage_indirect(int s, const float tc[4][4], float R[16][4], float dt
     float *o = R[8 + s];
     memset(o, 0, 4 * sizeof(float));
     if (m == 6 || m == 7) { /* BUMPENVMAP, con luminancia */
-        float b = sgn3(in[2]), g = sgn3(in[1]);
+        unsigned sg = g_tex_on[stage_input(s)] ? g_tex[stage_input(s)].sgn : 0;
+        float b = sg & 4 ? in[2] : sgn3(in[2]), g = sg & 2 ? in[1] : sgn3(in[1]);
         sample(t, c[0] + f32(g_bump[s][0]) * b + f32(g_bump[s][2]) * g, c[1] + f32(g_bump[s][1]) * b + f32(g_bump[s][3]) * g, o);
         if (m == 7) {
             float l = f32(g_bump[s][4]) * in[0] + f32(g_bump[s][5]);
@@ -2254,6 +2315,78 @@ static bool pk_build(GpuDraw *d)
     return true;
 }
 
+static void material(void)
+{
+    uint32_t w[80];
+    unsigned n = 0, stages = S.cctl & 15;
+    uint32_t prog = 0;
+    for (int s = 0; s < 4; s++) {
+        prog |= (g_tex_mode[s] & 31) << (5 * s);
+    }
+    w[n++] = prog, w[n++] = g_stage_in, w[n++] = g_dotmap, w[n++] = S.cctl, w[n++] = S.fcw0, w[n++] = S.fcw1;
+    for (int s = 0; s < 4; s++) {
+        bool on = g_tex_on[s] && tex_fetches(g_tex_mode[s]);
+        w[n++] = on ? S.t_fmt[s] : 0;
+        w[n++] = on ? S.t_filter[s] : 0;
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        bool on = i < stages;
+        w[n++] = on ? S.c_icw[i] : 0, w[n++] = on ? S.c_ocw[i] : 0, w[n++] = on ? S.a_icw[i] : 0, w[n++] = on ? S.a_ocw[i] : 0;
+        w[n++] = on ? S.factor0[i] : 0, w[n++] = on ? S.factor1[i] : 0;
+    }
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned i = 0; i < n; i++) {
+        h = (h ^ w[i]) * 1099511628211ull;
+    }
+    h ^= h >> 29;
+    Material *m = &g_mat[h & 511];
+    for (unsigned i = 0; i < 4 && m->n && m->h != h; i++) {
+        m = &g_mat[(h + i + 1) & 511];
+    }
+    if (m->h != h || !m->n) {
+        m->h = h, m->n = 0;
+        memcpy(m->w, w, n * sizeof(w[0]));
+    }
+    m->n++;
+}
+
+void sw_materials_write(FILE *f)
+{
+    fprintf(f, "materiales (veces: programa entrada mapeo etapas final0 final1 | formato/filtro x4 | por etapa: color>salida alfa>salida c0 c1):\n");
+    for (unsigned i = 0; i < 512; i++) {
+        const Material *m = &g_mat[i];
+        if (!m->n) {
+            continue;
+        }
+        fprintf(f, "%u: %05X %06X %03X %05X %08X %08X |", (unsigned)m->n, (unsigned)m->w[0], (unsigned)m->w[1], (unsigned)m->w[2],
+                (unsigned)m->w[3], (unsigned)m->w[4], (unsigned)m->w[5]);
+        for (int s = 0; s < 4; s++) {
+            fprintf(f, " %X/%X", (unsigned)m->w[6 + s * 2], (unsigned)m->w[7 + s * 2]);
+        }
+        for (unsigned k = 0; k < (m->w[3] & 15) && k < 8; k++) {
+            const uint32_t *w = m->w + 14 + k * 6;
+            fprintf(f, " | %08X>%X %08X>%X %08X %08X", (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3], (unsigned)w[4], (unsigned)w[5]);
+        }
+        fprintf(f, "\n");
+    }
+}
+
+/* v0.20.16: las texturas (una por bit) que leen los combinadores. */
+static unsigned comb_tex(void)
+{
+    unsigned r = 0;
+#define REGS(w) do { for (int b_ = 0; b_ < 32; b_ += 8) r |= 1u << ((w) >> b_ & 15); } while (0)
+    for (unsigned i = 0; i < 8 && i < (S.cctl & 15); i++) {
+        REGS(S.c_icw[i]);
+        REGS(S.a_icw[i]);
+    }
+    REGS(S.fcw0);
+    REGS(S.fcw1 & 0xFFFFFF00u);
+#undef REGS
+    return r >> 8 & 15;
+}
+
+
 static bool gpu_try(const Target *t, const OutVert *ov)
 {
     _Static_assert(sizeof(OutVert) == GPU_VERT_FLOATS * sizeof(float), "OutVert para la GPU");
@@ -2344,6 +2477,7 @@ static bool gpu_try(const Target *t, const OutVert *ov)
             dot_from |= 1u << stage_input(s);
         }
     }
+    unsigned comb_from = comb_tex();
     for (int s = 0; s < 4; s++) {
         GpuTex *g = &d.tex[s];
         if (!g_tex_on[s]) {
@@ -2361,7 +2495,12 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         g->linear = x->linear;
         g->bilinear = x->bilinear;
         /* G8B8 con signo (GSIGNED y BSIGNED del filtro) para BUMPENVMAP: el agua de Halo 2 */
-        g->sgn = (x->fmt == 0x28 || x->fmt == 0x17) && (S.t_filter[s] >> 30) == 3 && ((bump_from & ~dot_from) >> s & 1);
+        g->sgn = x->sgn;
+        /* v0.20.16: y si los combinadores o un producto punto usan ese valor */
+        if (x->depth || (s == 3 && g->mode == 0x12) ||
+            (x->sgn && ((comb_from | dot_from) >> s & 1 || ((bump_from >> s & 1) && x->sgn != 15)))) {
+            d.sgn_val = true;
+        }
         {
             /* v0.18.70: el filtro de lejos (bits 16..23: 3 y 4 el nivel más
              * cercano, 5 y 6 mezclando dos) si la textura trae niveles, y
@@ -2546,6 +2685,9 @@ static void draw_(void)
                 g_akill |= 1u << s;
             }
         }
+    }
+    if (g_mat_on) {
+        material();
     }
     if (!ff && gpu_enabled() && gpu_try_vs(&t)) {
         return; /* los vértices los transformó el GPU */

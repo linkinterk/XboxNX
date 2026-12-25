@@ -1517,15 +1517,21 @@ static void net_loop(void)
 static Thread g_thr;
 static bool g_sock_ok, g_nifm_ok;
 static void net_entry(void *a) { (void)a; net_loop(); }
-static bool thread_start(void)
+bool net_sockets(void)
 {
     if (!g_sock_ok) {
         g_sock_ok = R_SUCCEEDED(socketInitializeDefault());
+    }
+    if (!g_nifm_ok) {
         g_nifm_ok = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
-        if (!g_sock_ok) {
-            nlog("la Switch no dejó usar la red");
-            return false;
-        }
+    }
+    return g_sock_ok;
+}
+static bool thread_start(void)
+{
+    if (!net_sockets()) {
+        nlog("la Switch no dejó usar la red");
+        return false;
     }
     return R_SUCCEEDED(threadCreate(&g_thr, net_entry, NULL, NULL, 0x20000, 0x2C, 2)) &&
            (svcSetThreadCoreMask(g_thr.handle, 2, 6), true) && R_SUCCEEDED(threadStart(&g_thr));
