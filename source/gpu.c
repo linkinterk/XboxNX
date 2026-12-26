@@ -4703,9 +4703,13 @@ void *gpu_thread_ptr(void) { return NULL; }
 void gpu_perf_text(char *out, size_t n)
 {
     out[0] = 0;
+#ifdef XBOXNX_VULKAN
     if (g_vk) {
         gvk_perf_text(out, n);
     }
+#else
+    (void)n;
+#endif
 }
 
 bool gpu_thread_start(void)
