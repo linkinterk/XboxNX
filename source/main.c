@@ -1236,11 +1236,11 @@ static void menu_build(int act)
         if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
         MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
         r = menu_add("Gráficos en su propio núcleo", true, false); /* v0.20.29: antes ZL + ZR en el registro */
-        MENU_VAL(r, "%s", hw_pfifo_wanted() ? "Sí" : "No (más lento)");
         if (HIT) {
             hw_pfifo_set(!hw_pfifo_wanted());
             save = true;
         }
+        MENU_VAL(r, "%s", hw_pfifo_wanted() ? "Sí" : "No (más lento)");
         menu_add("Ver el registro del emulador", true, true);
         if (HIT && act == 2) {
             menu_close();
