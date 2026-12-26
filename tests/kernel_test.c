@@ -1613,6 +1613,77 @@ static void dpc_espera_tests(void)
     }
 }
 
+/* v0.20.26: un hilo que no para (Conker, pintando la barra de carga) y otro de
+ * menos prioridad con trabajo: cargando, la mitad del tiempo es suyo; y cuando
+ * el primero solo espera a la GPU, todo. */
+static void carga_tests(void)
+{
+    double ms[3];
+    for (int modo = 0; modo < 3; modo++) { /* 0 jugando, 1 cargando, 2 jugando pero el primero espera */
+        g_pc = 0;
+        uint32_t otro = here();
+        b1(0xB9); d4(2000000);                           /* mov ecx, vueltas */
+        uint32_t l1 = here();
+        b1(0xFF); b1(0x05); d4(SCRATCH + 0x30);          /* inc dword [..] */
+        b1(0x49);                                        /* dec ecx */
+        b1(0x75); b1((uint8_t)(l1 - (here() + 1)));      /* jnz l1 */
+        mov_mem_imm(SCRATCH + 0x38, 1);
+        b1(0x31); b1(0xC0); b1(0xC2); b1(0x04); b1(0x00);
+        uint32_t main_va = here();
+        push(0); push(0); push(0); push(0); push(otro); push(0); push(0); push(0x4000); push(0); push(SCRATCH);
+        kcall("PsCreateSystemThreadEx");
+        mov_mem_imm(SCRATCH + 0x3C, 1);
+        uint32_t l2 = here();
+        b1(0xFF); b1(0x05); d4(SCRATCH + 0x34);
+        b1(0x83); b1(0x3D); d4(SCRATCH + 0x38); b1(0x00); /* cmp dword [..], 0 */
+        b1(0x74); b1((uint8_t)(l2 - (here() + 1)));
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        wr(SCRATCH + 0x38, 0), wr(SCRATCH + 0x3C, 0);
+        k.ns_per_instr = 1;
+        k.carga_prueba = modo == 1;
+        RunState st = RUN_ACTIVE;
+        while (st == RUN_ACTIVE && !rd(SCRATCH + 0x3C)) {
+            st = runner_slice(&g_run, 1000);
+        }
+        CHECK(st == RUN_ACTIVE);
+        for (int i = 0; i < K_MAX_THREADS; i++) {
+            if (i != k.cur && k.threads[i].state == KT_READY) {
+                k.threads[i].priority = k.threads[k.cur].priority - 1;
+            }
+        }
+        uint64_t t0 = k.now_ns;
+        int uno = k.cur;
+        bool quieto = false;
+        while (st == RUN_ACTIVE && k.now_ns - t0 < 200000000u) {
+            st = runner_slice(&g_run, 50000);
+            if (modo == 2 && k.cur == uno && st == RUN_ACTIVE && hw_pfifo_on()) { /* como si diera vueltas esperando a la GPU */
+                g_run.cpu.idle = true;
+                if (!quieto) {
+                    uint32_t put = 0;
+                    hw_pfifo_hold(true);
+                    quieto = true;
+                    hw_mmio(&k, 0xFD003240u, 4, true, &put), put = 4, hw_mmio(&k, 0xFD800040u, 4, true, &put);
+                }
+                kps_idle_skip(&k, false);
+                CHECK(k.cede == (k.threads[uno ^ 1].state == KT_READY || k.threads[uno + 1].state == KT_READY));
+                g_run.cpu.idle = false;
+                g_run.quantum_left = 0;
+            }
+        }
+        if (quieto) {
+            hw_pfifo_hold(false);
+        }
+        CHECK(st == RUN_SYSTEM_STOP);
+        ms[modo] = (double)(k.now_ns - t0) / 1e6;
+    }
+    k.carga_prueba = false;
+    printf("3g un hilo que carga detrás de uno que no para: jugando %.0f ms, cargando %.0f ms, si el otro espera a la GPU %.0f ms\n", ms[0], ms[1], ms[2]);
+    CHECK(ms[0] > 40 && ms[1] < 20 && ms[1] * 3 < ms[0]);
+    CHECK(!hw_pfifo_on() || ms[2] * 2 < ms[0]);
+}
+
 static void hw_tests(void)
 {
     const uint32_t EV = SCRATCH + 0x600, DPC = SCRATCH + 0x620, KI = SCRATCH + 0x640;
@@ -2248,6 +2319,7 @@ int main(int argc, char **argv)
     extra_tests();
     flat_tests();
     dpc_espera_tests();
+    carga_tests();
     hw_tests();
     if (argc > 1) {
         io_tests(argv[1]);

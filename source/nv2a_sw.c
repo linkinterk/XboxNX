@@ -8,6 +8,7 @@
  * espacio de recorte, para interpolar con perspectiva.
  */
 #include "nv2a_sw.h"
+#include "hash64.h"
 #include "prof.h"
 #include "vsh_glsl.h"
 #include "vsh_xform.h"
@@ -2188,6 +2189,7 @@ typedef struct {
     uint64_t id;    /* 0: libre */
     uint64_t key[2], sample;
     const float *pk;
+    bool fijo; /* v0.20.26: está en g_fij */
 } PkEnt;
 static struct {
     uint8_t *buf[PKA_N];
@@ -2223,9 +2225,150 @@ static uint64_t pk_sample(uint64_t h, const uint8_t *p, size_t n)
     return h;
 }
 
+/* v0.20.26: casi todo lo que se dibuja en un cuadro es el escenario, igual que en
+ * el anterior, y se volvía a convertir y a subir entero: en las escenas grandes de
+ * Conker, más de la mitad del hilo del push buffer y la mitad del de la GPU. Ahora
+ * los modelos que salen iguales dos cuadros seguidos quedan convertidos. Cada vez
+ * se miran sus muestras (pk_sample) y, cada FIJ_REV cuadros, todos sus bytes; si el
+ * juego los cambió, tienen otro número y se hacen de nuevo.
+ *
+ * La memoria es un anillo: se reusa lo más viejo que no se haya dibujado en los
+ * últimos FIJ_LIBRE cuadros (el hilo de la GPU puede ir atrás). */
+#define FIJ_N 4096u /* en grupos de 4 */
+#define FIJ_COLA 8192u
+#define FIJ_MB 96u
+#define FIJ_REV 4u
+#define FIJ_LIBRE 8u
+typedef struct {
+    uint64_t key[2], sample, full, id;
+    const float *pk;
+    uint32_t frame, verif; /* el último cuadro en que se usó, y en que se miró entero */
+    uint32_t q;            /* su puesto en la cola */
+    uint8_t estado;        /* 0 libre, 1 visto, 2 guardado */
+    bool inquieto;         /* cambió sin que las muestras lo vieran: se mira entero en cada cuadro */
+} Fijo;
+static struct {
+    uint8_t *buf;
+    size_t at;
+    uint32_t frame, qh, qt;
+    Fijo ent[FIJ_N];
+    struct {
+        uint64_t id;
+        size_t at, bytes;
+        uint32_t i, uso; /* de quién es, y el último cuadro que lo usó (aunque ya sea de otro) */
+    } q[FIJ_COLA]; /* los guardados, por su lugar en el anillo desde at */
+    unsigned hits, puestos, cambiados;
+} g_fij;
+unsigned sw_fijos(unsigned *puestos, unsigned *cambiados)
+{
+    *puestos = g_fij.puestos, *cambiados = g_fij.cambiados;
+    return g_fij.hits;
+}
+
+/* el tamaño del anillo; 0: nada se guarda, como antes */
+static size_t fijo_mb(void)
+{
+    static int mb = -1;
+    if (mb < 0) {
+        const char *e = getenv("XBOXNX_FIJOS"); /* pruebas */
+        mb = e ? atoi(e) : (int)FIJ_MB;
+    }
+    return (size_t)mb << 20;
+}
+
+/* el primero de la cola, al final (sigue donde está) */
+static void fijo_atras(void)
+{
+    uint32_t f = g_fij.qh++ & (FIJ_COLA - 1), t = g_fij.qt++ & (FIJ_COLA - 1);
+    Fijo *e = &g_fij.ent[g_fij.q[f].i];
+    g_fij.q[t] = g_fij.q[f];
+    if (e->estado == 2 && e->id == g_fij.q[t].id) {
+        e->q = t;
+    }
+}
+
+/* lugar para bytes en el anillo; NULL si todo está en uso */
+static uint8_t *fijo_lugar(size_t bytes, size_t *donde)
+{
+    if (!g_fij.buf && !(g_fij.buf = malloc(fijo_mb()))) {
+        return NULL;
+    }
+    bytes = (bytes + 63) & ~(size_t)63;
+    if (bytes > fijo_mb() / 8 || g_fij.qt - g_fij.qh >= FIJ_COLA - 1) {
+        return NULL;
+    }
+    for (uint32_t van = 2 * (g_fij.qt - g_fij.qh) + 4; van; van--) {
+        bool hay = g_fij.qt != g_fij.qh;
+        uint32_t f = g_fij.qh & (FIJ_COLA - 1);
+        if (g_fij.at + bytes > fijo_mb()) { /* al principio; lo que queda hasta el final sigue donde está */
+            if (hay && g_fij.q[f].at >= g_fij.at) {
+                fijo_atras();
+            } else {
+                g_fij.at = 0;
+            }
+            continue;
+        }
+        if (!hay || g_fij.q[f].at < g_fij.at || g_fij.q[f].at >= g_fij.at + bytes) {
+            *donde = g_fij.at;
+            g_fij.at += bytes;
+            return g_fij.buf + *donde;
+        }
+        if (g_fij.frame - g_fij.q[f].uso <= FIJ_LIBRE) { /* se está usando: después de él */
+            g_fij.at = g_fij.q[f].at + g_fij.q[f].bytes;
+            fijo_atras();
+            continue;
+        }
+        Fijo *e = &g_fij.ent[g_fij.q[f].i];
+        if (e->estado == 2 && e->id == g_fij.q[f].id) {
+            e->estado = 1;
+        }
+        g_fij.qh++;
+    }
+    return NULL;
+}
+
+/* el de esta clave; si no está, el que hace más que no se usa, vacío */
+static Fijo *fijo_busca(const uint64_t key[2])
+{
+    Fijo *g = &g_fij.ent[(key[0] >> 20) % (FIJ_N / 4) * 4], *v = NULL;
+    for (int i = 0; i < 4; i++) {
+        if (g[i].estado && g[i].key[0] == key[0] && g[i].key[1] == key[1]) {
+            return &g[i];
+        }
+        if (!v || (v->estado && (!g[i].estado || g_fij.frame - g[i].frame > g_fij.frame - v->frame))) {
+            v = &g[i];
+        }
+    }
+    memset(v, 0, sizeof *v);
+    v->key[0] = key[0], v->key[1] = key[1];
+    return v; /* estado 0: quien llama lo deja en 1 */
+}
+
+/* todos los bytes de los tramos (los atributos de un vértice van mezclados: una vez cada uno) */
+static uint64_t fijo_hash(uint32_t (*t)[2], unsigned n)
+{
+    uint64_t h = 7;
+    for (unsigned i = 1; i < n; i++) {
+        for (unsigned j = i; j && t[j][0] < t[j - 1][0]; j--) {
+            uint32_t a = t[j][0], b = t[j][1];
+            t[j][0] = t[j - 1][0], t[j][1] = t[j - 1][1], t[j - 1][0] = a, t[j - 1][1] = b;
+        }
+    }
+    for (unsigned i = 0; i < n;) {
+        uint32_t a = t[i][0], b = t[i][1];
+        while (++i < n && t[i][0] <= b) {
+            b = t[i][1] > b ? t[i][1] : b;
+        }
+        const uint8_t *p = mem(a, b - a);
+        h = p ? hash64(p, b - a, h) : h + 1;
+    }
+    return h;
+}
+
 /* al terminar un cuadro (hw.c, después de gpu_end_frame) */
 void sw_frame_end(void)
 {
+    g_fij.frame++;
     if (g_pka.used || !g_pka.on) {
         g_pka.cur = (g_pka.cur + 1) % PKA_N;
         g_pka.used = false;
@@ -2262,6 +2405,11 @@ static bool pk_build(GpuDraw *d)
     }
     PkEnt *ent = NULL;
     uint64_t key[2] = {0, 0}, sample = 0;
+    Fijo *fj = NULL;
+    bool nuevo = false;
+    uint32_t tramo[16][2];
+    unsigned nt = 0;
+    d->vs_fijo = false;
     float *out = NULL;
     if (g_pka.on && indexed) {
         key[0] = pk_mix((uint64_t)g_vs_mask << 32 | nv, mn);
@@ -2281,6 +2429,9 @@ static bool pk_build(GpuDraw *d)
                     return false;
                 }
                 sample = pk_sample(sample, p0, (size_t)(range - 1) * (fmt >> 8) + nb);
+                tramo[nt][0] = (uint32_t)w[0] + mn * (fmt >> 8);
+                tramo[nt][1] = tramo[nt][0] + (range - 1) * (fmt >> 8) + nb;
+                nt++;
             } else {
                 memcpy(w, S.cur[a], 16);
                 key[0] = pk_mix(key[0], a + 0x100u);
@@ -2290,17 +2441,52 @@ static bool pk_build(GpuDraw *d)
             }
         }
         PkEnt *e = &g_pka.ent[key[0] % PKC_N];
+        size_t bytes = (size_t)nv * k * 16;
         if (e->id && e->key[0] == key[0] && e->key[1] == key[1] && e->sample == sample) {
             d->vs_pk_id = e->id;
+            d->vs_fijo = e->fijo;
             out = (float *)(uintptr_t)e->pk;
             g_pka_hits++;
         } else {
-            size_t bytes = (size_t)nv * k * 16;
-            if (g_pka.at + bytes <= PKA_SIZE) {
+            size_t donde;
+            uint8_t *lugar;
+            bool mirado = false;
+            ent = e;
+            fj = fijo_mb() ? fijo_busca(key) : NULL;
+            if (fj && fj->estado == 2 && fj->sample == sample &&
+                ((!fj->inquieto && g_fij.frame - fj->verif < FIJ_REV) || (mirado = fijo_hash(tramo, nt) == fj->full))) {
+                if (mirado) {
+                    fj->verif = g_fij.frame;
+                }
+                d->vs_pk_id = fj->id;
+                d->vs_fijo = true;
+                out = (float *)(uintptr_t)fj->pk;
+                fj->frame = g_fij.q[fj->q].uso = g_fij.frame;
+                g_fij.hits++;
+            } else if (fj && fj->estado == 1 && fj->sample == sample && fj->frame != g_fij.frame && (lugar = fijo_lugar(bytes, &donde))) {
+                /* igual que la última vez: guardarlo */
+                out = (float *)(void *)lugar;
+                fj->q = g_fij.qt++ & (FIJ_COLA - 1);
+                g_fij.q[fj->q].at = donde, g_fij.q[fj->q].bytes = (bytes + 63) & ~(size_t)63;
+                g_fij.q[fj->q].i = (uint32_t)(fj - g_fij.ent), g_fij.q[fj->q].uso = g_fij.frame;
+                fj->frame = g_fij.frame;
+                fj->verif = g_fij.frame - (uint32_t)(key[0] >> 40) % FIJ_REV; /* repartidos: no todos en el mismo cuadro */
+                fj->full = fijo_hash(tramo, nt);
+                nuevo = true;
+                g_fij.puestos++;
+            } else if (fj) {
+                g_fij.cambiados += fj->estado == 2;
+                fj->inquieto |= fj->estado == 2 && fj->sample == sample;
+                fj->estado = 1;
+                fj->sample = sample;
+                fj->frame = g_fij.frame;
+            }
+            if (!out && g_pka.at + bytes <= PKA_SIZE) {
                 out = (float *)(void *)(g_pka.buf[g_pka.cur] + g_pka.at);
                 g_pka.at += bytes;
                 g_pka.used = true;
-                ent = e;
+            } else if (!out) {
+                ent = NULL;
             }
         }
     }
@@ -2378,8 +2564,18 @@ static bool pk_build(GpuDraw *d)
             }
         }
     }
+    if (nuevo) {
+        fj->pk = out;
+        fj->id = g_fij.q[fj->q].id = d->vs_pk_id = ++g_pka.serial;
+        fj->estado = 2;
+        d->vs_fijo = true;
+    }
     if (ent) {
-        ent->id = d->vs_pk_id = ++g_pka.serial;
+        if (!d->vs_pk_id) {
+            d->vs_pk_id = ++g_pka.serial;
+        }
+        ent->id = d->vs_pk_id;
+        ent->fijo = d->vs_fijo;
         ent->key[0] = key[0], ent->key[1] = key[1];
         ent->sample = sample;
         ent->pk = out;

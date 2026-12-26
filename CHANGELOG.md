@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.26
+
+- **Vibración del control.** Los dos motores del control del Xbox van a las dos bandas de los Joy-Con y del Pro. Se elige en el menú, pestaña Controles: No, Suave, Normal o Fuerte. En pausa y en el menú, el control queda quieto.
+- **Conker, las pausas de 7 segundos al empezar una parte.** El cambio de la 0.20.25 no las acortó: lo que se registró esta vez dice por qué. Mientras carga, el juego pinta la barra en un bucle, sin parar, y quien descomprime el nivel es otro hilo de menos prioridad. En la consola de verdad ese bucle duerme casi todo el tiempo, esperando a la gráfica; aquí el dibujo es rápido, no dormía nunca, y el que carga solo recibía uno de cada ocho turnos. Ahora, cargando, recibe la mitad, y además el tiempo en que el otro solo espera a la gráfica.
+- **Las escenas con muchos dibujos** (Conker bajaba a 22–28 FPS con más de mil por cuadro): los modelos que no cambian de un cuadro al otro quedan convertidos y subidos, en vez de rehacerse 30 veces por segundo. Con las capturas de Conker, entre un cuarto y la mitad menos de trabajo para el procesador, y la misma imagen.
+- `resumen.txt` dice cuántos modelos se reusaron, y lo que el juego pide de vibración.
+
 ## 0.20.25
 
 - **Conker, las pausas de 6 o 7 segundos al empezar una parte** (con Vulkan). El registro de tirones de la 0.20.24 las mostró: antes de enseñar la escena, el juego hace hasta 40 000 dibujos, y uno de cada dos lee la pantalla que está dibujando. Para cada uno XboxNX copiaba la pantalla entera. Ahora, después de las primeras 24 copias de un cuadro, la lee en el mismo lugar, como la consola de verdad. Un cuadro normal hace unas seis, así que se ve igual que antes.

@@ -41,6 +41,7 @@ static const char *const k_strings[] = {"hakuX", "Microsoft Xbox Controller", "1
 
 static NcPadState g_pad[XID_PLAYERS];
 static uint16_t g_rumble[XID_PLAYERS][2];
+static unsigned g_rumble_n; /* v0.20.26: cuántas veces lo cambió el juego */
 unsigned g_polls; /* para las estadísticas de ohci.c */
 
 static void make_report(unsigned player, uint8_t r[20])
@@ -62,8 +63,10 @@ static void take_rumble(unsigned player, const uint8_t *r, int len)
     if (len < 6) {
         return;
     }
-    g_rumble[player][0] = nc_rd16(r + 2);
-    g_rumble[player][1] = nc_rd16(r + 4);
+    uint16_t a = nc_rd16(r + 2), b = nc_rd16(r + 4);
+    g_rumble_n += a != g_rumble[player][0] || b != g_rumble[player][1];
+    g_rumble[player][0] = a;
+    g_rumble[player][1] = b;
 }
 
 static int xid_control(NcUsbDev *d, const uint8_t *s, uint8_t *data, int len)
@@ -151,6 +154,7 @@ NcUsbDev *nc_xid_gamepad_new(unsigned player)
 {
     Xid *x = calloc(1, sizeof(Xid));
     x->player = player % XID_PLAYERS;
+    g_rumble[x->player][0] = g_rumble[x->player][1] = 0; /* v0.20.26: otro juego */
     x->dev.name = "gamepad";
     x->dev.dev_desc = k_dev_desc;
     x->dev.dev_desc_len = sizeof(k_dev_desc);
@@ -178,3 +182,5 @@ void nc_pad_rumble(unsigned player, uint16_t *left, uint16_t *right)
         *right = g_rumble[player][1];
     }
 }
+
+unsigned nc_pad_rumble_n(void) { return g_rumble_n; }

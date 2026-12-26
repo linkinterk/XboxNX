@@ -107,6 +107,60 @@ static uint64_t cuadro(int reps, uint32_t *out)
     return t0;
 }
 
+/* v0.20.26: los modelos que no cambian quedan convertidos de un cuadro al otro.
+ * El juego cambia un vértice cualquiera cada tanto: a los 4 cuadros, a más tardar,
+ * tiene que verse. Y muchos modelos, más de los que caben (XBOXNX_FIJOS=2 y
+ * RECOMP_VKR_VC_KB=1024): la suma de los cuadros tiene que ser la de XBOXNX_FIJOS=0. */
+static void fijos(void)
+{
+    static uint32_t ref[W * H], b[W * H];
+    float *v = (float *)(void *)(ram + VB);
+    const unsigned nv = (GX + 1) * (GY + 1);
+    unsigned p0, c0, h0 = sw_fijos(&p0, &c0), mal = 0, tarde = 0, desde = 0;
+    srand(5);
+    for (int f = 0; f < 60; f++, desde++) {
+        if (f % 7 == 6) {
+            v[(unsigned)rand() % nv * 8 + 4 + (unsigned)rand() % 3] = (float)(rand() % 100) / 100;
+            desde = 0;
+            sw_set_vs_gpu(false), cuadro(1, ref);
+        } else if (!f) {
+            sw_set_vs_gpu(false), cuadro(1, ref);
+        }
+        sw_set_vs_gpu(true), cuadro(1, b);
+        unsigned d = 0;
+        for (int i = 0; i < W * H; i++) for (int s = 0; s < 32; s += 8) d += abs((int)(ref[i] >> s & 255) - (int)(b[i] >> s & 255)) > 1;
+        if (d) desde >= 4 ? mal++ : tarde++;
+    }
+    unsigned p1, c1, h1 = sw_fijos(&p1, &c1);
+    printf("modelos que no cambian: %u veces sin convertir de 60, %u guardados, %u cambiados; cuadros con lo viejo %u, mal %u\n", h1 - h0, p1 - p0, c1 - c0, tarde, mal);
+    CHECK(!mal && (getenv("XBOXNX_FIJOS") || h1 - h0 >= 40));
+    /* muchos: 48 modelos en lugares distintos, un grupo al azar por cuadro; algunos cambian */
+    uint64_t suma = 7;
+    float *m = (float *)(void *)(ram + 0x00400000u);
+    for (unsigned i = 0; i < 48u * 1024 * 8; i++) m[i] = (i & 7) < 2 ? (float)(rand() % 600) : (i & 7) == 2 ? 1000.0f : (i & 7) == 3 ? 1.0f : (float)(rand() % 100) / 100;
+    for (int f = 0; f < 90; f++) {
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
+        if (f % 3 == 0) { /* uno entero: así las muestras lo ven */
+            unsigned q = (unsigned)rand() % 48;
+            for (unsigned i = 0; i < 1024; i++) m[(q * 1024 + i) * 8 + 5] = (float)(rand() % 100) / 100;
+        }
+        unsigned grupo = (unsigned)(f / 12) * 7 % 48;
+        for (unsigned j = 0; j < 14; j++) {
+            unsigned q = j < 10 ? (grupo + j) % 48 : (unsigned)rand() % 48;
+            sw_method(0x1720, 0x00400000u + q * 32768), sw_method(0x172C, 0x00400000u + q * 32768 + 16);
+            sw_method(0x17FC, 5);
+            for (unsigned i = 0; i + 5 < 1024; i += 6) sw_method(0x1800, i | (i + 1) << 16), sw_method(0x1800, (i + 2) | (i + 3) << 16), sw_method(0x1800, (i + 4) | (i + 5) << 16);
+            sw_method(0x17FC, 0);
+        }
+        gpu_flush_surface(FA);
+        gpu_end_frame(), sw_frame_end();
+        for (int i = 0; i < W * H; i++) suma = (suma ^ ((uint32_t *)(void *)(ram + FA))[i]) * 0x100000001B3ull;
+    }
+    sw_method(0x1720, VB), sw_method(0x172C, VB + 16);
+    unsigned p2, c2, h2 = sw_fijos(&p2, &c2);
+    printf("48 modelos: %u veces sin convertir de 1260, %u guardados, %u cambiados; suma %016llX\n", h2 - h1, p2 - p1, c2 - c1, (unsigned long long)suma);
+}
+
 /* v0.20.14: relieve y reflejos: etapas que leen a otra. Los mismos métodos
  * dibujados por Vulkan y por el software (que sigue a xemu aparte). */
 #define TN 0x03B00000u /* 16x16 A8R8G8B8 con swizzle: vectores */
@@ -469,6 +523,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < W * H; i++) for (int s = 0; s < 32; s += 8) dif += abs((int)(a[i] >> s & 255) - (int)(b[i] >> s & 255)) > 1;
     CHECK(dif == 0);
     CHECK(sw_pk_reused() > 0 && gpu_stats()->vk_reused > 0);
+    fijos();
     { /* el juego cambia los vértices en medio del cuadro: no se usan los viejos */
         unsigned r0 = sw_pk_reused();
         float *q = (float *)(void *)(ram + VB);

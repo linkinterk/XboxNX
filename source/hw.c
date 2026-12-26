@@ -491,6 +491,7 @@ bool hw_init(Kernel *k)
     return true;
 }
 
+unsigned hw_draws_since_flip(void) { return __atomic_load_n(&g_hw.cur.draws, __ATOMIC_RELAXED); }
 const HwStats *hw_stats(void) { return &g_hw.st; }
 
 static uint32_t pmc_intr(void);

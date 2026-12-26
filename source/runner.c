@@ -19,6 +19,7 @@ static bool kernel_fast(Cpu *c, unsigned ord);
 /* Pila del hilo de arranque */
 #define MAIN_STACK_SIZE  (256u * 1024u)
 #define QUANTUM          2000000u   /* instrucciones por turno (~2 ms virtuales) */
+#define QUANTUM_CEDIDO   200000u    /* v0.20.26: el de quien aprovecha una espera de otro */
 #define KCALL_COST_INSTR 1500u      /* v0.18.95: lo que cuesta una llamada al kernel, en instrucciones (v0.18.96: 600 -> 1500, ~2 us del Xbox) */
 
 unsigned runner_log_len(const Runner *r)
@@ -120,6 +121,9 @@ static void reschedule(Runner *r, bool preempt)
     }
     r->k->held = false;
     if (kps_schedule(r->k, &r->cpu, preempt)) {
+        if (r->k->turno_corto) {
+            r->quantum_left = QUANTUM_CEDIDO;
+        }
         r->cpu.stop = CPU_RUNNING;
         return;
     }

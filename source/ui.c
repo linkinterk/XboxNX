@@ -1203,6 +1203,15 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 fprintf(f, "Texturas revisadas por cuadro: %.0f, %.1f MB\n", (double)tc / (fr ? fr : 1), tb / 1048576.0 / (fr ? fr : 1));
             }
             fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
+            { /* v0.20.26 */
+                static unsigned p_fh, p_fp, p_fc, p_vib, p_ced;
+                unsigned fp, fc, fh = sw_fijos(&fp, &fc), vib = nc_pad_rumble_n(), ced = s->run && s->run->k ? s->run->k->cedidos : 0;
+                uint16_t vg = 0, vc = 0;
+                nc_pad_rumble(0, &vg, &vc);
+                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u · vibración: %u cambios (ahora %u y %u)\n",
+                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(vib, p_vib), vg, vc);
+                p_fh = fh, p_fp = fp, p_fc = fc, p_vib = vib, p_ced = ced;
+            }
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);
             p_vsd = gs->vs_draws, p_vsw = gs->vs_wait, p_vdr = gs->draws;

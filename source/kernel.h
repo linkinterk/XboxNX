@@ -249,6 +249,11 @@ typedef struct Kernel {
     uint64_t idle_ns_skipped;    /* tiempo virtual saltado en bucles de espera */
     uint64_t skip_busy_ns, skip_busy_total; /* v0.22.10: de él, con el push buffer en marcha (en este cuadro; en total) */
     uint32_t skip_flips;         /* los cuadros mostrados cuando empezó skip_busy_ns */
+    /* v0.20.26: turnos para los hilos de menos prioridad (kps.c) */
+    bool cede;                   /* el hilo actual solo espera a la GPU: el turno, para otro */
+    bool turno_corto;            /* y ese turno es corto (runner.c) */
+    bool carga_prueba;           /* pruebas: como si estuviera cargando */
+    unsigned cedidos;            /* cuántas veces */
 } Kernel;
 
 bool kernel_init(Kernel *k, Vm *vm);

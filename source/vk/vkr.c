@@ -189,7 +189,8 @@ struct VkrTex {
  * frame may read the old copy. The region is per slot because the GPU reads
  * a slot's buffer until the slot is free again; when it fills, the slot's
  * spans are dropped the next time the slot is taken. */
-#define VKR_VC_BYTES (24u << 20)        /* per slot, after VKR_BUF_BYTES */
+#define VKR_VC_BYTES (48u << 20)        /* per slot, after VKR_BUF_BYTES (XboxNX: 24 -> 48, vc_by_id) */
+#define VKR_VI_ENTRIES 8192u            /* XboxNX: vc_by_id, a power of two */
 #define VKR_VC_ENTRIES 8192u            /* a power of two */
 #define VKR_VC_MIN 1024u                /* smaller spans are copied at each draw */
 #define VKR_VC_REVERIFY 32u             /* flips at most between full hashes of a kept span */
@@ -235,6 +236,7 @@ typedef struct {
     int urec;                       /* ucmd is recording */
     uint32_t nup;                   /* uploads moved there this frame */
     struct VkrVSpan *vc;            /* h2nx: kept vertex spans (VKR_VC_ENTRIES) */
+    struct VkrVId { uint64_t id; uint32_t off; } *vi;   /* XboxNX: the ones with a number (VKR_VI_ENTRIES) */
     uint32_t vc_next;               /* their region's next free byte */
     int vc_full;                    /* the region ran out: emptied when the slot is next taken */
 } VkrFrame;
@@ -1308,8 +1310,11 @@ static VkImageAspectFlags ds_aspect(const VkrContext *c)
 
 static void use_frame(VkrContext *c, int i)
 {
-    if (c->fr[i].vc_full && c->fr[i].vc) {      /* nothing recorded into the slot yet */
-        memset(c->fr[i].vc, 0, VKR_VC_ENTRIES * sizeof *c->fr[i].vc);
+    if (c->fr[i].vc_full && (c->fr[i].vc || c->fr[i].vi)) {     /* nothing recorded into the slot yet */
+        if (c->fr[i].vc)
+            memset(c->fr[i].vc, 0, VKR_VC_ENTRIES * sizeof *c->fr[i].vc);
+        if (c->fr[i].vi)
+            memset(c->fr[i].vi, 0, VKR_VI_ENTRIES * sizeof *c->fr[i].vi);
         c->fr[i].vc_next = 0;
         c->fr[i].vc_full = 0;
     }
@@ -3630,6 +3635,7 @@ void vkr_destroy(VkrContext *c)
         vkDestroyBuffer(c->dev, c->fr[i].buf, NULL);
         vkFreeMemory(c->dev, c->fr[i].buf_mem, NULL);
         free(c->fr[i].vc);
+        free(c->fr[i].vi);
         vkDestroyFence(c->dev, c->fr[i].fence, NULL);
         if (c->fr[i].pfence) vkDestroyFence(c->dev, c->fr[i].pfence, NULL);
     }
@@ -6209,6 +6215,50 @@ static uint32_t vc_place(VkrContext *c, const uint8_t *src, uint32_t bytes)
     return off;
 }
 
+/* XboxNX v0.20.26: vc_place for vertices that come with a number: the caller
+ * keeps them converted from one frame to the next, and gives them a new number
+ * when the guest changes them, so the copy here needs no check. 0xFFFFFFFF: no
+ * room, copy them with the draw. */
+static uint32_t vc_by_id(VkrContext *c, uint64_t id, const void *src, uint32_t bytes)
+{
+    VkrFrame *f = &c->fr[c->cur];
+    uint32_t h = (uint32_t)(id * 0x9E3779B97F4A7C15ull >> 40), i, off;
+    struct VkrVId *e = NULL;
+    if (!f->vi && !(f->vi = (struct VkrVId *)calloc(VKR_VI_ENTRIES, sizeof *f->vi)))
+        return 0xFFFFFFFFu;
+    for (i = 0; i < 8u; i++) {
+        struct VkrVId *t = &f->vi[(h + i) & (VKR_VI_ENTRIES - 1u)];
+        if (t->id == id) {
+            c->vc_hits++; c->vc_saved += bytes;
+            return t->off;
+        }
+        if (!t->id) {
+            e = t;
+            break;
+        }
+    }
+    if (!e)
+        e = &f->vi[h & (VKR_VI_ENTRIES - 1u)];
+    {
+        static uint32_t max;
+        if (!max) {
+            const char *e = getenv("RECOMP_VKR_VC_KB");     /* tests */
+            max = e && atoi(e) > 0 ? (uint32_t)atoi(e) << 10 : VKR_VC_BYTES;
+        }
+        if (f->vc_next + bytes > max) {
+            f->vc_full = 1;
+            return 0xFFFFFFFFu;
+        }
+    }
+    off = VKR_BUF_BYTES + f->vc_next;
+    f->vc_next += (bytes + 15u) & ~15u;
+    memcpy(c->buf_map + off, src, bytes);
+    e->id = id;
+    e->off = off;
+    c->vc_copies++; c->vc_copied += bytes;
+    return off;
+}
+
 /* h2nx: 1 for a draw to leave out while its pipeline compiles. Where a
  * light reaches a model the game draws the model again, twice: into alpha
  * alone (how much of the light arrives), then added to the picture, times
@@ -6329,6 +6379,13 @@ static int draw_vsh_any(VkrContext *c, const float *in, uint32_t nverts, uint32_
         vb = c->vs_kept[st->vs_id & 2047u].off;
         kept = 1;
         c->vs_kept_hits++;
+    } else if (!raw && st->vs_id && st->vs_keep && c->vc_on) {
+        uint32_t o = vc_by_id(c, st->vs_id, in, in_bytes);
+        if (o != 0xFFFFFFFFu) {
+            vb = o;
+            kept = 1;
+            c->vs_kept_hits++;
+        }
     }
     ib = kept ? end : vb + in_bytes;
     end = ib + nidx * 4;

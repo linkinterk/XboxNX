@@ -46,6 +46,7 @@ typedef struct {
     int      clip_mode;
     float    clip_min, clip_max;
     uint64_t vs_id;                 /* XboxNX: not 0: the same number, the same vertices (vkr_draw_vsh) */
+    int vs_keep;                    /* XboxNX v0.20.26: in later frames too: worth keeping (vc_by_id) */
     int      vs_flags;              /* XboxNX: xnx_vsh.vert: 1 no specular colour, 2 its alpha is 1 */
     int      near_open;             /* h2nx: ZCLAMP: nothing is cut at the near plane (vertex programs) */
     /* h2nx: polygon offset (SET_POLY_OFFSET_FILL_ENABLE, SET_POLYGON_OFFSET_SCALE_FACTOR

@@ -33,6 +33,7 @@
 #include "vkprobe.h"
 #include "hw.h"
 #include "ui.h"
+#include "vibra.h"
 #include "actualizar.h"
 #include "enviar.h"
 #include "usb/usb.h"
@@ -41,7 +42,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.25"
+#define APP_VER   "0.20.26"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -159,6 +160,7 @@ static unsigned g_lang = 5, g_region;
 static bool g_wide;
 /* v0.18.89 (de la 0.18.86.4): la imagen del juego */
 static unsigned g_scale = 1; /* v0.20.0: escala interna con Vulkan */
+static unsigned g_vibra = VIBRA_NORMAL; /* v0.20.26 */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
 static int g_brillo, g_contraste = 100, g_saturacion = 100, g_gamma = 100;
 
@@ -181,6 +183,7 @@ static void ajustes_guardar(void)
                 hw_frameskip(), g_pfifo_want ? 1 : 0, g_lang, g_region, g_wide ? 1 : 0);
         fprintf(f, "escala=%u\nfps=%d\n", g_scale, g_fps_on ? 1 : 0); /* v0.20.0 */
         fprintf(f, "red=%d\n", net_mode()); /* v0.23.0 */
+        fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
         fprintf(f, "brillo=%d\ncontraste=%d\nsaturacion=%d\ngamma=%d\n", g_brillo, g_contraste, g_saturacion, g_gamma);
         fclose(f);
     }
@@ -218,6 +221,8 @@ static void ajustes_leer(void)
             g_scale = v;
         } else if (sscanf(line, "red=%u", &v) == 1 && v <= 2) {
             net_set_mode((int)v);
+        } else if (sscanf(line, "vibracion=%u", &v) == 1 && v < VIBRA_N) {
+            g_vibra = v;
         } else if (sscanf(line, "fps=%u", &v) == 1) {
             g_fps_on = v != 0;
         } else {
@@ -1191,7 +1196,18 @@ static void menu_build(int act)
             MENU_VAL(menu_add(m[i][0], false, false), "%s", m[i][1]);
         }
         MENU_VAL(menu_add("Cambiar los botones", false, false), "pendiente");
-        MENU_VAL(menu_add("Vibración", false, false), "pendiente");
+        { /* v0.20.26 */
+            static const char *const nv[VIBRA_N] = {"No", "Suave", "Normal", "Fuerte"};
+            r = menu_add("Vibración", true, false);
+            if (HIT) {
+                g_vibra = (g_vibra + VIBRA_N + (unsigned)d) % VIBRA_N, save = true;
+                vibra_probar();
+            }
+            MENU_VAL(r, "%s", nv[g_vibra]);
+            if (g_vibra && !vibra_permitida()) {
+                snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "La vibración está apagada en la consola: Configuración → Controles y sensores");
+            }
+        }
         break;
     }
     case 2: { /* Pantalla */
@@ -1550,11 +1566,22 @@ int main(int argc, char **argv)
         }
     }
 
+    if (opt_file("sin_guardar_modelos.txt")) { /* v0.20.26: nv2a_sw.c, para probar */
+        setenv("XBOXNX_FIJOS", "0", 1);
+    }
+
     while (appletMainLoop()) {
         clocks_hold(); /* v0.22.9 */
         padUpdate(&pad);
         u64 k = padGetButtonsDown(&pad);
         bool playing = g_ui.screen == UI_RUN && g_ui.run_screen;
+        { /* v0.20.26: la vibración; en el menú, en pausa o con el juego detenido, quieta */
+            uint16_t vg = 0, vc = 0;
+            if (playing && !g_ui.menu && g_run.state == RUN_ACTIVE) {
+                nc_pad_rumble(0, &vg, &vc);
+            }
+            vibra_tick(g_vibra, vg, vc);
+        }
 
         /* toque: posición del dedo al apoyarlo */
         int tx = -1, ty = -1;
@@ -2080,6 +2107,7 @@ int main(int argc, char **argv)
     crash_step("parar los hilos de ayuda");
     workers_exit();
     crash_step("parar el sonido");
+    vibra_tick(VIBRA_NO, 0, 0);
     sound_exit();
     clocks_restore();
     /* la GPU, en orden y antes de soltar la RAM del Xbox (si no, el driver lo

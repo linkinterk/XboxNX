@@ -64,7 +64,7 @@ pantallas, los botones de la barra de abajo también se tocan.
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
 - **General:** en la biblioteca, idioma, región, formato 4:3 o 16:9, velocidad del reloj, actualizar y pruebas de la consola; en el juego, seguir, velocidad del reloj, traductor, ver el registro y detener.
-- **Controles:** qué botón es cuál. Cambiarlos y la vibración están pendientes.
+- **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
 - **Red:** apagada, System Link o Insignia, y cómo va la conexión.
@@ -121,7 +121,8 @@ Todo queda en `sd:/switch/XboxNX/`:
 | `diagnostico.txt` | con cualquier juego menos Halo 2: qué pide que falte, y en qué estaba si se detiene o no muestra imagen |
 
 Para probar sin alguna parte, crea un archivo vacío con ese nombre: `jit_simple.txt`,
-`sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`, `sin_perfil_gpu.txt`.
+`sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`, `sin_perfil_gpu.txt`,
+`sin_guardar_modelos.txt`.
 
 ### Mandar los registros solos a tu GitHub
 
@@ -204,7 +205,7 @@ intérprete con qemu, el kernel, la red y los gráficos (`tests/`,
 - Otros juegos.
 - Confirmar Insignia y System Link en consolas.
 - La causa real de que el tranvía de Cairo Station se borre (hoy hay un parche).
-- Vibración, cambiar botones y chat de voz.
+- Cambiar botones y chat de voz.
 
 ## Créditos y licencia
 

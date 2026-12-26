@@ -73,6 +73,8 @@ uint32_t sw_zpass_result(void);
  * usaron vértices ya armados en su cuadro */
 void sw_frame_end(void);
 unsigned sw_pk_reused(void);
+/* v0.20.26: modelos que se dibujaron como en el cuadro anterior, sin convertirlos; los que se guardaron y los que cambiaron */
+unsigned sw_fijos(unsigned *puestos, unsigned *cambiados);
 /* 4c: el vertex program en el GPU (por defecto sí). */
 void sw_set_vs_gpu(bool on);
 

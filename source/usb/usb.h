@@ -109,6 +109,8 @@ typedef struct NcPadState {
 void nc_pad_set(unsigned player, const NcPadState *s);
 /* The last rumble strengths the title sent. */
 void nc_pad_rumble(unsigned player, uint16_t *left, uint16_t *right);
+/* v0.20.26: how many times a title changed them (for the log). */
+unsigned nc_pad_rumble_n(void);
 
 /* ohci.c: el primer controlador USB del Xbox (0xFED00000, IRQ 1) con un
  * control para el jugador 1, a tiempo virtual (un cuadro USB por ms). */

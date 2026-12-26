@@ -111,6 +111,7 @@ typedef struct GpuDraw {
     /* v0.22.0: no es 0: vs_pk sigue ahí hasta que la GPU termine el cuadro (no
      * hay que copiarlo a la cola) y el mismo número son los mismos vértices */
     uint64_t vs_pk_id;
+    bool vs_fijo; /* v0.20.26: y ese número vale en los cuadros que siguen (modelos que no cambian) */
     bool query; /* contar los píxeles que pasan Z (prueba de visibilidad) */
     unsigned epoch; /* v0.20.23: g_gpu_epoch cuando se armó */
 } GpuDraw;

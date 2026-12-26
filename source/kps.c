@@ -677,6 +677,26 @@ static void irq_start(Kernel *k, uint32_t lines, uint8_t irql)
  * push buffer todavía en marcha: dos vblanks y un poco (un juego de 30 FPS). */
 #define SKIP_BUSY_NS 36000000u
 
+/* v0.20.26: el juego está cargando y mientras tanto dibuja sin parar, sin mostrar
+ * cuadros. Conker, al empezar cada parte: un bucle pinta la barra miles de veces,
+ * y otro hilo, de menos prioridad, descomprime el nivel. En la consola la gráfica
+ * no da abasto y ese bucle duerme casi todo el tiempo, y el otro trabaja; aquí el
+ * dibujo es rápido, el bucle nunca dormía, y el que carga solo tenía uno de cada
+ * ocho turnos: medio segundo de trabajo tardaba siete. */
+#define CARGA_DIBUJOS 3000u
+static bool cargando(const Kernel *k) { return k->carga_prueba || hw_draws_since_flip() > CARGA_DIBUJOS; }
+
+static bool otro_listo(const Kernel *k)
+{
+    for (int i = 0; i < K_MAX_THREADS; i++) {
+        const KThread *t = &k->threads[i];
+        if (i != k->cur && i != k->isr_thread && t->state == KT_READY && !t->suspend) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void kps_idle_skip(Kernel *k, bool own)
 {
     if (k->in_isr) {
@@ -721,6 +741,13 @@ void kps_idle_skip(Kernel *k, bool own)
             k->skip_busy_ns = 0;
         }
         if (!own || k->skip_busy_ns >= SKIP_BUSY_NS || !kps_next_deadline(k, &next) || next <= k->now_ns) {
+            /* v0.20.26: espera de verdad: que la use otro hilo, aunque tenga menos
+             * prioridad. Un turno corto, para volver pronto a este. */
+            if (rd8(k, K_KPCR_VA + PCR_IRQL) < 2 && otro_listo(k)) {
+                k->cede = true;
+                k->cedidos++;
+                return;
+            }
             /* v0.18.79: el push buffer se está haciendo en su hilo (el juego
              * espera a la GPU): el tiempo corre como el de verdad */
             k->now_ns += hw_pfifo_wait(1000000u);
@@ -961,7 +988,13 @@ bool kps_schedule(Kernel *k, Cpu *c, bool preempt)
         }
         /* el de más prioridad; entre iguales, el siguiente al actual. Cada 8
          * cuantos, el siguiente sin mirar prioridad (que nadie se quede sin CPU). */
-        bool rr = preempt && !k->in_isr && (++k->quantum_count % 8) == 0;
+        bool rr = preempt && !k->in_isr && (++k->quantum_count % (cargando(k) ? 2 : 8)) == 0;
+        k->turno_corto = false;
+        if (k->cede && !k->in_isr) { /* v0.20.26 */
+            rr = true;
+            k->turno_corto = !cargando(k);
+        }
+        k->cede = false;
         int pick = -1;
         for (int n = 1; n <= K_MAX_THREADS; n++) {
             int i = ((prev < 0 ? 0 : prev) + n) % K_MAX_THREADS;
