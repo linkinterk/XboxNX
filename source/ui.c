@@ -1262,8 +1262,8 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 unsigned vm = nc_pad_rumble_msgs();
                 uint16_t vg = 0, vc = 0;
                 nc_pad_rumble(0, &vg, &vc);
-                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u; a hilos que llevaban mucho sin correr: %u (y %u por delante) · esperas a la GPU que ya habían pasado: %u · vibración: %u avisos del juego, %u cambios (ahora %u y %u) · %u dibujos dejados para cuando su efecto esté listo\n",
-                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(ham, p_ham), RDELTA(imp, p_imp), RDELTA(pas, p_pas), RDELTA(vm, p_vm), RDELTA(vib, p_vib), vg, vc,
+                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u; a hilos que llevaban mucho sin correr: %u (y %u por delante) · esperas a la GPU que ya habían pasado: %u · errores que lanzó y atrapó el juego: %u (el último: %s) · vibración: %u avisos del juego, %u cambios (ahora %u y %u) · %u dibujos dejados para cuando su efecto esté listo\n",
+                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(ham, p_ham), RDELTA(imp, p_imp), RDELTA(pas, p_pas), s->run && s->run->k ? s->run->k->excepciones : 0, s->run && s->run->k && s->run->k->excepcion[0] ? s->run->k->excepcion : "ninguno", RDELTA(vm, p_vm), RDELTA(vib, p_vib), vg, vc,
                         RDELTA(gs->vs_skip, p_vsk));
                 p_vm = vm, p_vsk = gs->vs_skip;
                 p_fh = fh, p_fp = fp, p_fc = fc, p_vib = vib, p_ced = ced, p_ham = ham, p_imp = imp, p_pas = pas;

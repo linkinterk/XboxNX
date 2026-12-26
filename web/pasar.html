@@ -21,6 +21,7 @@ ul{list-style:none;margin:14px 0 0;padding:0}
 li{background:#1f1f1f;border-radius:14px;padding:13px 16px;margin-bottom:10px;overflow-wrap:anywhere}
 .fila{display:flex;gap:12px;justify-content:space-between;align-items:baseline}
 .gris{color:#b4b8bc;font-size:15px}
+.pct{flex:none;white-space:nowrap}
 .bien{color:#81c784}.mal{color:#ef9a9a}.ojo{color:#ffd54f}
 .barra{height:8px;border-radius:4px;background:#333;margin:10px 0 6px;overflow:hidden}
 .barra i{display:block;height:100%;width:0;background:#81c784}
@@ -38,7 +39,7 @@ button.si{background:#2e7d32}
 </main>
 <script>
 'use strict';
-const TRAMO = 512 * 1048576, COLA = 65536;
+const TRAMO = 128 * 1048576, COLA = 65536;
 const $ = i => document.getElementById(i), cola = [];
 let trabajando = false;
 
@@ -168,6 +169,7 @@ async function intenta(i) {
     if (r.listo) { avanza(i, i.f.size); acaba(i, r.nota || 'Listo', r.nota ? 'ojo' : 'bien'); return true; }
     if (!(r.tiene > d)) return false;
     d = r.tiene;
+    i.fallas = 0;
   }
   return true;
 }
@@ -181,7 +183,16 @@ function pregunta(i, texto, si) {
     i.li.append(a, b);
   });
 }
-function acaba(i, texto, clase) { i.fin = true; pinta(i, texto, clase); i.para.remove(); }
+/* otra: con un botón para seguir donde quedó, sin elegirlo de nuevo */
+function acaba(i, texto, clase, otra) {
+  i.fin = true;
+  pinta(i, texto, clase);
+  i.para.remove();
+  if (!otra) return;
+  const b = el('button', 'si', 'Seguir');
+  b.onclick = () => { b.remove(); i.fin = false; i.fallas = 0; i.t0 = i.v = 0; pinta(i, 'En espera'); i.li.append(i.para); trabaja(); };
+  i.li.append(b);
+}
 
 async function trabaja() {
   if (trabajando) return;
@@ -195,8 +206,9 @@ async function trabaja() {
     while (!i.fin) {
       try { if (await intenta(i)) break; } catch (e) {
         if (i.fin) break;
-        if (e.cod === 400 || e.cod === 403 || e.cod === 500 || e.cod === 507) { acaba(i, e.message || 'No se pudo guardar', 'mal'); break; }
-        pinta(i, e.cod === 503 && e.message ? e.message + '...' : 'Se cortó. Sigue solo en cuanto conteste la consola (deja abierta "Pasar juegos").', 'ojo');
+        if (e.cod === 400 || e.cod === 403) { acaba(i, e.message || 'No se pudo guardar', 'mal'); break; }
+        if (e.cod === 507 || e.cod === 500 && ++i.fallas > 5) { acaba(i, e.message || 'No se pudo guardar', 'mal', true); break; }
+        pinta(i, e.message && e.cod ? e.message + '. Se vuelve a intentar...' : 'Se cortó. Sigue solo en cuanto conteste la consola (deja abierta "Pasar juegos").', 'ojo');
         i.t0 = 0;
       }
       await espera(1500);
@@ -209,12 +221,13 @@ async function trabaja() {
 function agrega(fs) {
   for (const f of fs) {
     if (cola.some(x => x.n === f.name && !x.fin)) continue;
-    const i = { f, n: f.name, fin: false, li: el('li') }, b = el('div', 'barra'), c = el('div', 'fila');
+    for (let k; (k = cola.findIndex(x => x.n === f.name)) >= 0; cola.splice(k, 1)) cola[k].li.remove();
+    const i = { f, n: f.name, fin: false, fallas: 0, li: el('li') }, b = el('div', 'barra'), c = el('div', 'fila');
     i.barra = el('i'); b.append(i.barra);
-    i.pct = el('span', 'gris', '');
+    i.pct = el('span', 'gris pct', '');
     i.nota = el('div', 'gris', 'En espera');
-    i.para = el('button', '', 'Cancelar');
-    i.para.onclick = () => { acaba(i, 'Cancelado. Lo que ya llegó queda guardado.', 'gris'); if (i.x) i.x.abort(); };
+    i.para = el('button', '', 'Detener');
+    i.para.onclick = () => { acaba(i, 'Detenido. Lo que ya llegó queda guardado.', 'gris', true); if (i.x) i.x.abort(); };
     c.append(el('span', '', f.name), i.pct);
     i.li.append(c, b, i.nota, i.para);
     $('cola').append(i.li);

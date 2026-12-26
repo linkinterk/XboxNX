@@ -106,6 +106,8 @@ static struct {
     Con con[NCON];
     Sub sub[NSUB];
     int llegaron;
+    uint64_t ultimo;                  /* dónde terminó el último tramo */
+    unsigned lineas;                  /* de recibir.txt */
     char ip_visto[24];
     pthread_mutex_t mx;               /* lo que ve la pantalla */
     RecInfo info;
@@ -138,7 +140,40 @@ static void nucleo(int c)
 #endif
 }
 
-/* ---- nombres y archivos ---- */
+/* v0.20.37, recibir.txt: qué pasó con cada envío (se empieza de nuevo cada vez
+ * que se abre la pantalla), para ver por qué se cortó. */
+#ifdef __SWITCH__
+#define REGISTRO "sdmc:/switch/XboxNX/recibir.txt"
+#endif
+static void apunta(const char *f, ...) __attribute__((format(printf, 1, 2)));
+static void apunta(const char *f, ...)
+{
+#ifdef REGISTRO
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mx);
+    FILE *o = R.lineas < 400 ? fopen(REGISTRO, R.lineas ? "a" : "w") : NULL;
+    R.lineas++;
+    if (o) {
+        time_t t = time(NULL);
+        struct tm tm;
+        localtime_r(&t, &tm);
+        fprintf(o, "%02d:%02d:%02d ", tm.tm_hour, tm.tm_min, tm.tm_sec);
+        va_list v;
+        va_start(v, f);
+        vfprintf(o, f, v);
+        va_end(v);
+        fputc('\n', o);
+        fclose(o);
+    }
+    pthread_mutex_unlock(&mx);
+#else
+    (void)f;
+#endif
+}
+
+/* ---- nombres y archivos ----
+ * En la Switch, un archivo abierto para escribir no se puede abrir otra vez, y
+ * stat lo abre para mirar cuánto mide: con uno que se está escribiendo, falla. */
 
 static const char *extension(const char *n)
 {
@@ -343,17 +378,42 @@ static bool agranda(Sub *s)
     return s->fd >= 0;
 }
 
+/* v0.20.37: la tarjeta falló al escribir: otra vez el archivo, en donde iba. */
+static bool reabre(Sub *s)
+{
+    char p[512];
+    if (s->fd >= 0) {
+        close(s->fd);
+    }
+    ruta_parte(p, sizeof(p), s->nombre, s->parte);
+    s->fd = open(p, O_WRONLY);
+    return s->fd >= 0 && lseek(s->fd, 0, SEEK_END) >= (off_t)s->en_parte && ftruncate(s->fd, (off_t)s->en_parte) == 0 &&
+           lseek(s->fd, (off_t)s->en_parte, SEEK_SET) == (off_t)s->en_parte;
+}
+
 static bool escribe(Sub *s, const uint8_t *b, size_t n)
 {
+    unsigned fallas = 0;
     while (n) {
         if (!s->grande && s->en_parte >= P.tope && !agranda(s)) {
             break;
         }
         size_t q = !s->grande && s->en_parte + n > P.tope ? (size_t)(P.tope - s->en_parte) : n;
         ssize_t r = write(s->fd, b, q);
-        if (r <= 0) {
-            break;
+        if (r <= 0) { /* v0.20.37: a veces es de un momento: hasta 5 veces, unos 5 segundos */
+            int e = errno;
+            apunta("%s: la tarjeta no escribió en %llu (error %d, intento %u)", s->nombre, (unsigned long long)s->escrito, e, fallas + 1);
+            if (e == ENOSPC || fallas >= 5) {
+                errno = e;
+                break;
+            }
+            usleep(150000u << fallas++);
+            if (!reabre(s)) {
+                apunta("%s: no se volvió a abrir (error %d)", s->nombre, errno);
+            }
+            continue;
         }
+        fallas = 0;
         b += r;
         n -= (size_t)r;
         s->en_parte += (uint64_t)r;
@@ -517,11 +577,17 @@ static void sub_suelta(Sub *s, bool sigue)
         R.llegaron++;
         s->recibido = s->escrito;
         s->total = s->escrito;
+        apunta("%s: llegó entero, %llu %s", s->nombre, (unsigned long long)s->escrito, s->nota);
         anota(s, REC_LISTO, s->nota);
     } else if (s->fallo) {
+        apunta("%s: mal en %llu: %s", s->nombre, (unsigned long long)s->escrito, s->nota);
         anota(s, REC_MAL, s->nota[0] ? s->nota : "No se pudo guardar");
     } else {
         s->recibido = s->escrito;
+        R.ultimo = s->escrito;
+        if (!sigue) {
+            apunta("%s: se cortó en %llu", s->nombre, (unsigned long long)s->escrito);
+        }
         anota(s, sigue ? REC_LLEGANDO : REC_CORTADO, "");
     }
     pthread_mutex_destroy(&s->mx);
@@ -531,23 +597,34 @@ static void sub_suelta(Sub *s, bool sigue)
 
 static void con_corta(Con *c);
 
+/* ¿Ese juego todavía se está guardando? El navegador volvió a intentar y el
+ * envío de antes no se había dado por cortado: que termine ya. */
+static bool sigue_guardando(const char *n)
+{
+    for (int i = 0; i < NSUB; i++) {
+        if (R.sub[i].usada && !strcmp(R.sub[i].nombre, n)) {
+            for (int k = 0; k < NCON; k++) {
+                if (R.con[k].tipo && R.con[k].sub == &R.sub[i]) {
+                    con_corta(&R.con[k]);
+                }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Un juego que empieza (o sigue) en el byte desde. NULL: por qué no, en *cod
  * (como los de HTTP) y err. */
 static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar, int *cod, char *err, size_t cap)
 {
     Sub *s = NULL;
     *cod = 503;
+    if (sigue_guardando(n)) {
+        snprintf(err, cap, "Un momento: terminando de guardar lo anterior");
+        return NULL;
+    }
     for (int i = 0; i < NSUB; i++) {
-        if (R.sub[i].usada && !strcmp(R.sub[i].nombre, n)) {
-            /* el navegador vuelve a intentar y el de antes todavía no se dio por cortado */
-            for (int k = 0; k < NCON; k++) {
-                if (R.con[k].tipo && R.con[k].sub == &R.sub[i]) {
-                    con_corta(&R.con[k]);
-                }
-            }
-            snprintf(err, cap, "Un momento: terminando de guardar lo anterior");
-            return NULL;
-        }
         s = s ? s : R.sub[i].usada ? NULL : &R.sub[i];
     }
     if (!s) {
@@ -578,9 +655,13 @@ static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar
     uint64_t en = 0;
     partes = partes ? partes : 1;
     ruta_parte(p, sizeof(p), n, partes);
-    int fd = open(p, O_WRONLY | O_CREAT, 0666);
     *cod = 500;
-    if (fd < 0 || (desde && (!mide(p, &en) || lseek(fd, (off_t)en, SEEK_SET) != (off_t)en))) {
+    /* v0.20.37: cuánto mide, antes de abrirlo. Al revés, en la Switch fallaba
+     * siempre: ningún juego pasaba del primer tramo. */
+    bool ok = !desde || mide(p, &en);
+    int fd = ok ? open(p, O_WRONLY | O_CREAT, 0666) : -1;
+    if (fd < 0 || lseek(fd, (off_t)en, SEEK_SET) != (off_t)en) {
+        apunta("%s: no se pudo abrir para seguir en %llu (error %d)", n, (unsigned long long)desde, errno);
         snprintf(err, cap, "No se pudo escribir en la tarjeta SD");
         if (fd >= 0) {
             close(fd);
@@ -616,6 +697,9 @@ static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar
         close(fd);
         snprintf(err, cap, "No hay memoria");
         return NULL;
+    }
+    if (!desde || desde != R.ultimo) { /* no en cada tramo */
+        apunta("%s: empieza en %llu de %llu", n, (unsigned long long)desde, (unsigned long long)total);
     }
     anota(s, REC_LLEGANDO, "");
     return s;
@@ -826,6 +910,14 @@ static void carpeta(bool medias, void (*fn)(Texto *, const char *, uint64_t, tim
             continue;
         }
         ruta(p, sizeof(p), e->d_name);
+        const Sub *s = NULL; /* v0.20.37: el que está llegando no se puede medir */
+        for (int i = 0; parte && i < NSUB; i++) {
+            s = R.sub[i].usada && !strcmp(R.sub[i].nombre, n) ? &R.sub[i] : s;
+        }
+        if (s) {
+            fn(o, n, s->escrito, time(NULL));
+            continue;
+        }
         if (stat(p, &st) != 0 || S_ISDIR(st.st_mode)) {
             continue;
         }
@@ -1097,6 +1189,10 @@ static void web_pide(Con *c, size_t cab)
     if (!post && !strcmp(u2, "/hay")) {
         uint64_t t = 0, total = consulta_n(q, "t");
         unsigned partes;
+        if (sigue_guardando(n)) { /* v0.20.37: a medio guardar no se sabe cuánto hay */
+            responde_err(c, 503, "Un momento: terminando de guardar lo anterior");
+            return;
+        }
         int esta = !entero(n, &t) ? 0 : t == total ? 1 : 2;
         uint64_t tiene = a_medias(n, &partes);
         int l = snprintf(j, sizeof(j), "{\"esta\":%d,\"tiene\":%llu,\"cola\":%u,\"libre\":%llu}", esta, (unsigned long long)tiene,
@@ -1407,8 +1503,8 @@ static void paso_web(Con *c, bool lee)
         }
         break;
     case W_CIERRA: /* lo que todavía venga se tira: cerrar de golpe borraría la respuesta */
-        if (lee) {
-            char tira[4096];
+        if (lee) { /* v0.20.37: mientras siga llegando (antes, 2 segundos: el navegador perdía el porqué) */
+            static uint8_t tira[65536];
             for (int i = 0; i < 64; i++) {
                 ssize_t r = recv(c->fd, tira, sizeof(tira), 0);
                 if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
@@ -1418,6 +1514,7 @@ static void paso_web(Con *c, bool lee)
                 if (r < 0) {
                     break;
                 }
+                c->visto = ahora();
             }
         }
         break;
@@ -1701,7 +1798,9 @@ bool recibir_abre(const char *dir, const char *version, const char *insignia)
     memset(&R.info, 0, sizeof(R.info));
     R.ip_visto[0] = 0;
     R.llegaron = 0;
+    R.ultimo = 0;
     R.quit = false;
+    R.lineas = 0;
     pthread_attr_t at;
     pthread_attr_init(&at);
     pthread_attr_setstacksize(&at, 0x40000);

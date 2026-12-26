@@ -121,6 +121,8 @@ void diag_full(const Runner *r, const char *why)
             fprintf(f, " %s×%u", x ? x->name : "?", (unsigned)r->counts[o]);
         }
     }
+    fprintf(f, "\nerrores que lanzó el juego (RtlRaiseException): %u · el último: %s", (unsigned)r->k->excepciones,
+            r->k->excepcion[0] ? r->k->excepcion : "ninguno");
     fprintf(f, "\nGPU: %u cuadros, %u borrados, %u trampas, %u semáforos, espera %u, último registro %08X=%08X %s · muestra %08X, dibuja en %08X\n",
             h->flips, h->clears, h->traps, h->sem_releases, h->pb_stall, (unsigned)h->last_addr, (unsigned)h->last_value,
             h->last_write ? "escrito" : "leído", (unsigned)hw_scanout(), (unsigned)hw_last_target());

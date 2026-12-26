@@ -376,6 +376,12 @@ static void kernel_call(Runner *r)
         reschedule(r, false);
         return;
     }
+    if (ord == K_ORD_SIN_ATENDER) { /* v0.20.37 */
+        r->state = RUN_CPU_STOP;
+        c->stop_eip = vm_rd32(c->vm, c->r[R_ESI] + 0xC);
+        snprintf(r->end, sizeof(r->end), "el juego lanzó un error que nadie atrapó: %.80s", k->excepcion);
+        return;
+    }
     const KExport *e = kernel_export(ord);
     KCallRec *rec = log_new(r);
     rec->ordinal = ord;
@@ -463,6 +469,11 @@ static void kernel_call(Runner *r)
     }
     if (kc.apc) { /* espera alertable con APC pendientes: corren y vuelve STATUS_USER_APC */
         kps_apc_start(k, c, vm_rd32(c->vm, esp), esp + 4 + kernel_pop_bytes(e));
+        c->stop = CPU_RUNNING;
+        return;
+    }
+    if (kc.sigue_en) {
+        c->eip = kc.sigue_en;
         c->stop = CPU_RUNNING;
         return;
     }

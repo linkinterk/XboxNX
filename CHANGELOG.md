@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.37
+
+- **Mortal Kombat: Shaolin Monks: ya salen los menús y la selección de personaje.** El juego dibuja esas pantallas con vértices que traen un 0 donde va el inverso de la profundidad. La gráfica del Xbox los pinta igual; XboxNX los descartaba, y quedaba negro. Vale para cualquier juego que haga lo mismo. Solo cambian los programas de vértices que tienen ese caso, así que los efectos ya guardados de los demás juegos siguen sirviendo.
+- **Pasar juegos por Wi-Fi ya no se corta.** Era un error de XboxNX, no de la tarjeta SD: al empezar el segundo tramo (a los 512 MB) preguntaba el tamaño de un archivo que él mismo tenía abierto, la consola no lo permite, y salía "No se pudo escribir en la tarjeta SD". Ahora, además, si la tarjeta falla un momento, lo intenta de nuevo; los tramos son de 128 MB; la página reintenta sola, y si no puede deja un botón "Seguir". Lo que ya había llegado se aprovecha: se elige la misma ISO y sigue donde iba. El detalle queda en `recibir.txt`.
+- **Unreal Championship 2: se detenía al cargar la partida** ("int3 en 0004CEA4"). El juego lanza un error propio cuando no encuentra algún archivo, lo atrapa él mismo y sigue; a XboxNX le faltaban las dos funciones del sistema que hacen eso (`RtlRaiseException` y `RtlUnwind`). Ya están, para cualquier juego con excepciones de C++ o SEH. Si nadie atrapa el error, el registro dice cuál fue.
+
 ## 0.20.36
 
 - **Unreal Championship 2: seguía sin entrar a la partida.** La 0.20.35 ya le daba turnos al hilo que la carga, pero ese hilo estaba atrapado: esperaba a que la gráfica llegara a cierto punto, el video de la pantalla de carga le quitó el turno justo ahí, y la gráfica pasó de largo. La espera de la biblioteca gráfica del Xbox (D3D) compara de una forma que, si eso pasa, no termina nunca. En la consola casi no puede pasar, porque el video se detiene a cada rato a leer del disco. Ahora XboxNX reconoce esa espera y, si lo que esperaba ya está hecho, la termina. Vale para cualquier juego con esa biblioteca.

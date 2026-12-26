@@ -1769,6 +1769,49 @@ static void espera_pasada_tests(void)
     printf("3h la espera de D3D que la GPU ya pasó: sigue\n");
 }
 
+/* v0.20.37: lanzar y atrapar (tests/excepciones_prueba.s) */
+#include "excepciones_prueba.h"
+static void excepciones_tests(void)
+{
+    const uint32_t T = SCRATCH + 0x600, TXT = SCRATCH + 0x6A0;
+    static const char txt[] = "Can't find file";
+    for (int modo = 0; modo < 2; modo++) { /* bloques (y JIT en ARM64), y de a una */
+        g_pc = 0;
+        uint32_t main_va = here();
+        b1(0xBE); d4(T); /* mov esi, tabla */
+        for (size_t i = 0; i < sizeof(k_exc_prueba); i++) {
+            b1(k_exc_prueba[i]);
+        }
+        boot(main_va);
+        g_run.cpu.use_blocks = modo == 0;
+        g_run.cpu.jit_hot = modo == 0 ? 1 : 0;
+        for (uint32_t i = 0; i < 0x90; i += 4) {
+            wr(T + i, 0);
+        }
+        vm_write(&vm, TXT, txt, sizeof(txt));
+        wr(T + 0x90, TXT);
+        for (unsigned o = 1; o < K_ORDINAL_MAX; o++) {
+            const KExport *e = kernel_export(o);
+            if (e && (!strcmp(e->name, "RtlRaiseException") || !strcmp(e->name, "RtlUnwind"))) {
+                wr(T + (e->name[3] == 'U' ? 4 : 0), kernel_resolve(&k, o));
+                CHECK(k.impl[o] != NULL);
+            }
+        }
+        RunState st = runner_slice(&g_run, 100000);
+        CHECK(st == RUN_CPU_STOP && strstr(g_run.end, "nadie") && strstr(g_run.end, "E06D7363 (C++) Can't find file"));
+        CHECK(rd(T + 0x10) == 0);                             /* ninguna volvió por donde no era */
+        CHECK(rd(T + 0x14) == 4 && rd(T + 0x18) == 3);        /* los de en medio: avisados al deshacer (2 + 2); preguntados (2 + 1) */
+        CHECK(rd(T + 0x1C) == 0);                             /* al que atrapa no se le avisa */
+        CHECK(rd(T + 0x20) == 0x1234 && rd(T + 0x24) == rd(T + 8)); /* lo que devuelve RtlUnwind; su registro es el primero */
+        CHECK(rd(T + 0x28) == 0 && rd(T + 0x2C) == 0x777);    /* siguió donde estaba, con lo que cambió el manejador */
+        CHECK(rd(T + 0x30) == 0x5AFE0000u);
+        CHECK(rd(T + 0x34) == 0x4321 && rd(T + 0x38) == 0);
+        CHECK(rd(T + 0x3C) == 0);                             /* la pila, como al principio */
+        CHECK(k.excepciones == 3);
+    }
+    printf("3i excepciones: lanzar, atrapar, deshacer y seguir\n");
+}
+
 static void hw_tests(void)
 {
     const uint32_t EV = SCRATCH + 0x600, DPC = SCRATCH + 0x620, KI = SCRATCH + 0x640;
@@ -2406,6 +2449,7 @@ int main(int argc, char **argv)
     dpc_espera_tests();
     carga_tests();
     espera_pasada_tests();
+    excepciones_tests();
     hw_tests();
     if (argc > 1) {
         io_tests(argv[1]);

@@ -25,7 +25,8 @@ typedef struct Gen {
     Buf cst, code;
     uint32_t id;
     uint32_t u[256];            /* las constantes uint 0..255 (0: sin hacer) */
-    uint32_t zero, one;         /* vec4(0), vec4(1) */
+    uint32_t zero, one, big;    /* vec4(0), vec4(1), vec4(1e30) */
+    uint8_t rcp[13];            /* qué componentes de cada temporal (12: oPos) salen de un inverso (RCP) */
     uint16_t mask;              /* las entradas que usa */
     unsigned nconst;
     bool d0x;
@@ -194,8 +195,51 @@ static void store(Gen *g, uint32_t ptr, uint32_t r, unsigned m, const uint8_t sw
     OP(&g->code, OpStore, ptr, t);
 }
 
-static bool writes(Gen *g, const Nv2aVshOperation *o, uint32_t r)
+/* v0.20.37: oPos.w = 1/rhw con rhw = 0 (vértices ya en pantalla, los menús de
+ * Mortal Kombat: Shaolin Monks) es infinito; la gráfica del Xbox los pinta
+ * como si fuera 1. Se hace aquí y no en main() para que los demás programas
+ * queden iguales y sirvan los pipelines ya guardados.
+ *   a = max(r, -r); r = r acotada·(a < 1e30) + (a >= 1e30)                  */
+static uint32_t w_finita(Gen *g, uint32_t r)
 {
+    uint32_t big = splat(g, &g->big, 0x7149F2CAu), id[8];
+    for (int i = 0; i < 8; i++) {
+        id[i] = g->id++;
+    }
+    OP(&g->code, OpFNegate, T_V4, id[0], r);
+    OP(&g->code, OpFNegate, T_V4, id[1], big);
+    OP(&g->code, OpFunctionCall, T_V4, id[2], F_MAX, r, id[0]);
+    OP(&g->code, OpFunctionCall, T_V4, id[3], F_SLT, id[2], big);
+    OP(&g->code, OpFunctionCall, T_V4, id[4], F_SGE, id[2], big);
+    OP(&g->code, OpFunctionCall, T_V4, id[5], F_MIN, r, big);         /* inf·0 no es un número */
+    OP(&g->code, OpFunctionCall, T_V4, id[6], F_MAX, id[5], id[1]);
+    OP(&g->code, OpFunctionCall, T_V4, id[7], F_MAD, id[6], id[3], id[4]);
+    return id[7];
+}
+
+/* qué componentes del resultado salen de un inverso: RCP, y lo que se copia,
+ * multiplica o suma componente a componente (el programa de D3D para vértices
+ * ya en pantalla hace r1.w = 1/v0.w; r2 = r1·escala; oPos = r2 + corrimiento) */
+static unsigned inversos(const Gen *g, const Nv2aVshOperation *o)
+{
+    switch (o->opcode) {
+    case NV2AOP_RCP: return 15;
+    case NV2AOP_MOV: case NV2AOP_MUL: case NV2AOP_ADD: case NV2AOP_MAD: case NV2AOP_MIN: case NV2AOP_MAX: break;
+    default: return 0;
+    }
+    unsigned m = 0;
+    for (unsigned k = 0; k < k_op[o->opcode].n; k++) {
+        const Nv2aVshInput *in = &o->inputs[k];
+        for (int c = 0; c < 4 && in->type == NV2ART_TEMPORARY && in->index < 13; c++) {
+            m |= (unsigned)(g->rcp[in->index] >> (in->swizzle[c] & 3) & 1) << c;
+        }
+    }
+    return m;
+}
+
+static bool writes(Gen *g, const Nv2aVshOperation *o, uint32_t r, unsigned inv)
+{
+    static const uint8_t bit[4] = {NV2AWM_X, NV2AWM_Y, NV2AWM_Z, NV2AWM_W};
     static const uint8_t id[4] = {0, 1, 2, 3};
     for (int k = 0; k < 2; k++) {
         const Nv2aVshOutput *w = &o->outputs[k];
@@ -206,6 +250,9 @@ static bool writes(Gen *g, const Nv2aVshOperation *o, uint32_t r)
         case NV2ART_OUTPUT:
             if (w->index >= 13) {
                 continue;
+            }
+            if ((inv & 8) && w->index == 0 && (m & NV2AWM_W)) {
+                r = w_finita(g, r);
             }
             p = reg_ptr(g, V_O, w->index);
             break;
@@ -220,6 +267,14 @@ static bool writes(Gen *g, const Nv2aVshOperation *o, uint32_t r)
         }
         if (m) {
             store(g, p, r, m, id);
+        }
+        if (w->type == NV2ART_TEMPORARY || (w->type == NV2ART_OUTPUT && !w->index)) {
+            uint8_t *t = &g->rcp[w->type == NV2ART_OUTPUT ? 12 : w->index];
+            for (int c = 0; c < 4; c++) {
+                if (m & bit[c]) {
+                    *t = (uint8_t)((*t & ~(1u << c)) | (inv & 1u << c));
+                }
+            }
         }
         if (w->type == NV2ART_OUTPUT && w->index == 3 && (m & NV2AWM_X)) {
             g->d0x = true;
@@ -245,10 +300,11 @@ static bool body(Gen *g, const Nv2aVshProgram *p)
         if (st->ilu.opcode && !srcs(g, &st->ilu, i)) {
             return false;
         }
-        if (st->mac.opcode && !writes(g, &st->mac, eval(g, &st->mac, m))) {
+        unsigned vm = inversos(g, &st->mac), vi = inversos(g, &st->ilu);
+        if (st->mac.opcode && !writes(g, &st->mac, eval(g, &st->mac, m), vm)) {
             return false;
         }
-        if (st->ilu.opcode && !writes(g, &st->ilu, eval(g, &st->ilu, i))) {
+        if (st->ilu.opcode && !writes(g, &st->ilu, eval(g, &st->ilu, i), vi)) {
             return false;
         }
         if (st->is_final) {

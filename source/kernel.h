@@ -43,6 +43,8 @@ typedef struct KExport {
 #define K_ORD_ISR_RETURN    0x3FDu
 #define K_STUB_APC_RETURN  (K_VA + 0x0F20u)  /* un APC de usuario volvió: int 0x3F, 0x3FC */
 #define K_ORD_APC_RETURN    0x3FCu
+#define K_ORD_SIN_ATENDER   0x3FBu /* v0.20.37: nadie atrapó una excepción (tools/excepciones.s) */
+#define K_EXCEPCIONES (K_VA + 0xC000u) /* su código, en una página para él solo */
 #define K_MAX_APC 32
 #define K_KPCR_VA      (K_VA + 0x10000u)
 #define K_ETHREAD_VA   (K_VA + 0x14000u)
@@ -104,6 +106,7 @@ typedef struct KCall {
     uint32_t tail_arg;
     uint32_t tail_args[3]; /* con tail_n = 3: los 3 argumentos (en el sitio de los suyos) */
     uint8_t tail_n;
+    uint32_t sigue_en; /* v0.20.37: seguir en ese código, con la pila y los argumentos como están */
     bool apc;          /* una espera alertable con APC pendientes: correrlos y devolver STATUS_USER_APC */
     char note[64];   /* detalle para el registro (el archivo que abre...) */
 } KCall;
@@ -263,6 +266,8 @@ typedef struct Kernel {
     unsigned cedidos;            /* cuántas veces */
     int cede_a;                  /* v0.20.35: para este, que llevaba mucho sin correr (índice + 1; 0: para cualquiera) */
     unsigned hambrientos, impulsos; /* turnos dados así */
+    unsigned excepciones;        /* v0.20.37: las que lanzó el juego */
+    char excepcion[96];          /* la última */
     unsigned pasadas;            /* v0.20.36: esperas a la GPU que ya habían pasado (kps_espera_pasada) */
 } Kernel;
 

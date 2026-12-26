@@ -15,6 +15,8 @@
 #include "cpu.h"
 #include "hw.h"
 #include "kernel.h"
+#define EXC_SOLO_ENTRADAS
+#include "excepciones.h"
 
 /* KTHREAD / ETHREAD (como hakuX ps.c) */
 #define ETHREAD_SIZE     0x140u
@@ -1679,6 +1681,47 @@ static uint64_t KeReleaseMutant(KCall *c)
     return (uint32_t)prev;
 }
 
+/* ---- v0.20.37: excepciones ----
+ * Lo hace el código x86 de tools/excepciones.s: llama a los manejadores del
+ * juego, que muchas veces no vuelven. Aquí solo se anota cuál fue. Unreal
+ * Championship 2 las usa al cargar una partida: si un objeto no está, lanza el
+ * mensaje, lo atrapa más arriba y sigue sin él. */
+
+/* RtlRaiseException(ExceptionRecord) */
+static uint64_t RtlRaiseException(KCall *c)
+{
+    Kernel *k = c->k;
+    uint32_t rec = c->a[0];
+    c->sigue_en = K_EXCEPCIONES + EXC_LANZA;
+    if (!vm_host(k->vm, rec) || !vm_host(k->vm, rec + 0x1F)) {
+        return 0;
+    }
+    uint32_t code = rd(k, rec);
+    int n = snprintf(k->excepcion, sizeof(k->excepcion), "%08X", (unsigned)code);
+    if (code == 0xE06D7363u && rd(k, rec + 0x10) >= 3) { /* throw de C++: si lo que lanzó es un texto, el texto */
+        uint32_t obj = rd(k, rec + 0x18), txt = vm_host(k->vm, obj) && vm_host(k->vm, obj + 3) ? rd(k, obj) : 0;
+        n += snprintf(k->excepcion + n, sizeof(k->excepcion) - (size_t)n, " (C++) ");
+        for (int i = n; i + 1 < (int)sizeof(k->excepcion) && vm_host(k->vm, txt + (uint32_t)(i - n)); i++) {
+            uint8_t ch = rd8(k, txt + (uint32_t)(i - n));
+            if (ch < 32 || ch > 126) {
+                break;
+            }
+            k->excepcion[i] = (char)ch;
+            k->excepcion[i + 1] = 0;
+        }
+    }
+    snprintf(c->note, sizeof(c->note), "%.60s", k->excepcion);
+    k->excepciones++;
+    return 0;
+}
+
+/* RtlUnwind(TargetFrame, TargetIp, ExceptionRecord, ReturnValue) */
+static uint64_t RtlUnwind(KCall *c)
+{
+    c->sigue_en = K_EXCEPCIONES + EXC_DESHACE;
+    return 0;
+}
+
 /* ---- secciones críticas ---- */
 
 /* RtlInitializeCriticalSection(CriticalSection) */
@@ -2103,6 +2146,8 @@ void kps_register(Kernel *k)
     kernel_impl(k, "KeReleaseSemaphore", KeReleaseSemaphore);
     kernel_impl(k, "KeInitializeMutant", KeInitializeMutant);
     kernel_impl(k, "KeReleaseMutant", KeReleaseMutant);
+    kernel_impl(k, "RtlRaiseException", RtlRaiseException);
+    kernel_impl(k, "RtlUnwind", RtlUnwind);
     kernel_impl(k, "RtlInitializeCriticalSection", RtlInitializeCriticalSection);
     kernel_impl(k, "RtlEnterCriticalSection", RtlEnterCriticalSection);
     kernel_impl(k, "RtlLeaveCriticalSection", RtlLeaveCriticalSection);

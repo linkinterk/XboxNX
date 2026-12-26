@@ -265,6 +265,46 @@ int main(int argc, char **argv)
         }
         nv2a_vsh_program_destroy(&prog);
     }
+    /* v0.20.37: el programa de D3D para vértices ya en pantalla, con rhw = 0
+     * (los menús de Mortal Kombat: Shaolin Monks): r1.w = 1/v0.w, r2 = r1·c0,
+     * oPos = r2 + c1. Y con rhw de verdad: la pantalla, igual. */
+    if (argc < 3) {
+        static const uint32_t pant[] = {
+            0, 0x0020001B, 0x0836106C, 0x2F100FF8, 0, 0x0420061B, 0x083613FC, 0x5011F818,
+            0, 0x0240081B, 0x1436186C, 0x2F20F824, 0, 0x0060201B, 0x2436106C, 0x3070F801};
+        Nv2aVshProgram prog = {0};
+        char txt[sizeof(pant) * 2 + 1];
+        CHECK(nv2a_vsh_parse_program(&prog, pant, 4) == NV2AVPR_SUCCESS);
+        hex(txt, pant, 4);
+        size_t l; uint16_t mask; unsigned nc;
+        free(vsh_spv(&prog, &l, &mask, &nc));
+        static const float rhw[4] = {0, -0.0f, 1, 0.25f};
+        memset(consts, 0, sizeof consts);
+        consts[0] = consts[1] = consts[2] = consts[3] = 1;
+        for (int q = 0; q < 4; q++) {
+            memset(in, 0, sizeof in);
+            for (int i = 0; i < 3; i++) {
+                float *v = in + i * 64;
+                v[0] = i == 1 ? 1300 : 0, v[1] = i == 2 ? 1000 : 0, v[2] = 100, v[3] = rhw[q];
+                v[12] = v[13] = v[14] = v[15] = 1; /* v3: blanco */
+            }
+            GpuDraw d;
+            memset(&d, 0, sizeof d);
+            d.prim = 5, d.nverts = 3, d.color_pa = FA, d.pitch = W * 4, d.fmt = 8, d.w = W, d.h = H, d.zmax = 16777215.0f;
+            d.x1 = W, d.y1 = H, d.cmask = 0xFFFFFFFFu, d.cctl = 1, d.fcw0 = 4, d.fcw1 = 0x1400, d.psize = 4;
+            d.vs_mask = mask, d.vs_consts = consts, d.vs_key = key_of(pant, 4), d.vs_in = in;
+            CHECK(gvk_vs_prepare(d.vs_key, txt));
+            unsigned g0 = st.vs_draws;
+            for (int t = 0; t < 400 && st.vs_draws == g0; t++) {
+                usleep(10000);
+                shot(&d, b);
+            }
+            CHECK(st.vs_draws > g0);
+            CHECK((b[5 * W + 5] & 0xFFFFFF) == 0xFFFFFF && (b[240 * W + 320] & 0xFFFFFF) == 0xFFFFFF);
+        }
+        nv2a_vsh_program_destroy(&prog);
+        printf("vértices ya en pantalla con rhw = 0: salen\n");
+    }
     printf("%d programas, %d puntos: %d distintos, %d con NaN/infinito distintos; %u dibujos en la GPU, %u mientras compilaba\n",
            cuantos, pts, malos, raros, st.vs_draws, st.vs_wait);
     printf("puntos con un color propio: %d\n", utiles);

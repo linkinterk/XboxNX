@@ -34,12 +34,12 @@ def fnv(b):
 
 
 class Consola:
-    def __init__(self, tope=0xFF000000, fat32=0, insignia=False):
+    def __init__(self, tope=0xFF000000, fat32=0, insignia=False, **env):
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="recibir"))
         self.web, self.ftp = random.randint(20000, 40000), random.randint(40001, 60000)
         self.p = subprocess.Popen([sys.argv[1], str(self.dir / "xbox"), str(self.web), str(self.ftp), str(tope), str(fat32)] +
                                   ([str(self.dir)] if insignia else []),
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, **env))
         self.dir /= "xbox"
         for _ in range(100):
             try:
@@ -87,10 +87,10 @@ class Consola:
     def espera_medias(self, n, t, cuanto):
         for _ in range(100):
             h = self.hay(n, t)
-            if h["tiene"] == cuanto:
+            if h.get("tiene") == cuanto:
                 return h
             time.sleep(0.05)
-        return h
+        return {"tiene": -1, "cola": 0, "esta": 0, **h}
 
 
 # --- la página y lo que no se acepta
@@ -152,6 +152,26 @@ bien(st == 503, "espera a que se guarde lo anterior: %s" % st)
 h = c.espera_medias("colgado.iso", len(A), 2500000)
 st, r = c.sube("colgado.iso", A, h["tiene"])
 bien(st == 200 and r["listo"] and (c.dir / "colgado.iso").read_bytes() == A, "colgado: %s %s" % (st, r))
+s.close()
+
+# --- v0.20.37: preguntar cuánto hay mientras se guarda: nunca "0" (se borraba lo que ya había)
+s = c.corta("pregunta.iso", A, 2500000, espera=False)
+time.sleep(0.3)
+bien(c.pide("GET", "/estado")[1]["medias"] == [{"n": "pregunta.iso", "t": 2097152}], "el que llega, en la lista: %s" % c.pide("GET", "/estado")[1]["medias"])
+st, h = c.pide("GET", "/hay?n=pregunta.iso&t=%d" % len(A))
+bien(st == 503, "a medio guardar: %s %s" % (st, h))
+bien(c.espera_medias("pregunta.iso", len(A), 2500000)["tiene"] == 2500000, "lo que quedó")
+s.close()
+c.pide("POST", "/quita?n=pregunta.iso", b"")
+
+# --- v0.20.37: que no: el navegador manda todo antes de leer, y tiene que llegarle el porqué
+s = socket.create_connection(("127.0.0.1", c.web))
+G = bytes(60 << 20)
+s.sendall(b"POST /sube?n=corte.iso&d=0&t=%d HTTP/1.1\r\nHost: x\r\nX-XboxNX: 1\r\nContent-Length: %d\r\n\r\n" % (len(G), len(G)))
+for i in range(0, len(G), 4 << 20):
+    s.sendall(G[i:i + (4 << 20)])
+    time.sleep(0.2)
+bien(b"409" in s.makefile("rb").read(), "el porqué llega aunque siga mandando")
 s.close()
 
 # --- borrar lo que quedó a medias; no toca los enteros
@@ -265,6 +285,25 @@ t.sendall(b"POST /insignia/pon?n=cuenta_live.bin HTTP/1.1\r\nX-XboxNX: 1\r\nCont
 time.sleep(0.2)
 t.sendall(b"b" * 7192)
 bien(b"200 OK" in t.makefile("rb").read() and (S / "cuenta_live.bin").read_bytes() == b"a" * 1000 + b"b" * 7192, "de a poco")
+
+# --- v0.20.37: la tarjeta falla de vez en cuando: igual llega entero
+c.fin()
+for tope, fat32 in ((0xFF000000, 0), (3 << 20, 1)):
+    c = Consola(tope, fat32, FALLA_SD="3")
+    d = 0
+    while True:
+        st, r = c.sube("falla.iso", A, d, d + (4 << 20))
+        if st != 200 or r["listo"]:
+            break
+        d = r["tiene"]
+    tr = sorted(c.dir.glob("falla*"))
+    bien(st == 200 and b"".join(x.read_bytes() for x in tr) == A, "con fallas de la tarjeta: %s %s" % (st, r))
+    c.fin()
+c = Consola(FALLA_SD="1")  # y si no escribe nunca, lo dice
+st, r = c.sube("nunca.iso", B)
+bien(st == 500 and "tarjeta SD" in r["mal"], "no escribe: %s %s" % (st, r))
+c.fin()
+c = Consola()
 
 # --- rápido, y cerrar la pantalla a la mitad guarda lo que llegó
 G = iso(300, 3)

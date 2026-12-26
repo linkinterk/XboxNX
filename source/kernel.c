@@ -5,6 +5,7 @@
  */
 #include "kernel.h"
 #include "hw.h"
+#include "excepciones.h"
 
 #include <string.h>
 
@@ -13,6 +14,7 @@
 #define K_DATA      0x2000u  /* 0x40 bytes por dato exportado */
 #define K_DATA_SLOT 0x40u
 #define K_DATA_BIG  0xA000u  /* datos más grandes que una casilla */
+_Static_assert(K_DATA_BIG + 0x1000u <= K_EXCEPCIONES - K_VA && sizeof(k_excepciones) <= 0x1000u, "las excepciones no caben");
 
 static const KExport k_exports[] = {
 #define KX(o, n, kind, conv, bytes) {o, n, kind, conv, bytes},
@@ -139,6 +141,7 @@ bool kernel_init(Kernel *k, Vm *vm)
     km[K_STUBS + 34] = (uint8_t)K_ORD_APC_RETURN;
     km[K_STUBS + 35] = (uint8_t)(K_ORD_APC_RETURN >> 8);
 
+    memcpy(km + (K_EXCEPCIONES - K_VA), k_excepciones, sizeof(k_excepciones)); /* v0.20.37 */
     for (size_t i = 0; i < sizeof(k_exports) / sizeof(k_exports[0]); i++) {
         const KExport *e = &k_exports[i];
         if (e->ordinal >= K_ORDINAL_MAX) {
