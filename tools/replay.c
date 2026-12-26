@@ -150,6 +150,7 @@ int main(int argc, char **argv)
     unsigned draws = 0, inf_n = 0, inf_draw[64];
     bool inf_on = false;
     uint32_t tex_fmt[4] = {0}, tex_off[4] = {0}, shader = 0, cctl = 0, prim = 0;
+    const bool sin_tramos = getenv("SIN_TRAMOS") != NULL, informes = getenv("INFORMES") != NULL;
     const bool sin_cull = getenv("SIN_CULL") != NULL, cull_inv = getenv("CULL_INV") != NULL;
     /* v0.18.77: REPETIR=n el cuadro n veces (para medir el camino del juego ya
      * con todo compilado: la primera vuelta no cuenta) */
@@ -223,7 +224,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < n; i++) {
         uint32_t m = rec[i].m, v = rec[i].v;
         g_base = rec[i].base;
-        if (bulk && !getenv("SIN_TRAMOS") && (m == 0x1800 || m == 0x1818) && i + 1 < n && rec[i + 1].m == m) {
+        if (bulk && !sin_tramos && (m == 0x1800 || m == 0x1818) && i + 1 < n && rec[i + 1].m == m) {
             size_t j = i;
             unsigned k = 0;
             while (j < n && rec[j].m == m) {
@@ -237,7 +238,7 @@ int main(int argc, char **argv)
             i = j - 1;
             continue;
         }
-        if (bulk && !getenv("SIN_TRAMOS") && ((m >= 0x0260 && m < 0x0300) || (m >= 0x0A20 && m < 0x0C00) || (m >= 0x1720 && m < 0x1760))) {
+        if (bulk && !sin_tramos && ((m >= 0x0260 && m < 0x0300) || (m >= 0x0A20 && m < 0x0C00) || (m >= 0x1720 && m < 0x1760))) {
             /* v0.22.9: los paquetes de estado y constantes, como hw.c */
             unsigned k = 0;
             while (k < 32 && i + k < n && rec[i + k].m == m + 4 * k && (rec[i + k].m >> 8) == (m >> 8)) {
@@ -286,7 +287,7 @@ int main(int argc, char **argv)
             v ^= 1;
         }
         sw_method(m, v);
-        if (m == 0x17FC && !v && getenv("INFORMES")) { /* v0.22.7: cuánto cuenta cada prueba de visibilidad */
+        if (m == 0x17FC && !v && informes) { /* v0.22.7: cuánto cuenta cada prueba de visibilidad */
             if (inf_on && inf_n < 64) {
                 uint32_t *p = (uint32_t *)(void *)(g_ram + 0x3FF0000 + inf_n * 16);
                 p[2] = 0xFFFFFFFFu, p[3] = 0x01000000;

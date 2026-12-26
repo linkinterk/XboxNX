@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.23
+
+- **Conker, mucho menos tirones** (con Vulkan). Los registros de la 0.20.22 mostraron la causa: la gráfica tardaba 6 ms por cuadro, pero el hilo que le prepara los dibujos, 89. De esos, 80 se iban en leer las texturas enteras una y otra vez para ver si habían cambiado: la tabla que recuerda las ya revisadas usaba solo unas pocas casillas, y las texturas se borraban entre sí. Ahora cada una se lee una vez por cuadro.
+- **Halo 2 también leía de más**, cerca del doble: debería ir más parejo en combate.
+- Revisar una textura usa el CRC del procesador, varias veces más rápido.
+- Los vértices se convierten de a cuatro números a la vez (NEON), con el mismo resultado bit por bit.
+- `perfil_gpu.txt` ahora también mira el hilo del push buffer, el siguiente en frenar.
+
 ## 0.20.22
 
 - **Al actualizar, XboxNX se vuelve a abrir solo** con la versión nueva (o la anterior que elijas).

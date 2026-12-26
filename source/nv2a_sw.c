@@ -257,9 +257,91 @@ static void attr_conv(uint32_t fmt, const uint8_t *p, float o[4])
  * floats): el tipo se mira una vez, no en cada vértice (attr_conv era el 17%
  * del trabajo del push buffer). Mismos valores que attr_conv. */
 static float g_u8f[256];
+
+#ifdef __aarch64__
+#include <arm_neon.h>
+/* v0.20.23: x / d con el redondeo exacto de la división, pero en tres cuentas
+ * que no se esperan (dividir de a cuatro cuesta unos 30 ciclos en el A57): el
+ * cociente por el recíproco, y su resto. Vale para todos los valores que salen
+ * de estos formatos (tests/attr_test.c los prueba todos). */
+static inline float32x4_t div_exacto(float32x4_t x, float32x4_t d, float32x4_t r)
+{
+    float32x4_t q = vmulq_f32(x, r);
+    return vfmaq_f32(q, vfmsq_f32(x, q, d), r);
+}
+
+/* Los vértices v de a uno con NEON, los que se pueden leer enteros (n bytes de
+ * una vez); devuelve cuántos hizo: el final, como siempre. */
+static unsigned attr_conv_neon(unsigned type, unsigned size, const uint8_t *p, uint32_t stride, unsigned nv, float *dst, unsigned so)
+{
+    static const float k01[4] = {0, 0, 0, 1};
+    static const uint32_t m_[5][4] = {{0}, {~0u, 0, 0, 0}, {~0u, ~0u, 0, 0}, {~0u, ~0u, ~0u, 0}, {~0u, ~0u, ~0u, ~0u}};
+    unsigned nb = type == 2 ? size * 4 : type == 1 || type == 5 ? size * 2 : 4, rd = type == 2 ? 16 : type == 1 || type == 5 ? 8 : 4;
+    if (size < 1 || size > 4 || (type > 2 && type != 4 && type != 5 && type != 6)) {
+        return 0;
+    }
+    /* leer rd bytes en el vértice v no pasa del último byte del último vértice */
+    unsigned n = nv;
+    while (n && (uint64_t)(n - 1) * stride + rd > (uint64_t)(nv - 1) * stride + nb) {
+        n--;
+    }
+    const float32x4_t z = vld1q_f32(k01);
+    const uint32x4_t m = vld1q_u32(m_[size]);
+#define CADA(expr) do { for (unsigned v = 0; v < n; v++, p += stride, dst += so) { vst1q_f32(dst, expr); } return n; } while (0)
+    switch (type) {
+    case 2:
+        if (size == 4) {
+            CADA(vreinterpretq_f32_u8(vld1q_u8(p)));
+        }
+        CADA(vbslq_f32(m, vreinterpretq_f32_u8(vld1q_u8(p)), z));
+    case 5:
+        CADA(vbslq_f32(m, vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_u8(vld1_u8(p)))), z));
+    case 1: {
+        const float32x4_t d = vdupq_n_f32(65535.0f), r = vdupq_n_f32(1.0f / 65535.0f);
+        CADA(vbslq_f32(m, div_exacto(vcvtq_f32_s32(vaddq_s32(vshll_n_s16(vreinterpret_s16_u8(vld1_u8(p)), 1), vdupq_n_s32(1))), d, r), z));
+    }
+    case 6: {
+        static const int32_t sl[4] = {21, 10, 0, 0}, sr[4] = {-21, -21, -22, 0};
+        static const float dv[4] = {1023.0f, 1023.0f, 511.0f, 1.0f}, rv[4] = {1.0f / 1023.0f, 1.0f / 1023.0f, 1.0f / 511.0f, 1.0f};
+        const int32x4_t l = vld1q_s32(sl), s = vld1q_s32(sr);
+        const float32x4_t d = vld1q_f32(dv), r = vld1q_f32(rv);
+        const uint32x4_t m3 = vld1q_u32(m_[3]);
+        for (unsigned v = 0; v < n; v++, p += stride, dst += so) {
+            int32_t w;
+            memcpy(&w, p, 4);
+            vst1q_f32(dst, vbslq_f32(m3, div_exacto(vcvtq_f32_s32(vshlq_s32(vshlq_s32(vdupq_n_s32(w), l), s)), d, r), z));
+        }
+        return n;
+    }
+    default: { /* 0 y 4: bytes; con tipo 0 y los cuatro, al revés (BGRA) */
+        const float32x4_t d = vdupq_n_f32(255.0f), r = vdupq_n_f32(1.0f / 255.0f);
+        static const uint8_t ida[8] = {0, 1, 2, 3, 0, 0, 0, 0}, bgra[8] = {2, 1, 0, 3, 0, 0, 0, 0};
+        const uint8x8_t t = vld1_u8(type == 0 && size == 4 ? bgra : ida);
+        for (unsigned v = 0; v < n; v++, p += stride, dst += so) {
+            uint32_t w;
+            memcpy(&w, p, 4);
+            uint16x8_t h = vmovl_u8(vtbl1_u8(vcreate_u8(w), t));
+            vst1q_f32(dst, vbslq_f32(m, div_exacto(vcvtq_f32_u32(vmovl_u16(vget_low_u16(h))), d, r), z));
+        }
+        return n;
+    }
+    }
+#undef CADA
+}
+#endif
+
 static void attr_conv_run(uint32_t fmt, const uint8_t *p, uint32_t stride, unsigned nv, float *dst, unsigned so)
 {
     unsigned type = fmt & 0xF, size = (fmt >> 4) & 0xF;
+#ifdef __aarch64__
+    if (nv) {
+        unsigned hechos = attr_conv_neon(type, size, p, stride, nv, dst, so);
+        p += (size_t)hechos * stride, dst += (size_t)hechos * so, nv -= hechos;
+        if (!nv) {
+            return;
+        }
+    }
+#endif
     if (!g_u8f[255]) {
         for (int i = 0; i < 256; i++) {
             g_u8f[i] = i / 255.0f;
@@ -278,6 +360,14 @@ static void attr_conv_run(uint32_t fmt, const uint8_t *p, uint32_t stride, unsig
             for (unsigned i = 0; i < size; i++) {
                 dst[i] = g_u8f[p[i]];
             }
+        }
+        return;
+    }
+    if (type == 2 && size >= 1 && size <= 4) { /* floats */
+        for (unsigned v = 0; v < nv; v++, p += stride, dst += so) {
+            dst[0] = dst[1] = dst[2] = 0;
+            dst[3] = 1;
+            memcpy(dst, p, size * 4);
         }
         return;
     }
@@ -2222,6 +2312,45 @@ static bool pk_build(GpuDraw *d)
         out = g_pk;
     }
     unsigned so = k * 4, j = 0;
+    if (indexed && !have) {
+        /* v0.20.23: de a 64 vértices todos los atributos, para que lo que se
+         * escribe siga en la caché (antes, cada atributo recorría el modelo entero) */
+        struct {
+            const uint8_t *p;
+            uint32_t fmt, stride, at;
+        } s[16];
+        for (unsigned a = 0; a < 16; a++) {
+            if (!(g_vs_mask & (1u << a))) {
+                continue;
+            }
+            uint32_t fmt = S.va_fmt[a], base = ((S.va_off[a] & 0x80000000u) ? S.dma_vb : S.dma_va) + (S.va_off[a] & 0x7FFFFFFFu);
+            unsigned nb = attr_bytes(fmt);
+            s[j].p = NULL, s[j].fmt = a, s[j].stride = fmt >> 8, s[j].at = j * 4;
+            if (nb) {
+                s[j].p = mem(base + mn * (fmt >> 8), (range - 1) * (fmt >> 8) + nb);
+                s[j].fmt = fmt;
+                if (!s[j].p) {
+                    return false;
+                }
+            }
+            j++;
+        }
+        for (unsigned v0 = 0; v0 < nv; v0 += 64) {
+            unsigned c = nv - v0 < 64 ? nv - v0 : 64;
+            for (unsigned i = 0; i < j; i++) {
+                float *dst = out + (size_t)v0 * so + s[i].at;
+                if (s[i].p) {
+                    /* el último tramo sabe dónde termina; los demás, que hay más detrás */
+                    attr_conv_run(s[i].fmt, s[i].p + (size_t)v0 * s[i].stride, s[i].stride, c, dst, so);
+                } else { /* sin arreglo: su valor actual en todos */
+                    for (unsigned v = 0; v < c; v++) {
+                        memcpy(dst + (size_t)v * so, S.cur[s[i].fmt], 16);
+                    }
+                }
+            }
+        }
+        have = true;
+    }
     for (unsigned a = 0; a < 16 && !have; a++) {
         if (!(g_vs_mask & (1u << a))) {
             continue;
@@ -2238,32 +2367,14 @@ static bool pk_build(GpuDraw *d)
         }
         uint32_t base = ((S.va_off[a] & 0x80000000u) ? S.dma_vb : S.dma_va) + (S.va_off[a] & 0x7FFFFFFFu);
         uint32_t stride = fmt >> 8;
-        if (indexed) {
-            const uint8_t *p0 = mem(base + mn * stride, (range - 1) * stride + nb);
-            if (!p0) {
-                return false;
-            }
-            if ((fmt & 0xF) == 2 && ((fmt >> 4) & 0xF) <= 4) { /* floats: lo más común */
-                unsigned sz = (fmt >> 4) & 0xF;
-                for (unsigned v = 0; v < nv; v++) {
-                    float *o = dst + (size_t)v * so;
-                    o[0] = o[1] = o[2] = 0;
-                    o[3] = 1;
-                    memcpy(o, p0 + (size_t)v * stride, sz * 4);
-                }
+        for (unsigned v = 0; v < nv; v++) { /* sin orden: uno por uno */
+            const uint8_t *p = mem(base + g_idx[v] * stride, nb);
+            float *o = dst + (size_t)v * so;
+            if (p) {
+                attr_conv(fmt, p, o);
             } else {
-                attr_conv_run(fmt, p0, stride, nv, dst, so);
-            }
-        } else {
-            for (unsigned v = 0; v < nv; v++) {
-                const uint8_t *p = mem(base + g_idx[v] * stride, nb);
-                float *o = dst + (size_t)v * so;
-                if (p) {
-                    attr_conv(fmt, p, o);
-                } else {
-                    o[0] = o[1] = o[2] = 0;
-                    o[3] = 1;
-                }
+                o[0] = o[1] = o[2] = 0;
+                o[3] = 1;
             }
         }
     }
@@ -2396,6 +2507,7 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     d.nverts = S.nin;
     d.verts = (const float *)ov;
     d.query = g_zpass_on;
+    d.epoch = g_gpu_epoch;
     if (g_vs_draw) {
         if (g_nidx) {
             g_zone = Z_PACK;

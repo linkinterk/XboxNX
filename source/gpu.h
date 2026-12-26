@@ -112,7 +112,13 @@ typedef struct GpuDraw {
      * hay que copiarlo a la cola) y el mismo número son los mismos vértices */
     uint64_t vs_pk_id;
     bool query; /* contar los píxeles que pasan Z (prueba de visibilidad) */
+    unsigned epoch; /* v0.20.23: g_gpu_epoch cuando se armó */
 } GpuDraw;
+
+/* v0.20.23: sube con cada semáforo que suelta el push buffer: desde ahí el juego
+ * sabe que lo de antes se dibujó, y puede escribir otra cosa en la memoria de
+ * una textura sin esperar al cuadro que sigue. */
+extern unsigned g_gpu_epoch;
 
 /* nwin: el NWindow de la Switch (NULL en la PC: sin ventana). */
 bool gpu_init(void *nwin);
@@ -171,6 +177,8 @@ bool gpu_present_ui(const uint32_t *rgba, int w, int h);
 
 typedef struct GpuStats {
     unsigned draws, fallbacks, uploads, flushes, surfaces, textures;
+    unsigned tex_checks;       /* v0.20.23: texturas leídas enteras para ver si cambiaron, y cuántos bytes */
+    uint64_t tex_check_bytes;
     uint64_t ztex;   /* v0.20.21: la profundidad leída como textura */
     unsigned splits; /* v0.20.20: envíos de más, por cuadros demasiado grandes para uno */
     unsigned lost; /* v0.20.18: veces que la gráfica se cayó y se abrió otra vez */

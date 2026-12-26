@@ -31,6 +31,9 @@
 #include "vk/vkr.h"
 
 #include <math.h>
+#ifdef __ARM_FEATURE_CRC32
+#include <arm_acle.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -434,9 +437,38 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint
 
 /* ------------------------------------------------------------ texturas */
 
+/* v0.20.23: de a 32 bytes, en cuatro cadenas que no se esperan entre sí. En la
+ * Switch, con el CRC del procesador (una palabra por ciclo; de a una, cada
+ * multiplicación esperaba a la anterior: ocho ciclos). Los valores no son los
+ * mismos en la PC, y no importa: solo se comparan entre ellos. */
 static uint64_t hash64(const uint8_t *p, size_t n, uint64_t h)
 {
     h ^= 0x9E3779B97F4A7C15ull * (n + 1);
+    if (n >= 64) {
+#ifdef __ARM_FEATURE_CRC32
+        uint32_t a = 0x9E3779B9u, b = 0x7F4A7C15u, c = 0xF39CC060u, d = 0x5CEDC834u;
+        for (; n >= 32; p += 32, n -= 32) {
+            uint64_t v[4];
+            memcpy(v, p, 32);
+            a = __crc32cd(a, v[0]), b = __crc32cd(b, v[1]), c = __crc32cd(c, v[2]), d = __crc32cd(d, v[3]);
+        }
+        uint64_t w[2] = {(uint64_t)a << 32 | b, (uint64_t)c << 32 | d};
+#else
+        uint64_t a = 1, b = 2, c = 3, d = 4;
+        for (; n >= 32; p += 32, n -= 32) {
+            uint64_t v[4];
+            memcpy(v, p, 32);
+            a = (a ^ v[0]) * 0x100000001B3ull, b = (b ^ v[1]) * 0x100000001B3ull;
+            c = (c ^ v[2]) * 0x100000001B3ull, d = (d ^ v[3]) * 0x100000001B3ull;
+            a ^= a >> 29, b ^= b >> 29, c ^= c >> 29, d ^= d >> 29;
+        }
+        uint64_t w[2] = {a * 0x9E3779B97F4A7C15ull ^ b, c * 0xC2B2AE3D27D4EB4Full ^ d};
+#endif
+        for (int i = 0; i < 2; i++) {
+            h = (h ^ w[i]) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 32;
+        }
+    }
     while (n >= 8) {
         uint64_t v;
         memcpy(&v, p, 8);
@@ -452,15 +484,39 @@ static uint64_t hash64(const uint8_t *p, size_t n, uint64_t h)
 }
 
 typedef struct {
-    uint32_t addr, fmt, w, h, bytes, frame, gen;
+    uint32_t addr, fmt, w, h, bytes, frame, gen, epoch;
     bool cube;
     uint8_t sgn;
     uint32_t depth;
-    uint64_t key;
+    uint64_t key, quick, pal; /* quick: unas muestras de sus bytes; pal: su paleta */
     VkrTex *vt;
 } TexMemo;
-#define TEX_MEMO 512
+/* v0.20.23: grupos de 4. Eran 512 casillas elegidas con los bits bajos de
+ * dirección x impar, que son cero igual que los de la dirección: las texturas
+ * de un cuadro caían en unas pocas, se pisaban, y cada dibujo volvía a leerlas
+ * enteras (en Conker, 80 de los 89 ms de cada cuadro). */
+#define TEX_WAYS 4
+#define TEX_MEMO 1024
 static TexMemo s_memo[TEX_MEMO];
+static unsigned s_epoch; /* GpuDraw.epoch, más los envíos partidos */
+
+/* ¿Cambió la memoria de esta textura en medio del cuadro? Las chicas enteras; de
+ * las demás, 32 trozos de 32 bytes repartidos, el final incluido. */
+static uint64_t quick_hash(const uint8_t *p, uint32_t n)
+{
+    if (n <= 2048) {
+        return hash64(p, n, 3);
+    }
+    uint64_t b[4], h = n;
+    for (uint32_t i = 0; i < 32; i++) {
+        memcpy(b, p + ((uint64_t)(n - 32) * i / 31 & ~7ull), 32);
+        for (int k = 0; k < 4; k++) {
+            h = (h ^ b[k]) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 29;
+        }
+    }
+    return h;
+}
 static uint32_t *s_texbuf;
 static size_t s_texbuf_n;
 
@@ -558,19 +614,42 @@ static VkrTex *texture_for(const GpuTex *t)
         return g ? g : vkr_tex_create_ex(V, key, 1, 1, &gris, 0);
     }
     uint32_t gen = vkr_tex_gen(V);
-    uint32_t slot = (t->addr * 2654435761u ^ t->fmt * 40503u ^ t->w ^ t->h << 12) % TEX_MEMO;
-    TexMemo *m = &s_memo[slot];
-    bool same_id = m->vt && m->addr == t->addr && m->fmt == t->fmt && m->w == t->w && m->h == t->h &&
-                   m->cube == t->cube && m->sgn == t->sgn && m->depth == t->depth && m->bytes == t->bytes && m->gen == gen;
-    if (same_id && m->frame == s_frame) {
-        return m->vt; /* ya se miró en este cuadro */
+    /* la paleta es parte de cuál es: la misma textura sale con varias en un cuadro */
+    uint64_t pal = t->pal && t->pal_bytes ? hash64(t->pal, t->pal_bytes, 5) : 0;
+    uint64_t mix = (pal ^ (uint64_t)t->addr << 24 ^ (uint64_t)t->fmt << 56 ^ (uint64_t)t->w << 12 ^ t->h ^ (uint64_t)t->sgn << 52) * 0x9E3779B97F4A7C15ull;
+    TexMemo *set = &s_memo[(mix >> 40) % (TEX_MEMO / TEX_WAYS) * TEX_WAYS], *m = NULL;
+    bool same_id = false;
+    for (int i = 0; i < TEX_WAYS && !same_id; i++) {
+        TexMemo *e = &set[i];
+        same_id = e->vt && e->addr == t->addr && e->fmt == t->fmt && e->w == t->w && e->h == t->h && e->cube == t->cube &&
+                  e->sgn == t->sgn && e->depth == t->depth && e->bytes == t->bytes && e->pal == pal && e->gen == gen;
+        /* si no está: la libre, o la que hace más que no se usa */
+        if (same_id || !m || (m->vt && (!e->vt || s_frame - e->frame > s_frame - m->frame))) {
+            m = e;
+        }
+    }
+    uint64_t quick = 0;
+    bool data = t->data && t->bytes;
+    if (same_id && m->frame == s_frame) { /* ya se miró en este cuadro */
+        if (m->epoch == s_epoch) {
+            return m->vt;
+        }
+        if (!data || (quick = quick_hash(t->data, t->bytes)) == m->quick) {
+            m->epoch = s_epoch;
+            return m->vt;
+        }
+    }
+    if (data && !quick) {
+        quick = quick_hash(t->data, t->bytes);
     }
     uint64_t key = 0xC0FFEEull ^ (uint64_t)t->fmt << 40 ^ (uint64_t)t->w << 20 ^ t->h ^ (uint64_t)t->cube << 63 ^ (uint64_t)t->sgn << 58 ^ (uint64_t)t->depth << 48;
-    if (t->data && t->bytes) {
+    if (data) {
         key = hash64(t->data, t->bytes, key);
+        g_st->tex_checks++;
+        g_st->tex_check_bytes += t->bytes;
     }
-    if (t->pal && t->pal_bytes) {
-        key = hash64(t->pal, t->pal_bytes, key);
+    if (pal) {
+        key = hash64((const uint8_t *)&pal, 8, key);
     }
     VkrTex *vt = NULL;
     if (same_id && m->key == key) {
@@ -622,6 +701,9 @@ static VkrTex *texture_for(const GpuTex *t)
     m->cube = t->cube;
     m->bytes = t->bytes;
     m->frame = s_frame;
+    m->epoch = s_epoch;
+    m->quick = quick;
+    m->pal = pal;
     m->gen = gen;
     m->key = key;
     m->vt = vt;
@@ -1061,6 +1143,7 @@ bool gvk_draw(const GpuDraw *d)
     if (d->prim < 1 || d->prim > 10 || !(d->vs_pk ? d->vs_pk_n : d->nverts)) {
         return true;
     }
+    s_epoch = d->epoch + (g_st->splits << 20);
     int w = d->w, h = d->swz ? d->swz_h : d->h;
     if (!use_target(d->color_pa, d->pitch, d->swz, w, h, d->zfmt ? d->zeta_pa : 0, d->zmax > 0 ? d->zmax : 16777215.0f)) {
         g_st->fallbacks++;

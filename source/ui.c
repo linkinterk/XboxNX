@@ -1122,6 +1122,14 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             if (gp[0]) {
                 fprintf(f, "%s\n", gp);
             }
+            { /* v0.20.23 */
+                static unsigned p_tc, p_fr;
+                static uint64_t p_tb;
+                unsigned fr = RDELTA(hw_stats()->flips, p_fr), tc = RDELTA(gs->tex_checks, p_tc);
+                uint64_t tb = RDELTA(gs->tex_check_bytes, p_tb);
+                p_fr = hw_stats()->flips, p_tc = gs->tex_checks, p_tb = gs->tex_check_bytes;
+                fprintf(f, "Texturas revisadas por cuadro: %.0f, %.1f MB\n", (double)tc / (fr ? fr : 1), tb / 1048576.0 / (fr ? fr : 1));
+            }
             fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);

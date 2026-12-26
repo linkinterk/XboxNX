@@ -211,14 +211,16 @@ void sampler_mark_clean(const char *end)
  * en XboxNX_vulkan.elf (addr2line). */
 #define PILA_N 10
 #define PILAS 1024u
-static struct {
+typedef struct {
     uint32_t h, n, a[PILA_N];
-} g_pi[PILAS];
-static uint32_t g_pi_n, g_pi_lost;
+} Pila;
+static Pila g_pilas[2][PILAS]; /* v0.20.23: [1], el del push buffer */
+static uint32_t g_pi_n[2], g_pi_lost[2];
 static u64 g_base, g_text;
 
-static void pila_mira(Thread *t)
+static void pila_mira(Thread *t, int cual)
 {
+    Pila *g_pi = g_pilas[cual];
     static ThreadContext x;
     uint32_t a[PILA_N] = {0}, h = 2166136261u;
     unsigned n = 0;
@@ -257,7 +259,7 @@ static void pila_mira(Thread *t)
         h = (h ^ a[i]) * 16777619u;
     }
     h |= !h;
-    g_pi_n++;
+    g_pi_n[cual]++;
     for (unsigned i = 0; i < 32; i++) {
         unsigned k = (h + i) & (PILAS - 1);
         if (!g_pi[k].h) {
@@ -269,7 +271,7 @@ static void pila_mira(Thread *t)
             return;
         }
     }
-    g_pi_lost++;
+    g_pi_lost[cual]++;
 }
 
 /* las 70 pilas más vistas de estos 30 s */
@@ -282,9 +284,14 @@ static void pila_report(unsigned secs)
                 g_version ? g_version : "?");
         begun = true;
     }
-    if (f && g_pi_n > 100) {
-        fprintf(f, "\n=== %u s · ocupado %.0f%% · %u miradas (%u sin lugar) ===\n", secs, g_gn ? 100.0 * (g_gn - g_gz[Z_N]) / g_gn : 0.0,
-                (unsigned)g_pi_n, (unsigned)g_pi_lost);
+    for (int cual = 0; cual < 2 && f; cual++) {
+        Pila *g_pi = g_pilas[cual];
+        if (g_pi_n[cual] <= 100) {
+            continue;
+        }
+        fprintf(f, "\n=== %u s · %s · ocupado %.0f%% · %u miradas (%u sin lugar) ===\n", secs, cual ? "el del push buffer" : "el de la GPU",
+                cual ? (g_pn ? 100.0 * g_pbusy / g_pn : 0.0) : g_gn ? 100.0 * (g_gn - g_gz[Z_N]) / g_gn : 0.0,
+                (unsigned)g_pi_n[cual], (unsigned)g_pi_lost[cual]);
         for (int k = 0; k < 70; k++) {
             unsigned b = 0;
             for (unsigned i = 1; i < PILAS; i++) {
@@ -304,8 +311,9 @@ static void pila_report(unsigned secs)
     if (f) {
         fclose(f);
     }
-    memset(g_pi, 0, sizeof(g_pi));
-    g_pi_n = g_pi_lost = 0;
+    memset(g_pilas, 0, sizeof(g_pilas));
+    memset(g_pi_n, 0, sizeof(g_pi_n));
+    memset(g_pi_lost, 0, sizeof(g_pi_lost));
 }
 
 static void report(FILE *f, unsigned secs)
@@ -414,6 +422,11 @@ static void thr(void *arg)
                 int z = g_zone;
                 g_pz[z >= 0 && z < Z_N ? z : 0]++;
                 g_pbusy++;
+                static unsigned mira_pb;
+                Thread *pt = pilas && !(++mira_pb & 15) ? hw_pfifo_thread() : NULL;
+                if (pt) {
+                    pila_mira(pt, 1);
+                }
             }
         }
         int gz = gpu_thread_zone();
@@ -424,7 +437,7 @@ static void thr(void *arg)
             if (gz >= 0 && !(++mira & 15) && pilas) {
                 Thread *gt = gpu_thread_ptr();
                 if (gt) {
-                    pila_mira(gt);
+                    pila_mira(gt, 0);
                 }
             }
         }

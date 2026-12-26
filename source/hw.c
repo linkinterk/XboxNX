@@ -400,6 +400,15 @@ void hw_pfifo_exit(void)
     PF.quit = 0;
 }
 
+void *hw_pfifo_thread(void)
+{
+#ifdef __SWITCH__
+    return pf_on() ? &PF.thr : NULL;
+#else
+    return NULL;
+#endif
+}
+
 bool hw_pfifo_busy(void)
 {
     return pf_on() && (__atomic_load_n(&PF.busy, __ATOMIC_SEQ_CST) || __atomic_load_n(&PF.kick, __ATOMIC_SEQ_CST));
@@ -1109,6 +1118,7 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
                 /* con el push buffer en su hilo: lo de antes, visible antes */
                 __atomic_store_n(p, v, __ATOMIC_RELEASE);
                 g_hw.st.sem_releases++;
+                g_gpu_epoch++;
             }
         }
         break;

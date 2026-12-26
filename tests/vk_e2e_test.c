@@ -67,6 +67,7 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
     d.c_ocw[0] = d.a_ocw[0] = 0xC0, d.fcw0 = 0x0C, d.fcw1 = 0x1C00;
     d.query = query;
     if (g_escribe) d.dmask = true;
+    d.epoch = g_gpu_epoch;
     if (g_w > 0) {
         d.wbuf = true, d.clip_min = g_clip, d.dmask = true;
         for (int i = 0; i < 4; i++) v[i * GPU_VERT_FLOATS + 3] = g_w;
@@ -271,6 +272,44 @@ static void en_uso(void)
     gpu_flush_surface(FA);
     printf("la misma textura 3900 cuadros: subida %u veces más\n", gpu_stats()->uploads - antes);
     CHECK(gpu_stats()->uploads == antes);
+}
+
+/* v0.20.23: cada textura se lee entera una vez por cuadro aunque la usen muchos
+ * dibujos, y si el juego la cambia a mitad del cuadro (después de un semáforo),
+ * los de después ven la nueva */
+static void repetidas(void)
+{
+    const uint32_t T0 = 0x03600000u, N = 24; /* direcciones seguidas, como las de un juego */
+    uint32_t *pant = (uint32_t *)(void *)(ram + FA);
+    unsigned mal = 0;
+    static uint8_t copia[W * H * 4];
+    memcpy(copia, ram + T0, sizeof copia);
+    for (int c = 0; c < 3; c++) {
+        unsigned van = gpu_stats()->tex_checks;
+        for (int rep = 0; rep < 8; rep++) /* las mismas, intercaladas */
+            for (uint32_t i = 0; i < N; i++) {
+                quad(FA, T0 + i * 128, (int)i * 4, rep, (int)i * 4 + 4, rep + 1, 0, false);
+            }
+        gpu_flush_surface(FA);
+        van = gpu_stats()->tex_checks - van;
+        printf("%u texturas usadas 8 veces: leídas %u\n", N, van);
+        mal += van != N;
+        gpu_end_frame();
+    }
+    uint32_t *t = (uint32_t *)(void *)(ram + T0);
+    for (uint32_t k = 0; k < 5; k++) { /* el mismo lugar con otra cosa, en un solo cuadro */
+        gpu_flush_surface(FA); /* que el hilo ya haya leído la de antes */
+        for (int i = 0; i < W * H; i++) t[i] = 0xFF000000u | (k * 40 + 20);
+        g_gpu_epoch++;
+        for (int r = 0; r < 3; r++) quad(FA, T0, (int)k * 20, 20 + r * 10, (int)k * 20 + 20, 30 + r * 10, 0, false);
+    }
+    gpu_flush_surface(FA);
+    for (uint32_t k = 0; k < 5; k++)
+        for (int r = 0; r < 3; r++) mal += (pant[(25 + r * 10) * W + k * 20 + 10] & 0xFFFFFF) != k * 40 + 20;
+    gpu_end_frame();
+    memcpy(ram + T0, copia, sizeof copia);
+    printf("texturas que cambian en medio del cuadro: %u mal\n", mal);
+    CHECK(!mal);
 }
 
 /* v0.20.18: si la gráfica se cae, se abre otra vez y sigue dibujando igual */
@@ -543,6 +582,7 @@ int main(int argc, char **argv)
     relieves();
     mapas();
     en_uso();
+    repetidas();
     { /* v0.20.22: la línea de resumen.txt */
         char t[512];
         gpu_perf_text(t, sizeof(t));
