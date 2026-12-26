@@ -123,13 +123,35 @@ int main(int argc, char **argv)
         ui_draw(&s);
         save(argv[3], "21_versiones_pregunta");
     }
+    { /* v0.20.30: pasar juegos */
+        RecInfo *r = &s.rec;
+        s.screen = UI_RECIBIR;
+        ui_draw(&s);
+        save(argv[3], "22_pasar_sin_red");
+        snprintf(r->ip, sizeof(r->ip), "192.168.1.7");
+        r->libre = 61203283968ull;
+        ui_draw(&s);
+        save(argv[3], "23_pasar");
+        r->n = 5;
+        r->item[0] = (RecItem){.nombre = "Conker - Live & Reloaded.iso", .total = 7825162240ull, .hecho = 2310000000ull, .mbs = 17.4};
+        r->item[1] = (RecItem){.nombre = "Un juego con un nombre bastante largo (USA) (En,Fr,Es) (v1.01) Rev 2.iso", .hecho = 910000000ull, .mbs = 11.2};
+        r->item[2] = (RecItem){.nombre = "Halo 2.iso", .total = 4697620480ull, .hecho = 4697620480ull, .estado = REC_LISTO};
+        r->item[3] = (RecItem){.nombre = "Juego cortado.iso", .total = 3000000000ull, .hecho = 1200000000ull, .estado = REC_CORTADO};
+        r->item[4] = (RecItem){.nombre = "Otro.iso", .total = 3000000000ull, .hecho = 1200000000ull, .estado = REC_MAL, .nota = "La tarjeta SD está llena"};
+        ui_draw(&s);
+        save(argv[3], "24_pasando");
+        s.screen = UI_LIBRARY;
+        s.ncards = 0;
+        ui_draw(&s);
+        save(argv[3], "25_sin_juegos");
+    }
     s.screen = UI_LIBRARY;
     s.ncards = 5;
     s.sel = 0;
     ui_draw(&s);
     save(argv[3], "2_biblioteca");
     { /* v0.20.22: la configuración (+ y −), y dónde se toca la barra de abajo */
-        static const char *const m[][2] = {{"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
+        static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
                                            {"Velocidad del reloj", "8 ns por instrucción"}, {"Actualizar XboxNX", "tienes la 0.20.22"},
                                            {"Pruebas de la consola", "pulsa A"}};
         bool d;

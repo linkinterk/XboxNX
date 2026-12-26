@@ -348,3 +348,53 @@ int xdisc_list(const XDisc *d, const XDiscFile *dir,
     free(buf);
     return n;
 }
+
+/* v0.20.30: el final de lo que apunta una carpeta, y sus carpetas */
+static void fin_dir(const XDisc *d, const XDiscFile *dir, unsigned hondo, uint64_t *fin);
+
+static void fin_walk(const XDisc *d, const uint8_t *b, uint32_t size, uint32_t off, unsigned depth, unsigned hondo,
+                     uint64_t *fin)
+{
+    if (off + 14 > size || depth > 64) {
+        return;
+    }
+    const uint8_t *e = b + off;
+    uint16_t left = rd16(e), right = rd16(e + 2);
+    if (left == 0xFFFF && right == 0xFFFF && e[12] == 0xFF) {
+        return;
+    }
+    XDiscFile f = {rd32(e + 4), rd32(e + 8), e[12]};
+    if (f.size) {
+        uint64_t x = xdisc_abs(d, &f) + f.size;
+        *fin = x > *fin ? x : *fin;
+        if (f.attr & 0x10) {
+            fin_dir(d, &f, hondo + 1, fin);
+        }
+    }
+    if (left && left != 0xFFFF) {
+        fin_walk(d, b, size, left * 4u, depth + 1, hondo, fin);
+    }
+    if (right && right != 0xFFFF) {
+        fin_walk(d, b, size, right * 4u, depth + 1, hondo, fin);
+    }
+}
+
+static void fin_dir(const XDisc *d, const XDiscFile *dir, unsigned hondo, uint64_t *fin)
+{
+    uint8_t *b = hondo < 16 ? read_dir(d, dir) : NULL;
+    if (b) {
+        fin_walk(d, b, dir->size, 0, 0, hondo, fin);
+        free(b);
+    }
+}
+
+uint64_t xdisc_fin(const XDisc *d)
+{
+    XDiscFile r = xdisc_root(d);
+    uint64_t fin = xdisc_abs(d, &r) + r.size;
+    if (!d->f || !r.size) {
+        return 0;
+    }
+    fin_dir(d, &r, 0, &fin);
+    return fin;
+}

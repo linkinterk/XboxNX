@@ -2,6 +2,15 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.30
+
+- **Pasar juegos sin salir de XboxNX.** Menú (+ y −) → General → "Pasar juegos por Wi-Fi": la consola muestra una dirección, se abre en el navegador de la computadora o del teléfono, y se eligen las ISO. No hay que instalar nada. Quedan en `sd:/xbox` y aparecen al volver a la biblioteca.
+- Si se corta (el Wi-Fi, la consola, el teléfono), sigue donde iba: no empieza de cero.
+- También por FTP (puerto 5000, sin usuario ni clave), para quien ya usa un programa así. Solo guarda ISO, y solo en esa carpeta.
+- En una tarjeta FAT32, los juegos de más de 4 GB se guardan solos en partes (`juego.1.iso`, `juego.2.iso`...).
+- Avisa antes de enviar si el archivo no es de Xbox original o si no cabe, y al terminar, si la ISO está incompleta.
+- La consola solo atiende la red mientras esa pantalla está abierta.
+
 ## 0.20.29
 
 - **El sonido robótico.** Cuando el juego baja un poco de velocidad, falta sonido, y XboxNX lo estiraba con pedacitos de 10 ms: menos de lo que dura un ciclo de una voz grave. Además lo hacía casi siempre, también al 100 %. Ahora el sonido sale tal como lo hace el juego, muestra por muestra, y solo cuando falta se repite un ciclo de la onda donde mejor empalma: con el juego al 95 %, unas tres veces por segundo. En las pruebas, con voz y con música, la diferencia con el original es menos de la mitad que antes.

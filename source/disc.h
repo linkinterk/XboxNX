@@ -61,6 +61,10 @@ uint64_t xdisc_image_size(const XDisc *d);
 int xdisc_list(const XDisc *d, const XDiscFile *dir,
                void (*fn)(void *ctx, const char *name, uint32_t size, bool is_dir), void *ctx);
 
+/* v0.20.30: hasta dónde llega el último archivo, en la imagen (0: no se pudo
+ * leer). Si la imagen mide menos, está incompleta. */
+uint64_t xdisc_fin(const XDisc *d);
+
 /* La carpeta raíz como XDiscFile. */
 XDiscFile xdisc_root(const XDisc *d);
 

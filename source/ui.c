@@ -297,12 +297,12 @@ static void draw_card(const UiCard *c, int x, int y, bool sel)
 /* v0.20.22: abrir, buscar, versiones (o la nueva, resaltada), el menú y salir */
 static void library_bar(bool games)
 {
+    /* v0.20.30: sin juegos, A abre la pantalla para pasarlos */
     const char *nv = act_nueva();
     char t[48];
     snprintf(t, sizeof(t), nv ? "Actualizar a la %s" : "Versiones", nv);
-    Hint h[] = {{"A", "Jugar"}, {"Y", "Buscar"}, {"−", t}, {"+ −", "Configuración"}, {"+", "Salir"}};
-    int skip = games ? 0 : 1;
-    bottom_bar_hot(h + skip, 5 - skip, nv ? 2 - skip : -1);
+    Hint h[] = {{"A", games ? "Jugar" : "Pasar juegos"}, {"Y", "Buscar"}, {"−", t}, {"+ −", "Configuración"}, {"+", "Salir"}};
+    bottom_bar_hot(h, 5, nv ? 2 : -1);
 }
 
 static void draw_library(const UiState *s)
@@ -320,7 +320,7 @@ static void draw_library(const UiState *s)
         gfx_text_center(px, 760, py + 160, 30, C_ON, "No hay juegos todavía");
         gfx_text_center(px, 760, py + 210, 21, C_ON_VAR, "Copia tu ISO (.iso o .xiso, de un disco tuyo) a");
         gfx_text_center(px, 760, py + 240, 21, C_GREEN, "sd:/xbox/");
-        gfx_text_center(px, 760, py + 290, 18, C_ON_VAR, "Si pesa más de 4 GB, la tarjeta SD tiene que estar en exFAT.");
+        gfx_text_center(px, 760, py + 290, 18, C_ON_VAR, "o pulsa A para pasarla por Wi-Fi, desde la computadora o el teléfono.");
         library_bar(false);
         return;
     }
@@ -2200,6 +2200,89 @@ static void draw_versions(const UiState *s)
     bottom_bar(h, 4);
 }
 
+/* ---- v0.20.30: pasar juegos ---- */
+
+static void draw_recibir(const UiState *s)
+{
+    const RecInfo *r = &s->rec;
+    char t[256], a[32], b[32];
+    fmt_size(r->libre, a, sizeof(a));
+    snprintf(t, sizeof(t), r->libre ? "Pasar juegos por Wi-Fi  ·  %s libres en la tarjeta SD" : "Pasar juegos por Wi-Fi", a);
+    top_bar(s, t);
+
+    int x = 40, w = 560, y = 104, h = BOTBAR_Y - 20 - y;
+    gfx_rrect(x, y, w, h, 20, C_SURF);
+    if (!r->ip[0] || r->error[0]) {
+        gfx_text(x + 28, y + 30, 26, C_WARN, r->ip[0] ? "No se puede todavía" : "Sin Wi-Fi");
+        gfx_text_fit(x + 28, y + 76, 19, w - 56, C_ON_VAR, r->ip[0] ? r->error : "Conecta la consola en sus ajustes de Internet.");
+    } else {
+        static const char *const paso[] = {"Computadora o teléfono en el mismo Wi-Fi",
+                                           "Abre su navegador (Chrome, Edge...) y escribe:", "Elige tus ISO en la página"};
+        int py[] = {y + 30, y + 92, y + 268};
+        for (int i = 0; i < 3; i++) {
+            char n[2] = {(char)('1' + i), 0};
+            gfx_circle(x + 44, py[i] + 14, 17, C_GREEN_BG);
+            gfx_text_center(x + 27, 34, py[i] + 3, 20, C_GREEN, n);
+            gfx_text_fit(x + 76, py[i] + 3, 19, w - 100, C_ON, paso[i]);
+        }
+        gfx_rrect(x + 28, y + 138, w - 56, 96, 18, C_GREEN_BG);
+        snprintf(t, sizeof(t), "%s:%d", r->ip, REC_WEB);
+        gfx_text_center(x + 28, w - 56, y + 162, 42, C_GREEN, t);
+        gfx_rect(x + 28, y + 330, w - 56, 1, C_OUTLINE);
+        gfx_text(x + 28, y + 352, 18, C_ON_VAR, "¿Usas un programa de FTP? Conéctalo a:");
+        snprintf(t, sizeof(t), "%s   puerto %d   (sin usuario ni clave)", r->ip, REC_FTP);
+        gfx_text_fit(x + 28, y + 382, 20, w - 56, C_ON, t);
+        gfx_text_fit(x + 28, y + 440, 17, w - 56, C_ON_VAR, "Se guardan en sd:/xbox. Mientras, la consola no se duerme.");
+    }
+
+    x = 620, w = UI_W - 40 - x;
+    gfx_rrect(x, y, w, h, 20, C_SURF);
+    if (!r->n) {
+        gfx_text_center(x, w, y + h / 2 - 30, 24, C_ON, "Esperando juegos...");
+        gfx_text_center(x, w, y + h / 2 + 8, 18, C_ON_VAR, "Aquí se ve cómo van llegando.");
+    }
+    for (int i = 0; i < r->n; i++) {
+        const RecItem *it = &r->item[i];
+        int iy = y + 18 + i * 85;
+        uint32_t col = it->estado == REC_MAL ? C_ERROR : it->estado == REC_CORTADO || (it->estado == REC_LISTO && it->nota[0]) ? C_WARN :
+                       it->estado == REC_LISTO ? C_GREEN : C_ON_VAR;
+        gfx_text_fit(x + 24, iy, 20, w - 130, C_ON, it->nombre);
+        fmt_size(it->hecho, a, sizeof(a));
+        fmt_size(it->total, b, sizeof(b));
+        unsigned pm = it->estado == REC_LISTO ? 1000 : it->total ? (unsigned)(it->hecho * 1000 / it->total) : 0;
+        pm = pm > 1000 ? 1000 : pm;
+        if (it->total || it->estado == REC_LISTO) {
+            snprintf(t, sizeof(t), "%u%%", pm / 10);
+            gfx_text(x + w - 24 - gfx_text_width(18, t), iy + 2, 18, C_ON_VAR, t);
+        }
+        gfx_rrect(x + 24, iy + 32, w - 48, 6, 3, C_SURF_TOP);
+        int bw = (int)((unsigned)(w - 48) * pm / 1000);
+        if (bw > 6) {
+            gfx_rrect(x + 24, iy + 32, bw, 6, 3, C_GREEN);
+        }
+        if (it->estado == REC_LISTO) {
+            snprintf(t, sizeof(t), it->nota[0] ? "%s" : "Listo", it->nota);
+        } else if (it->estado == REC_MAL) {
+            snprintf(t, sizeof(t), "%s", it->nota);
+        } else if (it->estado == REC_CORTADO) {
+            snprintf(t, sizeof(t), "Se cortó en %s. Al enviarlo otra vez, sigue donde iba.", a);
+        } else if (!it->total) {
+            snprintf(t, sizeof(t), "%s  ·  %.1f MB/s", a, it->mbs);
+        } else {
+            unsigned s1 = it->mbs > 0.05 ? (unsigned)((double)(it->total - it->hecho) / 1e6 / it->mbs) : 0;
+            int n = snprintf(t, sizeof(t), "%s de %s  ·  %.1f MB/s", a, b, it->mbs);
+            if (s1 >= 60) {
+                snprintf(t + n, sizeof(t) - (size_t)n, "  ·  faltan %u min", (s1 + 59) / 60);
+            } else if (s1) {
+                snprintf(t + n, sizeof(t) - (size_t)n, "  ·  faltan %u s", s1);
+            }
+        }
+        gfx_text_fit(x + 24, iy + 46, 17, w - 48, col, t);
+    }
+    Hint k[] = {{"B", "Volver"}, {"+", "Salir"}};
+    bottom_bar(k, 2);
+}
+
 /* ---- etapas del proyecto ---- */
 
 typedef struct Stage {
@@ -2309,6 +2392,7 @@ void ui_draw(const UiState *s)
     case UI_RUN: draw_run(s); break;
     case UI_STAGES: draw_stages(s); break;
     case UI_VERSIONS: draw_versions(s); break;
+    case UI_RECIBIR: draw_recibir(s); break;
     }
     if (s->menu && !(s->screen == UI_RUN && s->run_screen)) {
         draw_menu(s); /* v0.20.22: el mismo menú, de configuración (en el juego lo dibuja draw_run) */

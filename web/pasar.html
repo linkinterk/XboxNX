@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pasar juegos a XboxNX</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#121212;color:#e6e6e6;font:17px/1.45 system-ui,sans-serif}
+main{max-width:720px;margin:0 auto;padding:24px 16px 60px}
+header{display:flex;gap:14px;align-items:center;margin-bottom:22px}
+.nx{width:52px;height:52px;border-radius:12px;background:linear-gradient(#4a9a50,#1b5e20);display:grid;place-items:center;font-weight:700;color:#fff}
+h1{font-size:23px;margin:0}
+h2{font-size:17px;margin:30px 0 8px;color:#b4b8bc;font-weight:600}
+p{margin:0;color:#b4b8bc}
+#zona{display:block;text-align:center;border:2px dashed #4a6b4d;border-radius:18px;padding:36px 16px;background:#1a211b;cursor:pointer}
+#zona.sobre,#zona:hover,#zona:focus-within{border-color:#81c784;background:#203024}
+#zona b{display:block;font-size:21px;color:#81c784}
+#zona input{position:absolute;opacity:0;width:1px;height:1px}
+ul{list-style:none;margin:14px 0 0;padding:0}
+li{background:#1f1f1f;border-radius:14px;padding:13px 16px;margin-bottom:10px;overflow-wrap:anywhere}
+.fila{display:flex;gap:12px;justify-content:space-between;align-items:baseline}
+.gris{color:#b4b8bc;font-size:15px}
+.bien{color:#81c784}.mal{color:#ef9a9a}.ojo{color:#ffd54f}
+.barra{height:8px;border-radius:4px;background:#333;margin:10px 0 6px;overflow:hidden}
+.barra i{display:block;height:100%;width:0;background:#81c784}
+button{font:inherit;font-size:15px;color:#e6e6e6;background:#333;border:0;border-radius:10px;padding:7px 14px;cursor:pointer;margin:8px 8px 0 0}
+button.si{background:#2e7d32}
+</style>
+</head>
+<body>
+<main>
+<header><div class="nx">NX</div><div><h1>Pasar juegos</h1><p id="sub">Buscando la consola...</p></div></header>
+<label id="zona"><input type="file" id="f" multiple><b>Elige tus ISO</b><span class="gris">o arrástralas aquí (.iso o .xiso)</span></label>
+<p class="gris" style="margin-top:10px">En el teléfono, deja la pantalla encendida y esta página abierta mientras pasan.</p>
+<ul id="cola"></ul>
+<div id="lista" hidden><h2>En la consola</h2><ul id="hay"></ul></div>
+</main>
+<script>
+'use strict';
+const TRAMO = 512 * 1048576, COLA = 65536;
+const $ = i => document.getElementById(i), cola = [];
+let trabajando = false;
+
+const mide = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(2) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(0) + ' MB' : Math.ceil(b / 1024) + ' KB';
+const espera = ms => new Promise(r => setTimeout(r, ms));
+function el(t, clase, texto) { const e = document.createElement(t); if (clase) e.className = clase; if (texto) e.textContent = texto; return e; }
+function falta(s) {
+  if (!isFinite(s)) return '';
+  s = Math.round(s);
+  return s >= 3600 ? Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min' : s >= 60 ? Math.ceil(s / 60) + ' min' : s + ' s';
+}
+
+async function pide(u, metodo) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 15000);
+  try {
+    const r = await fetch(u, { method: metodo || 'GET', headers: { 'X-XboxNX': '1' }, cache: 'no-store', signal: c.signal });
+    const j = await r.json();
+    if (!r.ok) { const e = new Error(j.mal || 'Error ' + r.status); e.cod = r.status; throw e; }
+    return j;
+  } finally { clearTimeout(t); }
+}
+
+async function estado() {
+  try {
+    const e = await pide('/estado');
+    $('sub').textContent = 'XboxNX ' + e.version + ' · ' + mide(e.libre) + ' libres en la tarjeta';
+    const u = $('hay');
+    u.textContent = '';
+    for (const g of e.juegos) {
+      const li = el('li', 'fila');
+      li.append(el('span', '', g.n), el('span', 'gris', mide(g.t)));
+      u.append(li);
+    }
+    for (const g of e.medias) {
+      if (cola.some(i => i.n === g.n && !i.fin)) continue;
+      const li = el('li'), b = el('button', '', 'Borrar lo que quedó');
+      li.append(el('div', '', g.n), el('div', 'ojo', 'A medias: ' + mide(g.t) + '. Elige otra vez el mismo archivo y sigue donde iba.'), b);
+      b.onclick = async () => { b.disabled = true; try { await pide('/quita?n=' + encodeURIComponent(g.n), 'POST'); } catch (x) { } estado(); };
+      u.append(li);
+    }
+    $('lista').hidden = !u.children.length;
+  } catch (x) {
+    $('sub').textContent = 'La consola no contesta: deja abierta la pantalla "Pasar juegos".';
+  }
+}
+
+function pinta(i, texto, clase) {
+  i.nota.textContent = texto;
+  i.nota.className = clase || 'gris';
+}
+function avanza(i, hecho) {
+  const t = performance.now();
+  i.barra.style.width = (100 * hecho / i.f.size) + '%';
+  i.pct.textContent = Math.floor(100 * hecho / i.f.size) + '%';
+  if (!i.t0 || hecho < i.b0) { i.t0 = t; i.b0 = hecho; i.v = 0; }
+  if (t - i.t0 >= 1000) {
+    const v = (hecho - i.b0) / (t - i.t0) * 1000;
+    i.v = i.v ? i.v * .8 + v * .2 : v;
+    i.t0 = t; i.b0 = hecho;
+    pinta(i, mide(hecho) + ' de ' + mide(i.f.size) + ' · ' + (i.v / 1e6).toFixed(1) + ' MB/s · faltan ' + falta((i.f.size - hecho) / i.v));
+  }
+}
+
+/* ¿Tiene lo que trae el disco de un Xbox? (los mismos sitios donde mira XboxNX) */
+async function esXbox(f) {
+  if (/\.[1-8]\.x?iso$/i.test(f.name)) return true;
+  for (const o of [0, 0x18300000, 0xFD90000, 0x2080000]) {
+    const p = o + 0x10000;
+    if (p + 20 <= f.size && await f.slice(p, p + 20).text() === 'MICROSOFT*XBOX*MEDIA') return true;
+  }
+  return false;
+}
+/* Lo último que ya está en la consola, ¿es de este archivo? */
+async function resumen(f, hasta) {
+  const b = new Uint8Array(await f.slice(Math.max(0, hasta - COLA), hasta).arrayBuffer());
+  let h = 2166136261;
+  for (const x of b) h = Math.imul(h ^ x, 16777619);
+  return h >>> 0;
+}
+
+function sube(i, desde) {
+  return new Promise((bien, mal) => {
+    const x = new XMLHttpRequest();
+    let visto = performance.now();
+    const vigila = setInterval(() => { if (performance.now() - visto > 30000) x.abort(); }, 2000);
+    const corta = () => { clearInterval(vigila); mal(new Error('')); };
+    i.x = x;
+    x.open('POST', '/sube?n=' + encodeURIComponent(i.f.name) + '&d=' + desde + '&t=' + i.f.size + (i.cambia ? '&r=1' : ''));
+    x.setRequestHeader('X-XboxNX', '1');
+    x.upload.onprogress = e => { visto = performance.now(); avanza(i, desde + e.loaded); };
+    x.onload = () => {
+      clearInterval(vigila);
+      let j = {};
+      try { j = JSON.parse(x.responseText); } catch (e) { }
+      if (x.status === 200) return bien(j);
+      const e = new Error(j.mal || '');
+      e.cod = x.status;
+      mal(e);
+    };
+    x.onerror = x.onabort = corta;
+    x.send(i.f.slice(desde, Math.min(i.f.size, desde + TRAMO)));
+  });
+}
+
+/* true: terminó (bien o mal); false: hay que volver a intentar */
+async function intenta(i) {
+  const h = await pide('/hay?n=' + encodeURIComponent(i.f.name) + '&t=' + i.f.size);
+  if (h.esta === 1 && !i.cambia) { acaba(i, 'Ya estaba en la consola', 'bien'); return true; }
+  if (h.esta === 2 && !i.cambia) {
+    if (!await pregunta(i, 'En la consola hay otro con ese nombre y distinto tamaño.', 'Reemplazarlo')) { acaba(i, 'No se envió', 'gris'); return true; }
+    i.cambia = true;
+  }
+  let d = h.tiene;
+  if (d && (d > i.f.size || await resumen(i.f, d) !== h.cola)) {
+    await pide('/quita?n=' + encodeURIComponent(i.f.name), 'POST');
+    h.libre += d;
+    d = 0;
+  }
+  if (i.f.size - d > h.libre) {
+    acaba(i, 'No cabe: faltan ' + mide(i.f.size - d - h.libre) + ' libres en la tarjeta', 'mal');
+    return true;
+  }
+  avanza(i, d);
+  if (!i.v) pinta(i, d ? 'Sigue desde ' + mide(d) + '...' : 'Enviando...');
+  while (!i.fin) {
+    const r = await sube(i, d);
+    if (r.listo) { avanza(i, i.f.size); acaba(i, r.nota || 'Listo', r.nota ? 'ojo' : 'bien'); return true; }
+    if (!(r.tiene > d)) return false;
+    d = r.tiene;
+  }
+  return true;
+}
+
+function pregunta(i, texto, si) {
+  return new Promise(r => {
+    const a = el('button', 'si', si), b = el('button', '', 'No');
+    pinta(i, texto, 'ojo');
+    a.onclick = () => { a.remove(); b.remove(); r(true); };
+    b.onclick = () => { a.remove(); b.remove(); r(false); };
+    i.li.append(a, b);
+  });
+}
+function acaba(i, texto, clase) { i.fin = true; pinta(i, texto, clase); i.para.remove(); }
+
+async function trabaja() {
+  if (trabajando) return;
+  trabajando = true;
+  for (let i; (i = cola.find(x => !x.fin));) {
+    try {
+      if (!/\.x?iso$/i.test(i.f.name)) { acaba(i, 'Solo .iso o .xiso. Si está en un .zip o .7z, descomprímelo primero.', 'mal'); continue; }
+      if (!i.visto && !await esXbox(i.f) && !await pregunta(i, 'No parece una ISO de Xbox original.', 'Enviarla igual')) { acaba(i, 'No se envió', 'gris'); continue; }
+      i.visto = true;
+    } catch (e) { acaba(i, 'El navegador no pudo leer el archivo', 'mal'); continue; }
+    while (!i.fin) {
+      try { if (await intenta(i)) break; } catch (e) {
+        if (i.fin) break;
+        if (e.cod === 400 || e.cod === 403 || e.cod === 500 || e.cod === 507) { acaba(i, e.message || 'No se pudo guardar', 'mal'); break; }
+        pinta(i, e.cod === 503 && e.message ? e.message + '...' : 'Se cortó. Sigue solo en cuanto conteste la consola (deja abierta "Pasar juegos").', 'ojo');
+        i.t0 = 0;
+      }
+      await espera(1500);
+    }
+    estado();
+  }
+  trabajando = false;
+}
+
+function agrega(fs) {
+  for (const f of fs) {
+    if (cola.some(x => x.n === f.name && !x.fin)) continue;
+    const i = { f, n: f.name, fin: false, li: el('li') }, b = el('div', 'barra'), c = el('div', 'fila');
+    i.barra = el('i'); b.append(i.barra);
+    i.pct = el('span', 'gris', '');
+    i.nota = el('div', 'gris', 'En espera');
+    i.para = el('button', '', 'Cancelar');
+    i.para.onclick = () => { acaba(i, 'Cancelado. Lo que ya llegó queda guardado.', 'gris'); if (i.x) i.x.abort(); };
+    c.append(el('span', '', f.name), i.pct);
+    i.li.append(c, b, i.nota, i.para);
+    $('cola').append(i.li);
+    cola.push(i);
+  }
+  trabaja();
+}
+$('f').onchange = e => { agrega([...e.target.files]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); $('zona').classList.add('sobre'); });
+addEventListener('dragleave', () => $('zona').classList.remove('sobre'));
+addEventListener('drop', e => { e.preventDefault(); $('zona').classList.remove('sobre'); agrega([...e.dataTransfer.files]); });
+addEventListener('beforeunload', e => { if (cola.some(x => !x.fin)) e.preventDefault(); });
+estado();
+setInterval(() => { if (!trabajando) estado(); }, 5000);
+</script>
+</body>
+</html>

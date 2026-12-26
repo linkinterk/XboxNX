@@ -1,0 +1,1600 @@
+/*
+ * XboxNX — pasar juegos a la consola por Wi-Fi (v0.20.30). Ver recibir.h.
+ *
+ * Un hilo atiende la red (poll, sin bloquearse nunca: la Switch tiene muy
+ * pocas sesiones de red y una llamada que espera ocupa una) y, por cada juego
+ * que llega, otro escribe en la tarjeta. Entre los dos, NTROZOS trozos: la red
+ * y la tarjeta trabajan a la vez.
+ */
+#define _FILE_OFFSET_BITS 64
+#define _GNU_SOURCE
+#include "recibir.h"
+#include "disc.h"
+#include "recibir_pagina.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifdef __SWITCH__
+#include <switch.h>
+#include "net.h"
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+#define TROZO (2u << 20)
+#define NTROZOS 4u
+#define NSUB 2         /* juegos llegando a la vez */
+#define NCON 12
+#define NPARTES 8      /* disc.c lee hasta juego.8.iso */
+#define COLA 65536u    /* lo último que ya está, para saber si es el mismo archivo */
+
+enum { C_LIBRE, C_WEB, C_FTP };
+enum { W_LEE, W_CUERPO, W_ESPERA, W_MANDA, W_CIERRA };
+enum { D_NADA, D_LISTA, D_SUBE, D_ESPERA };
+
+typedef struct Sub {
+    bool usada;
+    char nombre[REC_NOMBRE];
+    uint64_t total;                   /* 0: no se sabe */
+    uint64_t recibido;                /* contando lo que ya había */
+    uint64_t antes;                   /* para medir la velocidad */
+    bool cambiar;                     /* hay otro con ese nombre: se reemplaza */
+    bool huerfana;                    /* se cortó: nadie espera la respuesta */
+    uint8_t *buf[NTROZOS];
+    size_t len[NTROZOS];
+    size_t lleno;                     /* del trozo que se está llenando */
+    int fd;
+    unsigned parte;                   /* la .parte en la que va (1...) */
+    uint64_t en_parte;
+    bool grande;                      /* la tarjeta admite archivos de más de 4 GB */
+    pthread_t th;
+    /* con mx: */
+    pthread_mutex_t mx;
+    pthread_cond_t cv;
+    unsigned puesto, sacado;
+    bool fin, entero, acabo, fallo, listo;
+    char nota[120];
+    _Atomic uint64_t escrito;         /* ya en la tarjeta, contando lo que había */
+} Sub;
+
+typedef struct Con {
+    int tipo, fd, fase;
+    uint64_t visto;                   /* la última vez que pasó algo (ms) */
+    char in[8192];
+    size_t nin;
+    char *out;                        /* lo que falta mandar */
+    size_t nout, pout;
+    Sub *sub;
+    uint64_t falta;                   /* del cuerpo */
+    /* FTP */
+    int pfd, dfd, que;
+    char *lista;
+    size_t nlista, plista;
+    uint64_t rest;
+    bool adios;
+} Con;
+
+static struct {
+    bool on;
+    _Atomic bool quit;
+    pthread_t th;
+    char dir[256], version[24];
+    int web, ftp;
+    Con con[NCON];
+    Sub sub[NSUB];
+    int llegaron;
+    char ip_visto[24];
+    pthread_mutex_t mx;               /* lo que ve la pantalla */
+    RecInfo info;
+} R = {.web = -1, .ftp = -1, .mx = PTHREAD_MUTEX_INITIALIZER};
+
+static struct {
+    int web, ftp;
+    uint64_t tope;                    /* de cada archivo en FAT32: 4 GB menos 16 MB */
+    bool fat32;
+} P = {REC_WEB, REC_FTP, 0xFF000000ull, false};
+
+void recibir_prueba(int web, int ftp, uint64_t trozo, bool fat32)
+{
+    P.web = web, P.ftp = ftp, P.tope = trozo, P.fat32 = fat32;
+}
+
+static uint64_t ahora(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+static void nucleo(int c)
+{
+#ifdef __SWITCH__
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, c, 1u << c);
+#else
+    (void)c;
+#endif
+}
+
+/* ---- nombres y archivos ---- */
+
+static const char *extension(const char *n)
+{
+    const char *d = strrchr(n, '.');
+    return d && (!strcasecmp(d, ".iso") || !strcasecmp(d, ".xiso")) ? d : NULL;
+}
+
+bool recibir_nombre(const char *s, char *o)
+{
+    for (const char *p = s; *p; p++) { /* sin carpetas */
+        if (*p == '/' || *p == '\\') {
+            s = p + 1;
+        }
+    }
+    while (*s == ' ') {
+        s++;
+    }
+    size_t n = strlen(s);
+    while (n && s[n - 1] == ' ') {
+        n--;
+    }
+    if (!n || n > REC_NOMBRE - 20 || s[0] == '.') {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        o[i] = (unsigned char)s[i] < 32 || s[i] == 127 || strchr("<>:\"|?*", s[i]) ? '_' : s[i];
+    }
+    o[n] = 0;
+    const char *e = extension(o);
+    return e && e != o;
+}
+
+static void ruta(char *o, size_t cap, const char *n) { snprintf(o, cap, "%s/%s", R.dir, n); }
+
+static void ruta_parte(char *o, size_t cap, const char *n, unsigned k)
+{
+    if (k == 1) {
+        snprintf(o, cap, "%s/%s.parte", R.dir, n);
+    } else {
+        snprintf(o, cap, "%s/%s.parte%u", R.dir, n, k);
+    }
+}
+
+/* juego.iso, trozo k: juego.k.iso */
+static void ruta_trozo(char *o, size_t cap, const char *n, unsigned k)
+{
+    const char *e = extension(n);
+    snprintf(o, cap, "%s/%.*s.%u%s", R.dir, (int)(e - n), n, k, e);
+}
+
+/* ¿ya es un trozo suelto (juego.1.iso, juego.2.iso...)? */
+static bool es_trozo(const char *n)
+{
+    const char *e = extension(n);
+    return e && e - n >= 3 && e[-2] == '.' && e[-1] >= '1' && e[-1] <= '8';
+}
+
+static bool mide(const char *p, uint64_t *t)
+{
+    struct stat st;
+    if (stat(p, &st) != 0 || S_ISDIR(st.st_mode)) {
+        return false;
+    }
+    *t = (uint64_t)st.st_size;
+    return true;
+}
+
+/* Lo que hay a medias de un juego; *partes: en cuántos archivos (0: nada). */
+static uint64_t a_medias(const char *n, unsigned *partes)
+{
+    uint64_t sum = 0, t;
+    char p[512];
+    unsigned k = 0;
+    while (k < NPARTES && (ruta_parte(p, sizeof(p), n, k + 1), mide(p, &t))) {
+        sum += t;
+        k++;
+    }
+    *partes = k;
+    return sum;
+}
+
+/* El juego ya entero en la tarjeta (en uno o en varios archivos). */
+static bool entero(const char *n, uint64_t *t)
+{
+    char p[512];
+    ruta(p, sizeof(p), n);
+    if (mide(p, t)) {
+        return true;
+    }
+    uint64_t x;
+    *t = 0;
+    unsigned k = 0;
+    while (k < NPARTES && (ruta_trozo(p, sizeof(p), n, k + 1), mide(p, &x))) {
+        *t += x;
+        k++;
+    }
+    return k > 0;
+}
+
+static void borra_medias(const char *n)
+{
+    char p[512];
+    for (unsigned k = 1; k <= NPARTES; k++) {
+        ruta_parte(p, sizeof(p), n, k);
+        remove(p);
+    }
+}
+
+static uint64_t libre(void)
+{
+    struct statvfs v;
+    return statvfs(R.dir, &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+}
+
+/* FNV-1a de los últimos COLA bytes de lo que hay a medias (que mide t en total). */
+static uint32_t cola(const char *n, unsigned partes, uint64_t t)
+{
+    uint32_t h = 2166136261u;
+    uint8_t *b = malloc(COLA);
+    uint64_t saltar = t > COLA ? t - COLA : 0, m;
+    char p[512];
+    for (unsigned k = 1; b && k <= partes; k++) {
+        ruta_parte(p, sizeof(p), n, k);
+        if (!mide(p, &m) || saltar >= m) {
+            saltar -= saltar >= m ? m : 0;
+            continue;
+        }
+        int fd = open(p, O_RDONLY);
+        ssize_t r = fd >= 0 && lseek(fd, (off_t)saltar, SEEK_SET) >= 0 ? 1 : 0;
+        while (r > 0 && (r = read(fd, b, COLA)) > 0) {
+            for (ssize_t i = 0; i < r; i++) {
+                h = (h ^ b[i]) * 16777619u;
+            }
+        }
+        if (fd >= 0) {
+            close(fd);
+        }
+        saltar = 0;
+    }
+    free(b);
+    return h;
+}
+
+/* ---- lo que ve la pantalla ---- */
+
+/* El de ese nombre, y si no está, uno nuevo arriba (con R.mx). */
+static RecItem *item(const char *n)
+{
+    RecInfo *f = &R.info;
+    for (int i = 0; i < f->n; i++) {
+        if (!strcmp(f->item[i].nombre, n)) {
+            return &f->item[i];
+        }
+    }
+    f->n = f->n < REC_ITEMS ? f->n + 1 : REC_ITEMS;
+    memmove(&f->item[1], &f->item[0], (size_t)(f->n - 1) * sizeof(f->item[0]));
+    memset(&f->item[0], 0, sizeof(f->item[0]));
+    snprintf(f->item[0].nombre, sizeof(f->item[0].nombre), "%s", n);
+    return &f->item[0];
+}
+
+static void anota(const Sub *s, RecEstado e, const char *nota)
+{
+    pthread_mutex_lock(&R.mx);
+    RecItem *t = item(s->nombre);
+    t->total = s->total;
+    t->hecho = s->recibido;
+    t->estado = e;
+    if (e != REC_LLEGANDO) {
+        t->mbs = 0;
+    }
+    snprintf(t->nota, sizeof(t->nota), "%s", nota);
+    pthread_mutex_unlock(&R.mx);
+}
+
+/* ---- a la tarjeta ---- */
+
+/* Al llegar al tope de FAT32: ¿la tarjeta deja crecer el archivo? (exFAT) Si
+ * no, lo que sigue va en otro. */
+static bool agranda(Sub *s)
+{
+    off_t prueba = (off_t)(P.tope + 0x1100000ull); /* 4 GB y 1 MB */
+    struct stat st;
+    bool si = !P.fat32 && ftruncate(s->fd, prueba) == 0 && fstat(s->fd, &st) == 0 && st.st_size == prueba;
+    if (ftruncate(s->fd, (off_t)s->en_parte) != 0 && si) {
+        return false;
+    }
+    if (si) {
+        s->grande = true;
+        return true;
+    }
+    close(s->fd);
+    s->fd = -1;
+    if (s->parte >= NPARTES) {
+        snprintf(s->nota, sizeof(s->nota), "Es demasiado grande");
+        return false;
+    }
+    char p[512];
+    ruta_parte(p, sizeof(p), s->nombre, ++s->parte);
+    s->en_parte = 0;
+    s->fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    return s->fd >= 0;
+}
+
+static bool escribe(Sub *s, const uint8_t *b, size_t n)
+{
+    while (n) {
+        if (!s->grande && s->en_parte >= P.tope && !agranda(s)) {
+            break;
+        }
+        size_t q = !s->grande && s->en_parte + n > P.tope ? (size_t)(P.tope - s->en_parte) : n;
+        ssize_t r = write(s->fd, b, q);
+        if (r <= 0) {
+            break;
+        }
+        b += r;
+        n -= (size_t)r;
+        s->en_parte += (uint64_t)r;
+        s->escrito += (uint64_t)r;
+    }
+    if (n && !s->nota[0]) {
+        snprintf(s->nota, sizeof(s->nota), "%s",
+                 errno == ENOSPC || libre() < n ? "La tarjeta SD está llena" : "No se pudo escribir en la tarjeta SD");
+    }
+    return !n;
+}
+
+/* Llegó todo: con su nombre de verdad, y se mira que la imagen esté completa. */
+static bool termina(Sub *s)
+{
+    char a[512], b[512];
+    uint64_t t;
+    if (entero(s->nombre, &t)) {
+        if (!s->cambiar) {
+            snprintf(s->nota, sizeof(s->nota), "Ya había un juego con ese nombre");
+            return false;
+        }
+        ruta(b, sizeof(b), s->nombre);
+        remove(b);
+        for (unsigned k = 1; !es_trozo(s->nombre) && k <= NPARTES; k++) {
+            ruta_trozo(b, sizeof(b), s->nombre, k);
+            if (remove(b) != 0) {
+                break;
+            }
+        }
+    }
+    for (unsigned k = 1; k <= s->parte; k++) {
+        ruta_parte(a, sizeof(a), s->nombre, k);
+        if (s->parte == 1) {
+            ruta(b, sizeof(b), s->nombre);
+        } else {
+            ruta_trozo(b, sizeof(b), s->nombre, k);
+        }
+        if (rename(a, b) != 0) {
+            snprintf(s->nota, sizeof(s->nota), "No se pudo ponerle su nombre");
+            return false;
+        }
+    }
+    if (es_trozo(s->nombre)) {
+        return true;
+    }
+    XDisc d;
+    if (s->parte > 1) {
+        ruta_trozo(b, sizeof(b), s->nombre, 1);
+    } else {
+        ruta(b, sizeof(b), s->nombre);
+    }
+    if (!xdisc_open(&d, b)) {
+        snprintf(s->nota, sizeof(s->nota), "Llegó, pero no parece una ISO de Xbox original");
+        return true;
+    }
+    uint64_t fin = xdisc_fin(&d), hay = xdisc_image_size(&d);
+    xdisc_close(&d);
+    if (hay >= fin) {
+        return true;
+    }
+    unsigned faltan = (unsigned)((fin - hay) >> 20) + 1;
+    if (s->total) { /* llegó tal como está en la computadora */
+        snprintf(s->nota, sizeof(s->nota), "La ISO original está incompleta: le faltan %u MB", faltan);
+        return true;
+    }
+    /* por FTP no se sabe cuánto medía: se cortó. Otra vez a medias, para seguir */
+    for (unsigned k = 1; k <= s->parte; k++) {
+        ruta_parte(a, sizeof(a), s->nombre, k);
+        if (s->parte == 1) {
+            ruta(b, sizeof(b), s->nombre);
+        } else {
+            ruta_trozo(b, sizeof(b), s->nombre, k);
+        }
+        rename(b, a);
+    }
+    snprintf(s->nota, sizeof(s->nota), "Quedó incompleto: faltan %u MB", faltan);
+    return false;
+}
+
+static void *escritor(void *arg)
+{
+    Sub *s = arg;
+    nucleo(2);
+    for (;;) {
+        pthread_mutex_lock(&s->mx);
+        while (s->sacado == s->puesto && !s->fin) {
+            pthread_cond_wait(&s->cv, &s->mx);
+        }
+        bool nada = s->sacado == s->puesto, mal = s->fallo;
+        unsigned i = s->sacado % NTROZOS;
+        pthread_mutex_unlock(&s->mx);
+        if (nada) {
+            break;
+        }
+        mal = mal || !escribe(s, s->buf[i], s->len[i]);
+        pthread_mutex_lock(&s->mx);
+        s->fallo = mal;
+        s->sacado++;
+        pthread_mutex_unlock(&s->mx);
+    }
+    if (s->fd >= 0 && close(s->fd) != 0) {
+        s->fallo = true;
+    }
+    s->fd = -1;
+    bool listo = !s->fallo && s->entero && termina(s);
+    pthread_mutex_lock(&s->mx);
+    s->listo = listo;
+    s->fallo = s->fallo || (s->entero && !listo);
+    s->acabo = true;
+    pthread_mutex_unlock(&s->mx);
+    return NULL;
+}
+
+static bool hay_sitio(Sub *s)
+{
+    pthread_mutex_lock(&s->mx);
+    bool r = s->puesto - s->sacado < NTROZOS;
+    pthread_mutex_unlock(&s->mx);
+    return r;
+}
+
+static void entrega(Sub *s)
+{
+    pthread_mutex_lock(&s->mx);
+    s->len[s->puesto % NTROZOS] = s->lleno;
+    s->puesto++;
+    s->lleno = 0;
+    pthread_cond_signal(&s->cv);
+    pthread_mutex_unlock(&s->mx);
+}
+
+/* No llega más. ent: está completo. */
+static void sub_fin(Sub *s, bool ent)
+{
+    if (s->lleno) {
+        entrega(s);
+    }
+    pthread_mutex_lock(&s->mx);
+    s->entero = ent;
+    s->fin = true;
+    pthread_cond_signal(&s->cv);
+    pthread_mutex_unlock(&s->mx);
+}
+
+static bool sub_mira(Sub *s, bool *fallo)
+{
+    pthread_mutex_lock(&s->mx);
+    bool a = s->acabo;
+    *fallo = s->fallo;
+    pthread_mutex_unlock(&s->mx);
+    return a;
+}
+
+/* Ya terminó su hilo: a la pantalla cómo quedó, y libre para otro. sigue: era
+ * un tramo, y el que viene llega en otra petición. */
+static void sub_suelta(Sub *s, bool sigue)
+{
+    pthread_join(s->th, NULL);
+    if (s->listo) {
+        R.llegaron++;
+        s->recibido = s->escrito;
+        s->total = s->escrito;
+        anota(s, REC_LISTO, s->nota);
+    } else if (s->fallo) {
+        anota(s, REC_MAL, s->nota[0] ? s->nota : "No se pudo guardar");
+    } else {
+        s->recibido = s->escrito;
+        anota(s, sigue ? REC_LLEGANDO : REC_CORTADO, "");
+    }
+    pthread_mutex_destroy(&s->mx);
+    pthread_cond_destroy(&s->cv);
+    s->usada = false;
+}
+
+static void con_corta(Con *c);
+
+/* Un juego que empieza (o sigue) en el byte desde. NULL: por qué no, en *cod
+ * (como los de HTTP) y err. */
+static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar, int *cod, char *err, size_t cap)
+{
+    Sub *s = NULL;
+    *cod = 503;
+    for (int i = 0; i < NSUB; i++) {
+        if (R.sub[i].usada && !strcmp(R.sub[i].nombre, n)) {
+            /* el navegador vuelve a intentar y el de antes todavía no se dio por cortado */
+            for (int k = 0; k < NCON; k++) {
+                if (R.con[k].tipo && R.con[k].sub == &R.sub[i]) {
+                    con_corta(&R.con[k]);
+                }
+            }
+            snprintf(err, cap, "Un momento: terminando de guardar lo anterior");
+            return NULL;
+        }
+        s = s ? s : R.sub[i].usada ? NULL : &R.sub[i];
+    }
+    if (!s) {
+        snprintf(err, cap, "Ya están llegando %d juegos", NSUB);
+        return NULL;
+    }
+    *cod = 409;
+    uint64_t t;
+    if (!cambiar && entero(n, &t)) {
+        snprintf(err, cap, "Ya hay un juego con ese nombre");
+        return NULL;
+    }
+    unsigned partes;
+    if (desde == 0) {
+        borra_medias(n);
+    }
+    if (a_medias(n, &partes) != desde) {
+        snprintf(err, cap, "Lo que hay guardado mide otra cosa");
+        return NULL;
+    }
+    uint64_t lib = libre();
+    if (total && total - desde > lib) {
+        *cod = 507;
+        snprintf(err, cap, "No cabe: faltan %.1f GB libres en la tarjeta SD", (double)(total - desde - lib) / 1073741824.0 + 0.05);
+        return NULL;
+    }
+    char p[512];
+    uint64_t en = 0;
+    partes = partes ? partes : 1;
+    ruta_parte(p, sizeof(p), n, partes);
+    int fd = open(p, O_WRONLY | O_CREAT, 0666);
+    *cod = 500;
+    if (fd < 0 || (desde && (!mide(p, &en) || lseek(fd, (off_t)en, SEEK_SET) != (off_t)en))) {
+        snprintf(err, cap, "No se pudo escribir en la tarjeta SD");
+        if (fd >= 0) {
+            close(fd);
+        }
+        return NULL;
+    }
+    uint8_t *b[NTROZOS];
+    memcpy(b, s->buf, sizeof(b));
+    memset(s, 0, sizeof(*s));
+    memcpy(s->buf, b, sizeof(b));
+    bool mem = true;
+    for (unsigned i = 0; i < NTROZOS; i++) {
+        s->buf[i] = s->buf[i] ? s->buf[i] : malloc(TROZO);
+        mem = mem && s->buf[i];
+    }
+    snprintf(s->nombre, sizeof(s->nombre), "%s", n);
+    s->total = total;
+    s->recibido = s->antes = desde;
+    s->escrito = desde;
+    s->cambiar = cambiar;
+    s->fd = fd;
+    s->parte = partes;
+    s->en_parte = en;
+    s->grande = en > P.tope;
+    pthread_mutex_init(&s->mx, NULL);
+    pthread_cond_init(&s->cv, NULL);
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 0x40000);
+    s->usada = mem && pthread_create(&s->th, &at, escritor, s) == 0;
+    pthread_attr_destroy(&at);
+    if (!s->usada) {
+        close(fd);
+        snprintf(err, cap, "No hay memoria");
+        return NULL;
+    }
+    anota(s, REC_LLEGANDO, "");
+    return s;
+}
+
+/* Lo que haya llegado, hasta tope bytes. >0: cuánto; 0: el otro lado terminó;
+ * -1: ahora no hay (o no hay sitio); -2: se cortó. */
+static int recibe(int fd, Sub *s, uint64_t tope)
+{
+    size_t algo = 0;
+    int r0 = -1;
+    while (tope && algo < TROZO && hay_sitio(s)) {
+        size_t q = TROZO - s->lleno;
+        q = q > tope ? (size_t)tope : q;
+        ssize_t r = recv(fd, s->buf[s->puesto % NTROZOS] + s->lleno, q, 0);
+        if (r <= 0) {
+            r0 = r == 0 ? 0 : errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? -1 : -2;
+            break;
+        }
+        s->lleno += (size_t)r;
+        s->recibido += (uint64_t)r;
+        algo += (size_t)r;
+        tope -= (uint64_t)r;
+        if (s->lleno == TROZO) {
+            entrega(s);
+        }
+    }
+    return algo ? (int)algo : r0;
+}
+
+/* ---- conexiones ---- */
+
+static void nb(int fd)
+{
+    int f = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, (f < 0 ? 0 : f) | O_NONBLOCK);
+}
+
+static void cierra(int *fd)
+{
+    if (*fd >= 0) {
+        close(*fd);
+    }
+    *fd = -1;
+}
+
+static void con_libera(Con *c)
+{
+    cierra(&c->fd);
+    cierra(&c->pfd);
+    cierra(&c->dfd);
+    free(c->out);
+    free(c->lista);
+    c->out = c->lista = NULL;
+    c->sub = NULL;
+    c->tipo = C_LIBRE;
+}
+
+/* Se fue: lo que alcanzó a llegar queda guardado, para seguir después. */
+static void con_corta(Con *c)
+{
+    if (c->sub) {
+        if ((c->tipo == C_WEB && c->fase == W_CUERPO) || (c->tipo == C_FTP && c->que == D_SUBE)) {
+            sub_fin(c->sub, false);
+        }
+        c->sub->huerfana = true;
+    }
+    con_libera(c);
+}
+
+static void saca(Con *c, const char *b, size_t n)
+{
+    if (c->pout == c->nout) {
+        c->pout = c->nout = 0;
+    }
+    char *o = realloc(c->out, c->nout + n + 1);
+    if (o) {
+        c->out = o;
+        memcpy(o + c->nout, b, n);
+        c->nout += n;
+    }
+}
+
+static int abre_puerto(int puerto)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0), si = 1, cabe = 0x40000;
+    if (fd < 0) {
+        return -1;
+    }
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons((uint16_t)puerto);
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &si, sizeof(si));
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &cabe, sizeof(cabe)); /* la heredan las conexiones */
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(fd, 8) != 0) {
+        close(fd);
+        return -1;
+    }
+    nb(fd);
+    return fd;
+}
+
+static void abre_puertos(void)
+{
+    cierra(&R.web);
+    cierra(&R.ftp);
+    R.web = abre_puerto(P.web);
+    R.ftp = abre_puerto(P.ftp);
+    pthread_mutex_lock(&R.mx);
+    snprintf(R.info.error, sizeof(R.info.error), "%s", R.web < 0 ? "La consola no dejó abrir la red. Se vuelve a intentar..." : "");
+    pthread_mutex_unlock(&R.mx);
+}
+
+static void ftp_di(Con *c, const char *f, ...) __attribute__((format(printf, 2, 3)));
+
+/* Alguien se conectó. */
+static void acepta(int l, int tipo)
+{
+    int fd = accept(l, NULL, NULL);
+    if (fd < 0) {
+        return;
+    }
+    nb(fd);
+    for (int i = 0; i < NCON; i++) {
+        Con *c = &R.con[i];
+        if (!c->tipo) {
+            memset(c, 0, sizeof(*c));
+            c->tipo = tipo;
+            c->fd = fd;
+            c->pfd = c->dfd = -1;
+            c->visto = ahora();
+            if (tipo == C_FTP) {
+                ftp_di(c, "220 XboxNX: solo para pasar juegos (.iso, .xiso)");
+            }
+            return;
+        }
+    }
+    close(fd);
+}
+
+/* ---- la carpeta ---- */
+
+typedef struct Texto {
+    char *b;
+    size_t n, cap;
+} Texto;
+
+static void pon(Texto *t, const char *f, ...) __attribute__((format(printf, 2, 3)));
+static void pon(Texto *t, const char *f, ...)
+{
+    char l[1400];
+    va_list v;
+    va_start(v, f);
+    int n = vsnprintf(l, sizeof(l), f, v);
+    va_end(v);
+    n = n < 0 ? 0 : n >= (int)sizeof(l) ? (int)sizeof(l) - 1 : n;
+    if (t->n + (size_t)n + 1 > t->cap) {
+        size_t cap = (t->cap ? t->cap * 2 : 4096) + (size_t)n;
+        char *b = realloc(t->b, cap);
+        if (!b) {
+            return;
+        }
+        t->b = b;
+        t->cap = cap;
+    }
+    memcpy(t->b + t->n, l, (size_t)n + 1);
+    t->n += (size_t)n;
+}
+
+static void json(const char *s, char *o, size_t cap)
+{
+    size_t n = 0;
+    for (; *s && n + 8 < cap; s++) {
+        if (*s == '"' || *s == '\\') {
+            o[n++] = '\\';
+            o[n++] = *s;
+        } else if ((unsigned char)*s < 32) {
+            n += (size_t)snprintf(o + n, cap - n, "\\u%04x", *s);
+        } else {
+            o[n++] = *s;
+        }
+    }
+    o[n] = 0;
+}
+
+/* Cada juego de la carpeta; medias: solo los que quedaron a medias (o solo los
+ * enteros). fn recibe el nombre, lo que mide y cuándo se guardó. */
+static void carpeta(bool medias, void (*fn)(Texto *, const char *, uint64_t, time_t), Texto *o)
+{
+    DIR *d = opendir(R.dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        char n[300], p[512];
+        struct stat st;
+        size_t l = strlen(e->d_name);
+        if (l >= sizeof(n) || e->d_name[0] == '.') {
+            continue;
+        }
+        strcpy(n, e->d_name);
+        bool parte = l > 6 && !strcmp(n + l - 6, ".parte");
+        if (parte) {
+            n[l - 6] = 0;
+        }
+        if (parte != medias || !extension(n) || strlen(n) >= REC_NOMBRE) {
+            continue;
+        }
+        ruta(p, sizeof(p), e->d_name);
+        if (stat(p, &st) != 0 || S_ISDIR(st.st_mode)) {
+            continue;
+        }
+        unsigned k;
+        fn(o, n, parte ? a_medias(n, &k) : (uint64_t)st.st_size, st.st_mtime);
+    }
+    if (d) {
+        closedir(d);
+    }
+}
+
+static void fila_json(Texto *o, const char *n, uint64_t t, time_t m)
+{
+    char j[REC_NOMBRE * 6];
+    (void)m;
+    if (xdisc_is_tail_part(n)) {
+        return;
+    }
+    char u[REC_NOMBRE];
+    snprintf(u, sizeof(u), "%s", n);
+    if (es_trozo(n)) { /* juego.1.iso: el juego entero, con su nombre */
+        char *e = strrchr(u, '.');
+        memmove(e - 2, e, strlen(e) + 1);
+        entero(u, &t);
+    }
+    json(u, j, sizeof(j));
+    pon(o, "%s{\"n\":\"%s\",\"t\":%llu}", o->n && o->b[o->n - 1] != '[' ? "," : "", j, (unsigned long long)t);
+}
+
+/* ---- la página ---- */
+
+static void responde(Con *c, int cod, const char *tipo, const char *b, size_t n)
+{
+    char h[400];
+    const char *t = cod == 200 ? "OK" : cod == 400 ? "Bad Request" : cod == 403 ? "Forbidden" : cod == 404 ? "Not Found" :
+                    cod == 409 ? "Conflict" : cod == 411 ? "Length Required" : cod == 503 ? "Service Unavailable" :
+                    cod == 507 ? "Insufficient Storage" : "Internal Server Error";
+    int l = snprintf(h, sizeof(h),
+                     "HTTP/1.1 %d %s\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
+                     "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+                     cod, t, tipo, n);
+    saca(c, h, (size_t)l);
+    saca(c, b, n);
+    c->fase = W_MANDA;
+    c->visto = ahora();
+}
+
+static void responde_err(Con *c, int cod, const char *e)
+{
+    char j[300], b[360];
+    json(e, j, sizeof(j));
+    int n = snprintf(b, sizeof(b), "{\"mal\":\"%s\"}", j);
+    responde(c, cod, "application/json", b, (size_t)n);
+}
+
+static int hexa(char c) { return isdigit((unsigned char)c) ? c - '0' : isxdigit((unsigned char)c) ? tolower((unsigned char)c) - 'a' + 10 : -1; }
+
+/* El valor de k en a=1&b=2, sin los %XX. */
+static bool consulta(const char *q, const char *k, char *o, size_t cap)
+{
+    size_t kl = strlen(k), n = 0;
+    while (q && *q) {
+        if (!strncmp(q, k, kl) && q[kl] == '=') {
+            for (q += kl + 1; *q && *q != '&' && n + 1 < cap; q++) {
+                int a, b;
+                if (*q == '%' && (a = hexa(q[1])) >= 0 && (b = hexa(q[2])) >= 0) {
+                    o[n++] = (char)(a * 16 + b);
+                    q += 2;
+                } else {
+                    o[n++] = *q;
+                }
+            }
+            o[n] = 0;
+            return *q == 0 || *q == '&'; /* si no: no cupo */
+        }
+        q = strchr(q, '&');
+        q = q ? q + 1 : NULL;
+    }
+    o[0] = 0;
+    return false;
+}
+
+static uint64_t consulta_n(const char *q, const char *k)
+{
+    char v[32];
+    return consulta(q, k, v, sizeof(v)) ? strtoull(v, NULL, 10) : 0;
+}
+
+/* Una cabecera de la petición ("" si no está). */
+static void cabecera(const char *in, const char *k, char *o, size_t cap)
+{
+    size_t kl = strlen(k);
+    o[0] = 0;
+    for (const char *l = strstr(in, "\r\n"); l; l = strstr(l + 2, "\r\n")) {
+        const char *p = l + 2;
+        if (!strncasecmp(p, k, kl) && p[kl] == ':') {
+            p += kl + 1;
+            while (*p == ' ') {
+                p++;
+            }
+            size_t n = strcspn(p, "\r\n");
+            snprintf(o, cap, "%.*s", (int)(n < cap ? n : cap - 1), p);
+            return;
+        }
+    }
+}
+
+static void web_pide(Con *c, size_t cab)
+{
+    char v[64], n[REC_NOMBRE], crudo[REC_NOMBRE * 2], err[120], j[REC_NOMBRE * 6];
+    c->in[cab - 1] = 0; /* la última línea en blanco */
+    bool post = !strncmp(c->in, "POST ", 5);
+    if (!post && strncmp(c->in, "GET ", 4)) {
+        responde_err(c, 400, "¿?");
+        return;
+    }
+    char *u = c->in + (post ? 5 : 4), *f = u + strcspn(u, " \r\n");
+    char u2[2048];
+    snprintf(u2, sizeof(u2), "%.*s", (int)(f - u), u);
+    char *q = strchr(u2, '?');
+    if (q) {
+        *q++ = 0;
+    }
+    if (!post && !strcmp(u2, "/")) {
+        responde(c, 200, "text/html", k_pagina, sizeof(k_pagina) - 1);
+        return;
+    }
+    if (post) {
+        /* otra página abierta en el navegador no puede poner esta cabecera */
+        cabecera(c->in, "X-XboxNX", v, sizeof(v));
+        if (!v[0]) {
+            responde_err(c, 403, "Eso solo se puede desde la página de XboxNX");
+            return;
+        }
+    }
+    if (!post && !strcmp(u2, "/estado")) {
+        Texto t = {0};
+        json(R.version, j, sizeof(j));
+        pon(&t, "{\"version\":\"%s\",\"libre\":%llu,\"juegos\":[", j, (unsigned long long)libre());
+        carpeta(false, fila_json, &t);
+        pon(&t, "],\"medias\":[");
+        carpeta(true, fila_json, &t);
+        pon(&t, "]}");
+        responde(c, 200, "application/json", t.b ? t.b : "", t.n);
+        free(t.b);
+        return;
+    }
+    if (strcmp(u2, "/hay") && strcmp(u2, "/sube") && strcmp(u2, "/quita")) {
+        responde_err(c, 404, "No existe");
+        return;
+    }
+    if (!consulta(q, "n", crudo, sizeof(crudo)) || !recibir_nombre(crudo, n)) {
+        responde_err(c, 400, "Solo archivos .iso o .xiso, con un nombre no tan largo");
+        return;
+    }
+    if (!post && !strcmp(u2, "/hay")) {
+        uint64_t t = 0, total = consulta_n(q, "t");
+        unsigned partes;
+        int esta = !entero(n, &t) ? 0 : t == total ? 1 : 2;
+        uint64_t tiene = a_medias(n, &partes);
+        int l = snprintf(j, sizeof(j), "{\"esta\":%d,\"tiene\":%llu,\"cola\":%u,\"libre\":%llu}", esta, (unsigned long long)tiene,
+                         tiene ? (unsigned)cola(n, partes, tiene) : 0u, (unsigned long long)libre());
+        responde(c, 200, "application/json", j, (size_t)l);
+        return;
+    }
+    if (post && !strcmp(u2, "/quita")) { /* solo lo que quedó a medias */
+        for (int i = 0; i < NSUB; i++) {
+            if (R.sub[i].usada && !strcmp(R.sub[i].nombre, n)) {
+                responde_err(c, 409, "Está llegando ahora");
+                return;
+            }
+        }
+        borra_medias(n);
+        responde(c, 200, "application/json", "{}", 2);
+        return;
+    }
+    if (!post) {
+        responde_err(c, 400, "¿?");
+        return;
+    }
+    cabecera(c->in, "Content-Length", v, sizeof(v));
+    if (!v[0]) {
+        responde_err(c, 411, "Sin tamaño");
+        return;
+    }
+    uint64_t largo = strtoull(v, NULL, 10), desde = consulta_n(q, "d"), total = consulta_n(q, "t");
+    if (!total || desde > total || largo > total - desde || (!largo && desde < total)) {
+        responde_err(c, 400, "Los tamaños no cuadran");
+        return;
+    }
+    int cod;
+    Sub *s = sub_abre(n, desde, total, consulta_n(q, "r") != 0, &cod, err, sizeof(err));
+    if (!s) {
+        responde_err(c, cod, err);
+        return;
+    }
+    c->sub = s;
+    c->falta = largo;
+    c->fase = W_CUERPO;
+    cabecera(c->in, "Expect", v, sizeof(v));
+    if (!strcasecmp(v, "100-continue")) {
+        saca(c, "HTTP/1.1 100 Continue\r\n\r\n", 25);
+    }
+    size_t ya = c->nin - cab;
+    ya = ya > c->falta ? (size_t)c->falta : ya;
+    memcpy(s->buf[0], c->in + cab, ya);
+    s->lleno = ya;
+    s->recibido += ya;
+    c->falta -= ya;
+}
+
+/* ---- FTP ---- */
+
+static void ftp_di(Con *c, const char *f, ...)
+{
+    char l[600];
+    va_list v;
+    va_start(v, f);
+    int n = vsnprintf(l, sizeof(l) - 2, f, v);
+    va_end(v);
+    n = n < 0 ? 0 : n > (int)sizeof(l) - 3 ? (int)sizeof(l) - 3 : n;
+    l[n++] = '\r';
+    l[n++] = '\n';
+    saca(c, l, (size_t)n);
+}
+
+static void fila_ls(Texto *o, const char *n, uint64_t t, time_t m)
+{
+    static const char *const mes[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    struct tm g = {0};
+    gmtime_r(&m, &g);
+    pon(o, "-rw-r--r-- 1 xbox xbox %llu %s %02d  %d %s\r\n", (unsigned long long)t, mes[(unsigned)g.tm_mon % 12], g.tm_mday,
+        g.tm_year + 1900, n);
+}
+static void fila_mlsd(Texto *o, const char *n, uint64_t t, time_t m)
+{
+    struct tm g = {0};
+    gmtime_r(&m, &g);
+    pon(o, "type=file;size=%llu;modify=%04d%02d%02d%02d%02d%02d; %s\r\n", (unsigned long long)t, g.tm_year + 1900, g.tm_mon + 1,
+        g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec, n);
+}
+static void fila_nlst(Texto *o, const char *n, uint64_t t, time_t m)
+{
+    (void)t, (void)m;
+    pon(o, "%s\r\n", n);
+}
+
+static void ftp_fin_datos(Con *c)
+{
+    cierra(&c->dfd);
+    cierra(&c->pfd);
+    free(c->lista);
+    c->lista = NULL;
+    c->nlista = c->plista = 0;
+    c->que = D_NADA;
+}
+
+static void ftp_linea(Con *c, char *l)
+{
+    char n[REC_NOMBRE];
+    char *a = l + strcspn(l, " ");
+    if (*a) {
+        *a++ = 0;
+    }
+#define ES(x) (!strcasecmp(l, x))
+    if (ES("USER")) {
+        ftp_di(c, "230 Adelante");
+    } else if (ES("PASS")) {
+        ftp_di(c, "230 Adelante");
+    } else if (ES("SYST")) {
+        ftp_di(c, "215 UNIX Type: L8");
+    } else if (ES("FEAT")) {
+        ftp_di(c, "211-Tiene:\r\n UTF8\r\n SIZE\r\n EPSV\r\n REST STREAM\r\n MLST type*;size*;modify*;\r\n211 Fin");
+    } else if (ES("OPTS") || ES("TYPE") || ES("MODE") || ES("STRU") || ES("NOOP") || ES("ALLO")) {
+        ftp_di(c, "200 Bien");
+    } else if (ES("PWD") || ES("XPWD")) {
+        ftp_di(c, "257 \"/\" es la carpeta de los juegos");
+    } else if (ES("CWD") || ES("XCWD") || ES("CDUP")) {
+        size_t k = strlen(a);
+        while (k > 1 && a[k - 1] == '/') {
+            a[--k] = 0;
+        }
+        bool si = ES("CDUP") || !strcmp(a, "/") || !strcmp(a, ".") || !strcmp(a, "..") || !strcasecmp(a, "/xbox") || !strcasecmp(a, "xbox");
+        ftp_di(c, si ? "250 Bien" : "550 Aquí solo está la carpeta de los juegos");
+    } else if (ES("PASV") || ES("EPSV")) {
+        struct sockaddr_in yo;
+        socklen_t sl = sizeof(yo);
+        ftp_fin_datos(c);
+        c->pfd = abre_puerto(0);
+        unsigned p = 0;
+        if (c->pfd >= 0 && getsockname(c->pfd, (struct sockaddr *)&yo, &sl) == 0) {
+            p = ntohs(yo.sin_port);
+        }
+        sl = sizeof(yo);
+        if (!p || getsockname(c->fd, (struct sockaddr *)&yo, &sl) != 0) {
+            cierra(&c->pfd);
+            ftp_di(c, "425 No se pudo abrir un puerto");
+        } else if (ES("EPSV")) {
+            ftp_di(c, "229 Listo (|||%u|)", p);
+        } else {
+            const uint8_t *ip = (const uint8_t *)&yo.sin_addr.s_addr;
+            ftp_di(c, "227 Listo (%u,%u,%u,%u,%u,%u)", ip[0], ip[1], ip[2], ip[3], p >> 8, p & 255);
+        }
+    } else if (ES("LIST") || ES("NLST") || ES("MLSD")) {
+        if (c->pfd < 0 && c->dfd < 0) {
+            ftp_di(c, "425 Primero PASV");
+            return;
+        }
+        Texto t = {0};
+        void (*fn)(Texto *, const char *, uint64_t, time_t) = ES("LIST") ? fila_ls : ES("NLST") ? fila_nlst : fila_mlsd;
+        carpeta(false, fn, &t);
+        carpeta(true, fn, &t); /* con su nombre y lo que llevan: el programa ofrece seguir */
+        c->lista = t.b;
+        c->nlista = t.n;
+        c->plista = 0;
+        c->que = D_LISTA;
+        ftp_di(c, "150 Ahí va");
+    } else if (ES("SIZE") || ES("MDTM")) {
+        uint64_t t;
+        unsigned k;
+        if (!recibir_nombre(a, n) || (!entero(n, &t) && (t = a_medias(n, &k), !k))) {
+            ftp_di(c, "550 No está");
+        } else if (ES("SIZE")) {
+            ftp_di(c, "213 %llu", (unsigned long long)t);
+        } else {
+            ftp_di(c, "213 20010101000000");
+        }
+    } else if (ES("REST")) {
+        c->rest = strtoull(a, NULL, 10);
+        ftp_di(c, "350 Desde %llu", (unsigned long long)c->rest);
+    } else if (ES("STOR") || ES("APPE")) {
+        unsigned k;
+        int cod;
+        char err[120];
+        if (c->pfd < 0 && c->dfd < 0) {
+            ftp_di(c, "425 Primero PASV");
+            return;
+        }
+        if (!recibir_nombre(a, n)) {
+            ftp_fin_datos(c);
+            ftp_di(c, "553 Solo archivos .iso o .xiso");
+            return;
+        }
+        uint64_t desde = ES("APPE") ? a_medias(n, &k) : c->rest;
+        c->rest = 0;
+        c->sub = sub_abre(n, desde, 0, true, &cod, err, sizeof(err));
+        if (!c->sub) {
+            ftp_fin_datos(c);
+            ftp_di(c, "%s %s", cod == 503 ? "450" : "554", err);
+            return;
+        }
+        c->que = D_SUBE;
+        c->visto = ahora();
+        ftp_di(c, "150 Mándalo");
+    } else if (ES("ABOR")) {
+        if (c->que == D_SUBE) {
+            sub_fin(c->sub, false);
+            c->sub->huerfana = true;
+            c->sub = NULL;
+            ftp_di(c, "426 Cortado");
+        }
+        if (c->que != D_ESPERA) {
+            ftp_fin_datos(c);
+        }
+        ftp_di(c, "226 Bien");
+    } else if (ES("QUIT")) {
+        ftp_di(c, "221 Adiós");
+        c->adios = true;
+    } else {
+        ftp_di(c, "502 Aquí solo se pasan juegos");
+    }
+#undef ES
+}
+
+/* ---- el hilo ---- */
+
+/* Lo que se pueda mandar. false: se cortó. */
+static bool manda(int fd, const char *b, size_t n, size_t *p)
+{
+    while (*p < n) {
+        ssize_t r = send(fd, b + *p, n - *p, MSG_NOSIGNAL);
+        if (r <= 0) {
+            return r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR);
+        }
+        *p += (size_t)r;
+    }
+    return true;
+}
+
+static void paso_web(Con *c, bool lee)
+{
+    bool fallo;
+    switch (c->fase) {
+    case W_LEE:
+        if (lee) {
+            ssize_t r = recv(c->fd, c->in + c->nin, sizeof(c->in) - 1 - c->nin, 0);
+            if (r <= 0) {
+                if (r == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                    con_corta(c);
+                }
+                return;
+            }
+            c->nin += (size_t)r;
+            c->in[c->nin] = 0;
+            char *f = memmem(c->in, c->nin, "\r\n\r\n", 4);
+            if (f) {
+                web_pide(c, (size_t)(f - c->in) + 4);
+            } else if (c->nin >= sizeof(c->in) - 1) {
+                con_corta(c);
+            }
+        }
+        break;
+    case W_CUERPO:
+        if (lee && c->falta) {
+            int r = recibe(c->fd, c->sub, c->falta);
+            if (r == 0 || r == -2) {
+                con_corta(c);
+                return;
+            }
+            if (r > 0) {
+                c->falta -= (uint64_t)r;
+                c->visto = ahora();
+            }
+        }
+        sub_mira(c->sub, &fallo);
+        if (!c->falta || fallo) {
+            sub_fin(c->sub, !c->falta && c->sub->recibido == c->sub->total);
+            c->fase = W_ESPERA;
+        }
+        break;
+    case W_ESPERA:
+        if (sub_mira(c->sub, &fallo)) {
+            Sub *s = c->sub;
+            char nota[200], b[400];
+            json(s->nota, nota, sizeof(nota));
+            if (s->fallo) {
+                responde_err(c, 500, s->nota[0] ? s->nota : "No se pudo guardar");
+            } else {
+                int n = snprintf(b, sizeof(b), "{\"tiene\":%llu,\"listo\":%s,\"nota\":\"%s\"}", (unsigned long long)s->escrito,
+                                 s->listo ? "true" : "false", nota);
+                responde(c, 200, "application/json", b, (size_t)n);
+            }
+            c->sub = NULL;
+            sub_suelta(s, true);
+        }
+        break;
+    case W_MANDA:
+        if (c->pout == c->nout) {
+            shutdown(c->fd, SHUT_WR);
+            c->fase = W_CIERRA;
+            c->visto = ahora();
+        }
+        break;
+    case W_CIERRA: /* lo que todavía venga se tira: cerrar de golpe borraría la respuesta */
+        if (lee) {
+            char tira[4096];
+            for (int i = 0; i < 64; i++) {
+                ssize_t r = recv(c->fd, tira, sizeof(tira), 0);
+                if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                    con_corta(c);
+                    return;
+                }
+                if (r < 0) {
+                    break;
+                }
+            }
+        }
+        break;
+    }
+}
+
+static void paso_ftp(Con *c, bool lee, bool llama, bool datos)
+{
+    bool fallo;
+    if (lee) {
+        ssize_t r = recv(c->fd, c->in + c->nin, sizeof(c->in) - 1 - c->nin, 0);
+        if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            con_corta(c);
+            return;
+        }
+        if (r > 0) {
+            c->nin += (size_t)r;
+            c->visto = ahora();
+        }
+        char *f;
+        while (c->que != D_ESPERA && (f = memchr(c->in, '\n', c->nin))) {
+            size_t n = (size_t)(f - c->in) + 1;
+            *f = 0;
+            if (f > c->in && f[-1] == '\r') {
+                f[-1] = 0;
+            }
+            char l[1024];
+            snprintf(l, sizeof(l), "%.1000s", c->in);
+            memmove(c->in, c->in + n, c->nin - n);
+            c->nin -= n;
+            /* mientras va una lista o un juego, solo lo que no toca los datos */
+            if (c->que != D_NADA && strncasecmp(l, "ABOR", 4) && strncasecmp(l, "NOOP", 4) && strncasecmp(l, "QUIT", 4)) {
+                ftp_di(c, "450 Un momento");
+                continue;
+            }
+            ftp_linea(c, l);
+        }
+        if (c->nin >= sizeof(c->in) - 1) {
+            con_corta(c);
+            return;
+        }
+    }
+    if (llama && c->pfd >= 0 && c->dfd < 0) {
+        c->dfd = accept(c->pfd, NULL, NULL);
+        if (c->dfd >= 0) {
+            nb(c->dfd);
+            cierra(&c->pfd);
+            c->visto = ahora();
+        }
+    }
+    if (c->que == D_LISTA && c->dfd >= 0) {
+        bool ok = manda(c->dfd, c->lista, c->nlista, &c->plista);
+        if (!ok || c->plista == c->nlista) {
+            ftp_fin_datos(c);
+            ftp_di(c, ok ? "226 Listo" : "426 Se cortó");
+        }
+    }
+    if (c->que == D_SUBE) {
+        int r = datos && c->dfd >= 0 ? recibe(c->dfd, c->sub, UINT64_MAX) : -1;
+        sub_mira(c->sub, &fallo);
+        if (r > 0) {
+            c->visto = ahora();
+        }
+        if (r == 0 || r == -2 || fallo) {
+            sub_fin(c->sub, r == 0 && !fallo);
+            c->que = D_ESPERA;
+        }
+    }
+    if (c->que == D_ESPERA && sub_mira(c->sub, &fallo)) {
+        Sub *s = c->sub;
+        char nota[120];
+        snprintf(nota, sizeof(nota), "%s", s->nota);
+        bool bien = s->listo;
+        c->sub = NULL;
+        sub_suelta(s, false);
+        ftp_fin_datos(c);
+        ftp_di(c, "%s %s", bien ? "226" : "451", nota[0] ? nota : bien ? "Listo" : "Se cortó: vuelve a mandarlo y sigue donde iba");
+        c->visto = ahora();
+    }
+    if (c->adios && c->pout == c->nout && c->que == D_NADA) {
+        con_corta(c);
+    }
+}
+
+static void mira_red(void)
+{
+    char ip[24] = "";
+#ifdef __SWITCH__
+    u32 x = 0;
+    if (R_SUCCEEDED(nifmGetCurrentIpAddress(&x)) && x) {
+        snprintf(ip, sizeof(ip), "%u.%u.%u.%u", x & 255, x >> 8 & 255, x >> 16 & 255, x >> 24);
+    }
+#else
+    strcpy(ip, "127.0.0.1");
+#endif
+    uint64_t l = libre();
+    pthread_mutex_lock(&R.mx);
+    snprintf(R.info.ip, sizeof(R.info.ip), "%s", ip);
+    R.info.libre = l;
+    pthread_mutex_unlock(&R.mx);
+    if (ip[0] && strcmp(ip, R.ip_visto)) { /* otra red, o la consola se durmió: los puertos, de nuevo */
+        snprintf(R.ip_visto, sizeof(R.ip_visto), "%s", ip);
+        abre_puertos();
+    } else if (ip[0] && R.web < 0) {
+        abre_puertos();
+    } else if (!ip[0]) {
+        R.ip_visto[0] = 0;
+    }
+}
+
+static void *trabajo(void *arg)
+{
+    uint64_t t_red = 0, t_vel = ahora();
+    nucleo(1);
+    while (!R.quit) {
+        uint64_t t = ahora();
+        if (!t_red || t - t_red >= 2000) {
+            mira_red();
+            t_red = ahora();
+        }
+        struct pollfd pf[2 + NCON * 3];
+        int de[2 + NCON * 3], n = 0, espera = 200;
+#define MIRA(f, ev, quien) (pf[n].fd = (f), pf[n].events = (short)(ev), pf[n].revents = 0, de[n] = (quien), n++)
+        if (R.web >= 0) {
+            MIRA(R.web, POLLIN, -1);
+        }
+        if (R.ftp >= 0) {
+            MIRA(R.ftp, POLLIN, -2);
+        }
+        for (int i = 0; i < NCON; i++) {
+            Con *c = &R.con[i];
+            int ev = 0;
+            if (!c->tipo) {
+                continue;
+            }
+            ev |= c->pout < c->nout ? POLLOUT : 0;
+            if (c->tipo == C_WEB) {
+                bool sitio = c->fase != W_CUERPO || hay_sitio(c->sub);
+                ev |= c->fase != W_ESPERA && c->fase != W_MANDA && sitio ? POLLIN : 0;
+                espera = !sitio ? 2 : c->fase == W_ESPERA && espera > 10 ? 10 : espera;
+                c->visto = sitio ? c->visto : t; /* espera a la tarjeta, no a la red */
+            } else {
+                ev |= c->que != D_ESPERA ? POLLIN : 0;
+                espera = c->que == D_ESPERA && espera > 10 ? 10 : espera;
+                if (c->pfd >= 0 && c->dfd < 0) {
+                    MIRA(c->pfd, POLLIN, i * 3 + 1);
+                }
+                if (c->dfd >= 0 && c->que == D_LISTA) {
+                    MIRA(c->dfd, POLLOUT, i * 3 + 2);
+                } else if (c->dfd >= 0 && c->que == D_SUBE) {
+                    if (hay_sitio(c->sub)) {
+                        MIRA(c->dfd, POLLIN, i * 3 + 2);
+                    } else {
+                        espera = 2;
+                        c->visto = t;
+                    }
+                }
+            }
+            if (ev) {
+                MIRA(c->fd, ev, i * 3);
+            }
+        }
+#undef MIRA
+        for (int i = 0; i < NSUB; i++) {
+            espera = R.sub[i].usada && R.sub[i].huerfana && espera > 10 ? 10 : espera;
+        }
+        int r = n ? poll(pf, (nfds_t)n, espera) : 0;
+        if (!n || r < 0) {
+            usleep(100000);
+        }
+        uint8_t que[NCON] = {0}; /* 1: leer, 2: escribir, 4: se conectó a los datos, 8: hay datos */
+        bool reabre = false;
+        for (int i = 0; r > 0 && i < n; i++) {
+            int ev = pf[i].revents;
+            if (!ev) {
+                continue;
+            }
+            if (de[i] < 0) {
+                if (ev & (POLLERR | POLLNVAL | POLLHUP)) {
+                    reabre = true;
+                } else {
+                    acepta(pf[i].fd, de[i] == -1 ? C_WEB : C_FTP);
+                }
+            } else {
+                int malo = ev & (POLLERR | POLLNVAL | POLLHUP), k = de[i] % 3;
+                que[de[i] / 3] |= k == 1 ? 4 : k == 2 ? 8 : (uint8_t)((ev & POLLIN || malo ? 1 : 0) | (ev & POLLOUT ? 2 : 0));
+            }
+        }
+        t = ahora();
+        for (int i = 0; i < NCON; i++) {
+            Con *c = &R.con[i];
+            if (!c->tipo) {
+                continue;
+            }
+            if (c->pout < c->nout) {
+                size_t p0 = c->pout;
+                if (!manda(c->fd, c->out, c->nout, &c->pout)) {
+                    con_corta(c);
+                    continue;
+                }
+                c->visto = c->pout != p0 ? t : c->visto;
+            }
+            if (c->tipo == C_WEB) {
+                paso_web(c, que[i] & 1);
+            } else {
+                paso_ftp(c, que[i] & 1, que[i] & 4, que[i] & 8);
+            }
+            uint64_t callado = c->tipo && t > c->visto ? t - c->visto : 0;
+            uint64_t plazo = c->tipo == C_WEB ? (c->fase == W_CIERRA ? 2000 : c->fase == W_ESPERA ? UINT64_MAX : 20000) :
+                             c->que == D_ESPERA ? UINT64_MAX : c->que != D_NADA ? 20000 : 600000;
+            if (c->tipo && callado > plazo) {
+                con_corta(c);
+            }
+        }
+        for (int i = 0; i < NSUB; i++) {
+            bool f;
+            if (R.sub[i].usada && R.sub[i].huerfana && sub_mira(&R.sub[i], &f)) {
+                sub_suelta(&R.sub[i], false);
+            }
+        }
+        if (reabre) {
+            abre_puertos();
+            usleep(200000);
+        }
+        if (t - t_vel >= 500) {
+            double dt = (double)(t - t_vel) / 1000.0;
+            t_vel = t;
+            pthread_mutex_lock(&R.mx);
+            for (int i = 0; i < R.info.n; i++) { /* se fue entre un tramo y otro */
+                RecItem *it = &R.info.item[i];
+                if (it->estado == REC_LLEGANDO && ++it->quieto > 8) {
+                    it->estado = REC_CORTADO;
+                    it->mbs = 0;
+                }
+            }
+            for (int i = 0; i < NSUB; i++) {
+                Sub *s = &R.sub[i];
+                if (s->usada && !s->huerfana) {
+                    RecItem *it = item(s->nombre);
+                    it->quieto = 0;
+                    double v = (double)(s->recibido - s->antes) / dt / 1e6;
+                    s->antes = s->recibido;
+                    it->hecho = s->recibido;
+                    it->mbs = it->mbs > 0 ? it->mbs * 0.8 + v * 0.2 : v;
+                }
+            }
+            pthread_mutex_unlock(&R.mx);
+        }
+    }
+    for (int i = 0; i < NCON; i++) {
+        if (R.con[i].tipo) {
+            con_corta(&R.con[i]);
+        }
+    }
+    for (int i = 0; i < NSUB; i++) {
+        if (R.sub[i].usada) {
+            sub_suelta(&R.sub[i], false); /* espera a que se guarde lo que ya llegó */
+        }
+        for (unsigned k = 0; k < NTROZOS; k++) {
+            free(R.sub[i].buf[k]);
+            R.sub[i].buf[k] = NULL;
+        }
+    }
+    cierra(&R.web);
+    cierra(&R.ftp);
+    return arg;
+}
+
+bool recibir_abre(const char *dir, const char *version)
+{
+    if (R.on) {
+        return true;
+    }
+#ifdef __SWITCH__
+    net_sockets();
+#endif
+    snprintf(R.dir, sizeof(R.dir), "%s", dir);
+    snprintf(R.version, sizeof(R.version), "%s", version);
+    mkdir(dir, 0777);
+    memset(&R.info, 0, sizeof(R.info));
+    R.ip_visto[0] = 0;
+    R.llegaron = 0;
+    R.quit = false;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 0x40000);
+    R.on = pthread_create(&R.th, &at, trabajo, NULL) == 0;
+    pthread_attr_destroy(&at);
+    if (!R.on) {
+        snprintf(R.info.error, sizeof(R.info.error), "No se pudo empezar");
+    }
+    return R.on;
+}
+
+bool recibir_abierto(void) { return R.on; }
+
+void recibir_info(RecInfo *o)
+{
+    pthread_mutex_lock(&R.mx);
+    *o = R.info;
+    pthread_mutex_unlock(&R.mx);
+}
+
+int recibir_cierra(void)
+{
+    if (!R.on) {
+        return 0;
+    }
+    R.quit = true;
+    pthread_join(R.th, NULL);
+    R.on = false;
+    return R.llegaron;
+}

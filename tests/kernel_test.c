@@ -110,6 +110,7 @@ static LoadReport g_load;
 /* Reinicia el kernel, copia el código y arranca un hilo en entry. */
 static void boot(uint32_t entry)
 {
+    hw_pfifo_detach(); /* como main.c: el hilo del push buffer, antes de soltar la RAM */
     vm_free(&vm);
     memset(&k, 0, sizeof(k));
     CHECK(vm_init(&vm));

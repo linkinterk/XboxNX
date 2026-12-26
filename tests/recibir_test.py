@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""v0.20.30: pasar juegos por Wi-Fi, como lo hacen el navegador y un programa de FTP.
+Uso: recibir_test.py ./recibir_test"""
+import ftplib, http.client, io, json, os, pathlib, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+from urllib.parse import quote
+
+SEC = 2048
+malas = 0
+
+
+def bien(c, que):
+    global malas
+    if not c:
+        malas += 1
+        print("FALLA:", que, "(línea %d)" % sys._getframe(1).f_lineno)
+
+
+def iso(mb, semilla=1):
+    """Una XISO con un archivo de unos mb MB, al final."""
+    n = int(mb * 1048576)
+    datos = random.Random(semilla).randbytes(n)
+    raiz = struct.pack("<HHIIBB", 0, 0, 40, n, 0x80, 7) + b"big.bin"
+    raiz += b"\xff" * (SEC - len(raiz))
+    vd = b"MICROSOFT*XBOX*MEDIA" + struct.pack("<II", 33, SEC)
+    vd = vd.ljust(0x7EC, b"\0") + b"MICROSOFT*XBOX*MEDIA"
+    return b"\0" * (32 * SEC) + vd + raiz + b"\0" * (6 * SEC) + datos
+
+
+def fnv(b):
+    h = 2166136261
+    for x in b[-65536:]:
+        h = (h ^ x) * 16777619 & 0xFFFFFFFF
+    return h
+
+
+class Consola:
+    def __init__(self, tope=0xFF000000, fat32=0):
+        self.dir = pathlib.Path(tempfile.mkdtemp(prefix="recibir"))
+        self.web, self.ftp = random.randint(20000, 40000), random.randint(40001, 60000)
+        self.p = subprocess.Popen([sys.argv[1], str(self.dir / "xbox"), str(self.web), str(self.ftp), str(tope), str(fat32)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.dir /= "xbox"
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", self.web), 1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+
+    def pantalla(self):
+        self.p.stdin.write("?\n")
+        self.p.stdin.flush()
+        return self.p.stdout.readline().strip()
+
+    def fin(self):
+        self.p.stdin.write("fin\n")
+        self.p.stdin.flush()
+        s = self.p.stdout.read().strip()
+        bien(self.p.wait(20) == 0, "el servidor terminó mal")
+        shutil.rmtree(self.dir.parent)
+        return s
+
+    def pide(self, metodo, u, cuerpo=None, cab={"X-XboxNX": "1"}):
+        c = http.client.HTTPConnection("127.0.0.1", self.web, timeout=20)
+        c.request(metodo, u, cuerpo, cab)
+        r = c.getresponse()
+        b = r.read()
+        return r.status, (json.loads(b) if "json" in r.getheader("Content-Type") else b)
+
+    def hay(self, n, t):
+        return self.pide("GET", "/hay?n=%s&t=%d" % (quote(n), t))[1]
+
+    def sube(self, n, b, d=0, hasta=None, extra=""):
+        return self.pide("POST", "/sube?n=%s&d=%d&t=%d%s" % (quote(n), d, len(b), extra), b[d:hasta])
+
+    def corta(self, n, b, cuanto, espera=True):
+        """Un envío que se corta después de `cuanto` bytes."""
+        s = socket.create_connection(("127.0.0.1", self.web))
+        s.sendall(("POST /sube?n=%s&d=0&t=%d HTTP/1.1\r\nHost: x\r\nX-XboxNX: 1\r\nContent-Length: %d\r\n\r\n" %
+                   (quote(n), len(b), len(b))).encode() + b[:cuanto])
+        if not espera:
+            return s
+        time.sleep(0.2)
+        s.close()
+
+    def espera_medias(self, n, t, cuanto):
+        for _ in range(100):
+            h = self.hay(n, t)
+            if h["tiene"] == cuanto:
+                return h
+            time.sleep(0.05)
+        return h
+
+
+# --- la página y lo que no se acepta
+A = iso(9.3)
+c = Consola()
+st, b = c.pide("GET", "/")
+bien(st == 200 and b"Pasar juegos" in b and b.rstrip().endswith(b"</html>"), "la página")
+bien(c.pide("GET", "/otra")[0] == 404, "404")
+bien(c.pide("POST", "/sube?n=a.iso&d=0&t=5", b"12345", {})[0] == 403, "sin la cabecera de la página")
+bien(c.pide("POST", "/sube?n=a.exe&d=0&t=5", b"12345")[0] == 400, "solo .iso")
+bien(c.pide("POST", "/sube?n=.iso&d=0&t=5", b"12345")[0] == 400, "sin nombre")
+bien(c.pide("POST", "/sube?n=a.iso&d=3&t=5", b"45")[0] == 409, "seguir algo que no está")
+bien(c.pide("POST", "/sube?n=a.iso&d=0&t=%d" % 10**16, b"45")[0] == 507, "no cabe")
+bien(c.pide("POST", "/sube?n=a.iso&d=0&t=5", b"123456")[0] == 400, "más de lo que dijo")
+bien(not list(c.dir.iterdir()), "no quedó nada: %s" % list(c.dir.iterdir()))
+
+# --- entero, con un nombre raro
+N = "Halo 2 \"ñ\": 50% + más.iso"
+st, r = c.sube(N, A)
+F = c.dir / "Halo 2 _ñ__ 50% + más.iso"
+bien(st == 200 and r["listo"] and r["tiene"] == len(A) and not r["nota"], "entero: %s %s" % (st, r))
+bien(F.exists() and F.read_bytes() == A, "lo que llegó")
+bien(c.hay(N, len(A))["esta"] == 1 and c.hay(N, 7)["esta"] == 2, "ya está")
+bien(c.sube(N, A)[0] == 409, "no pisa el que hay")
+B = iso(5.1, 2)
+st, r = c.sube(N, B, extra="&r=1")
+bien(st == 200 and F.read_bytes() == B, "reemplazar")
+c.sube("../../fuera.iso", B)
+bien((c.dir / "fuera.iso").exists() and not (c.dir.parent.parent / "fuera.iso").exists(), "sin salir de la carpeta")
+e = c.pide("GET", "/estado")[1]
+bien(sorted(x["n"] for x in e["juegos"]) == sorted([F.name, "fuera.iso"]) and not e["medias"], "la lista: %s" % e)
+
+# --- por tramos, como el navegador
+T = 4 << 20
+d = 0
+while True:
+    st, r = c.sube("tramos.iso", A, d, d + T)
+    if st != 200 or r["listo"]:
+        break
+    bien(r["tiene"] == min(len(A), d + T), "tramo")
+    d = r["tiene"]
+bien(st == 200 and (c.dir / "tramos.iso").read_bytes() == A, "por tramos")
+
+# --- se corta y sigue
+c.corta("corte.iso", A, 3000001)
+h = c.espera_medias("corte.iso", len(A), 3000001)
+bien(h["tiene"] == 3000001 and h["cola"] == fnv(A[:3000001]) and h["esta"] == 0, "lo que quedó: %s" % h)
+bien(c.pide("GET", "/estado")[1]["medias"] == [{"n": "corte.iso", "t": 3000001}], "a medias en la lista")
+bien("corte.iso;3000001;%d;1;" % len(A) in c.pantalla(), "la pantalla: " + c.pantalla())
+st, r = c.sube("corte.iso", A, 3000001)
+bien(st == 200 and r["listo"] and (c.dir / "corte.iso").read_bytes() == A, "sigue donde iba: %s %s" % (st, r))
+bien(not list(c.dir.glob("*.parte*")), "sin restos")
+
+# --- la conexión de antes quedó colgada (se fue el Wi-Fi): el que vuelve gana
+s = c.corta("colgado.iso", A, 2500000, espera=False)
+time.sleep(0.3)
+st, r = c.sube("colgado.iso", A, 0, 100000)
+bien(st == 503, "espera a que se guarde lo anterior: %s" % st)
+h = c.espera_medias("colgado.iso", len(A), 2500000)
+st, r = c.sube("colgado.iso", A, h["tiene"])
+bien(st == 200 and r["listo"] and (c.dir / "colgado.iso").read_bytes() == A, "colgado: %s %s" % (st, r))
+s.close()
+
+# --- borrar lo que quedó a medias; no toca los enteros
+c.corta("basura.iso", A, 100000)
+c.espera_medias("basura.iso", len(A), 100000)
+c.pide("POST", "/quita?n=basura.iso", b"")
+c.pide("POST", "/quita?n=corte.iso", b"")
+bien(not (c.dir / "basura.iso.parte").exists() and (c.dir / "corte.iso").exists(), "quitar")
+
+# --- dos a la vez, y el tercero espera
+s1, s2 = c.corta("uno.iso", A, 1000, False), c.corta("dos.iso", A, 1000, False)
+time.sleep(0.3)
+bien(c.sube("tres.iso", A)[0] == 503, "el tercero espera")
+s1.sendall(A[1000:]), s2.sendall(A[1000:])
+bien(b'"listo":true' in s1.makefile("rb").read() and b'"listo":true' in s2.makefile("rb").read(), "los dos")
+bien((c.dir / "uno.iso").read_bytes() == A == (c.dir / "dos.iso").read_bytes(), "los dos, iguales")
+
+# --- no es de Xbox, o está incompleta en la computadora
+bien("no parece" in c.sube("otro.iso", b"x" * 300000)[1]["nota"], "no es de Xbox")
+bien("le faltan 3 MB" in c.sube("cortada.iso", A[:-2500000])[1]["nota"], "incompleta")
+
+# --- llegó todo y faltó ponerle su nombre
+(c.dir / "casi.iso.parte").write_bytes(A)
+st, r = c.sube("casi.iso", A, len(A))
+bien(st == 200 and r["listo"] and (c.dir / "casi.iso").exists(), "casi: %s %s" % (st, r))
+
+# --- FTP
+f = ftplib.FTP()
+f.encoding = "utf-8"
+f.connect("127.0.0.1", c.ftp, 20)
+f.login()
+f.cwd("/xbox/")
+ls = []
+f.retrlines("LIST", ls.append)
+bien(any(x.endswith(" corte.iso") and str(len(A)) in x for x in ls), "LIST: %s" % ls)
+bien(dict(f.mlsd())["corte.iso"]["size"] == str(len(A)) and "uno.iso" in f.nlst(), "MLSD y NLST")
+f.storbinary("STOR ftp ñ.iso", io.BytesIO(A), 65536)
+bien((c.dir / "ftp ñ.iso").read_bytes() == A and f.size("ftp ñ.iso") == len(A), "STOR")
+f.storbinary("STOR /xbox/ftp ñ.iso", io.BytesIO(B), 65536)
+bien((c.dir / "ftp ñ.iso").read_bytes() == B, "STOR encima")
+for cmd, err in (("STOR x.zip", "553"), ("RETR corte.iso", "502"), ("DELE corte.iso", "502")):
+    try:
+        f.makepasv() if cmd[0] == "S" else None
+        f.set_pasv(True)
+        f.storbinary(cmd, io.BytesIO(b"1")) if cmd[0] == "S" else f.sendcmd(cmd)
+        bien(False, cmd)
+    except ftplib.Error as x:
+        bien(str(x).startswith(err), "%s: %s" % (cmd, x))
+bien((c.dir / "corte.iso").exists(), "FTP no borra")
+try:  # el programa se cerró a la mitad: parece que terminó, pero la imagen no está entera
+    f.storbinary("STOR mitad.iso", io.BytesIO(A[:4000000]))
+    bien(False, "incompleta por FTP")
+except ftplib.Error as x:
+    bien(str(x).startswith("451") and "faltan 6 MB" in str(x), "incompleta: %s" % x)
+bien(f.size("mitad.iso") == 4000000 and not (c.dir / "mitad.iso").exists(), "queda a medias")
+f.storbinary("STOR mitad.iso", io.BytesIO(A[4000000:]), rest=4000000)
+bien((c.dir / "mitad.iso").read_bytes() == A, "REST")
+f.quit()
+fin = c.fin()
+bien(fin == "llegaron=14", fin)
+
+# --- en una tarjeta FAT32: en trozos, que son el mismo juego
+c = Consola(3 << 20, 1)
+st, r = c.sube("grande.iso", A)
+tr = sorted(x.name for x in c.dir.iterdir())
+bien(st == 200 and r["listo"] and not r["nota"] and tr == ["grande.%d.iso" % i for i in (1, 2, 3, 4)], "trozos: %s %s" % (tr, r))
+bien(b"".join((c.dir / x).read_bytes() for x in tr) == A, "los trozos juntos")
+bien(c.hay("grande.iso", len(A))["esta"] == 1, "ya está, en trozos")
+bien(c.pide("GET", "/estado")[1]["juegos"] == [{"n": "grande.iso", "t": len(A)}], "uno en la lista")
+for corte in (1, 3 << 20, (3 << 20) + 5, 7 << 20):
+    n = "g%d.iso" % corte
+    c.corta(n, A, corte)
+    h = c.espera_medias(n, len(A), corte)
+    bien(h["tiene"] == corte and h["cola"] == fnv(A[:corte]), "corte en %d: %s" % (corte, h))
+    st, r = c.sube(n, A, corte)
+    tr = sorted(c.dir.glob(n[:-4] + ".*"))
+    bien(st == 200 and len(tr) == 4 and b"".join(x.read_bytes() for x in tr) == A, "sigue en %d: %s" % (corte, r))
+st, r = c.sube("grande.iso", B, extra="&r=1")
+bien(sorted(x.name for x in c.dir.glob("grande*")) == ["grande.1.iso", "grande.2.iso"], "uno más chico no deja trozos viejos")
+c.fin()
+
+# --- en exFAT: un solo archivo aunque pase del tope
+c = Consola(3 << 20, 0)
+c.corta("e.iso", A, 5000000)
+c.espera_medias("e.iso", len(A), 5000000)
+st, r = c.sube("e.iso", A, 5000000)
+bien(st == 200 and [x.name for x in c.dir.iterdir()] == ["e.iso"] and (c.dir / "e.iso").read_bytes() == A, "exFAT: %s" % r)
+
+# --- rápido, y cerrar la pantalla a la mitad guarda lo que llegó
+G = iso(300, 3)
+t = time.time()
+st, r = c.sube("rapido.iso", G)
+print("%.0f MB/s aquí" % (len(G) / 1e6 / (time.time() - t)))
+bien(st == 200 and r["listo"], "300 MB")
+d = c.dir
+s = c.corta("cierra.iso", A, 6000000, False)
+time.sleep(0.4)
+c.p.stdin.write("fin\n")
+c.p.stdin.flush()
+bien(c.p.wait(20) == 0 and (d / "cierra.iso.parte").stat().st_size == 6000000, "cerrar a la mitad")
+shutil.rmtree(d.parent)
+print("todo bien" if not malas else "FALLÓ")
+sys.exit(1 if malas else 0)

@@ -30,11 +30,22 @@ cargados. Son relojes por encima de los de fábrica; con los normales irá más 
 Hace falta una Switch con Atmosphère y el Homebrew Menu.
 
 1. Descarga **`XboxNX_vulkan.nro`** de [Releases](../../releases/latest) y cópialo a `sd:/switch/`.
-2. Copia la ISO de tu juego (`.iso` o `.xiso`) a `sd:/xbox/`. Si la SD es FAT32, pártela en `juego.1.iso`, `juego.2.iso`...
+2. Copia la ISO de tu juego (`.iso` o `.xiso`) a `sd:/xbox/`. Si la SD es FAT32, pártela en `juego.1.iso`, `juego.2.iso`... O pásala desde XboxNX, [por Wi-Fi](#pasar-juegos-por-wi-fi).
 3. Abre el Homebrew Menu **manteniendo R al abrir un juego** (no desde el Álbum: ahí no alcanza la memoria) y entra a XboxNX.
 4. La primera vez, dentro de un juego: menú > **Pantalla** > **Dibujar con Vulkan** y **Pantalla directa** en "sí". Cierra y vuelve a abrir XboxNX.
 
 `XboxNX.nro` es la versión solo con OpenGL, por si la de Vulkan falla.
+
+### Pasar juegos por Wi-Fi
+
+1. En la biblioteca: **+ y −** → **General** → **Pasar juegos por Wi-Fi** (si no hay ningún juego, basta **A**).
+2. En la computadora o el teléfono, en el mismo Wi-Fi, abre el navegador y escribe la dirección que sale en la consola, por ejemplo `192.168.1.7:8080`.
+3. Elige tus ISO. Al terminar, **B** en la consola, y ya están en la biblioteca.
+
+Si se corta, vuelve a elegir el mismo archivo y sigue donde iba (con la página abierta, sigue sola). En una tarjeta FAT32
+los juegos de más de 4 GB se guardan solos en partes. También hay **FTP** en el puerto 5000, sin usuario ni clave.
+La consola solo atiende la red con esa pantalla abierta, solo acepta `.iso` y `.xiso`, y solo escribe en `sd:/xbox`;
+quien esté en tu Wi-Fi puede entrar a esa página, así que úsala en una red de confianza.
 
 ### Actualizar o volver a otra versión
 
@@ -63,7 +74,7 @@ pantallas, los botones de la barra de abajo también se tocan.
 
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
-- **General:** en la biblioteca, idioma, región, formato 4:3 o 16:9, velocidad del reloj, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, velocidad del reloj, traductor, ver el registro y detener.
+- **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, velocidad del reloj, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, velocidad del reloj, traductor, ver el registro y detener.
 - **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
@@ -179,6 +190,7 @@ ISO ─► cargador ─► RAM del Xbox (64 MB) ◄─► JIT x86 → ARM64     
 | Gráficos | `nv2a_sw.c`, `gpu.c`, `gpu_vk.c`, `vk/`, `vsh*` | del push buffer a la gráfica; los vertex programs pasan a SPIR-V o GLSL |
 | Sonido | `apu/`, `sound.c` | voces, DSP y salida |
 | Red | `net.c` | tarjeta de red, enlace por Wi-Fi y enrutador a Internet |
+| Pasar juegos | `recibir.c`, `web/pasar.html` | la página y el FTP que reciben las ISO por Wi-Fi |
 | Pantallas | `main.c`, `ui.c`, `gfx.c` | biblioteca, menú y diagnóstico |
 
 El tiempo del juego es virtual y no pasa del ritmo de un Xbox: si una escena pesa,

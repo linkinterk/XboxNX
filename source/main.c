@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.29"
+#define APP_VER   "0.20.30"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1131,6 +1131,26 @@ static void ver_versiones(void)
     }
 }
 
+/* v0.20.30: pasar juegos por Wi-Fi, sin salir a otro programa. Solo se atiende
+ * la red con la pantalla abierta, y mientras la consola no se duerme. */
+static void pasar_juegos(void)
+{
+    recibir_abre(GAMES_DIR, APP_VER);
+    recibir_info(&g_ui.rec);
+    appletSetAutoSleepDisabled(true);
+    g_ui.screen = UI_RECIBIR;
+}
+
+static void pasar_juegos_fin(void)
+{
+    int n = recibir_cierra();
+    appletSetAutoSleepDisabled(false);
+    g_ui.screen = UI_LIBRARY;
+    if (n) {
+        scan_games();
+    }
+}
+
 static int menu_step(int v, int d, int step, int lo, int hi)
 {
     v += d * step;
@@ -1187,6 +1207,13 @@ static void menu_build(int act)
                 g_ui.run_screen = true;
             }
         } else { /* v0.20.22: lo que cambiaban R, L y ZR en la biblioteca */
+            r = menu_add("Pasar juegos por Wi-Fi", g_ui.screen == UI_LIBRARY, true); /* v0.20.30 */
+            MENU_VAL(r, "pulsa A");
+            if (HIT && act == 2) {
+                menu_close();
+                pasar_juegos();
+                break;
+            }
             r = menu_add("Idioma del Xbox", true, false);
             save |= fila_idioma(r, HIT, d);
             r = menu_add("Región del Xbox", true, false);
@@ -1690,7 +1717,9 @@ int main(int argc, char **argv)
                     k |= hint_button(b, right);
                     tx = ty = -1; /* ya se usó */
                 }
-                if ((k & pm) == pm) {
+                if ((k & pm) == pm && g_ui.screen == UI_RECIBIR) {
+                    k = 0; /* v0.20.30: mientras se pasan juegos, no */
+                } else if ((k & pm) == pm) {
                     g_ui.menu = true;
                     g_ui.menu_row = 0;
                     menu_build(0);
@@ -1771,6 +1800,9 @@ int main(int argc, char **argv)
                 dirty = true;
             } else if ((hit >= 0 || (k & HidNpadButton_A)) && n > 0) {
                 jugar();
+                dirty = true;
+            } else if ((k & HidNpadButton_A) && n == 0) {
+                pasar_juegos();
                 dirty = true;
             } else if (k & HidNpadButton_Y) {
                 scan_games();
@@ -2024,6 +2056,19 @@ int main(int argc, char **argv)
             }
             break;
         }
+        case UI_RECIBIR: { /* v0.20.30 */
+            static u64 visto;
+            u64 ya = armGetSystemTick();
+            if (k & HidNpadButton_B) {
+                pasar_juegos_fin();
+                dirty = true;
+            } else if (armTicksToNs(ya - visto) > 500000000ull) {
+                visto = ya;
+                recibir_info(&g_ui.rec);
+                dirty = true;
+            }
+            break;
+        }
         case UI_PROBE:
             if (k & HidNpadButton_Minus) {
                 g_ui.stage_back = UI_PROBE;
@@ -2067,6 +2112,8 @@ int main(int argc, char **argv)
     sampler_stop();
     crash_step("terminar el hilo del push buffer");
     hw_pfifo_exit(); /* v0.18.81: que no toque la RAM del Xbox ni la GPU, y que termine (si no: error al salir) */
+    crash_step("dejar de recibir juegos");
+    recibir_cierra(); /* v0.20.30: lo que iba llegando queda a medias, para seguir otro día */
     crash_step("parar el actualizador");
     env_exit();
     act_exit();
