@@ -46,6 +46,8 @@ static void tex_decode(const void *ctx, int face, uint32_t *out)
 static uint32_t g_borde;
 static float g_w, g_clip;
 static int g_corre;
+static unsigned g_fmt;  /* el formato de la textura, si no es A8R8G8B8 */
+static bool g_escribe; /* con zeta: escribe la profundidad */
 static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, uint32_t zeta, bool query)
 {
     static float v[4 * GPU_VERT_FLOATS];
@@ -64,13 +66,14 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
     d.c_icw[0] = tex_pa ? 0x08200000 : 0x04200000, d.a_icw[0] = tex_pa ? 0x18300000 : 0x14300000;
     d.c_ocw[0] = d.a_ocw[0] = 0xC0, d.fcw0 = 0x0C, d.fcw1 = 0x1C00;
     d.query = query;
+    if (g_escribe) d.dmask = true;
     if (g_w > 0) {
         d.wbuf = true, d.clip_min = g_clip, d.dmask = true;
         for (int i = 0; i < 4; i++) v[i * GPU_VERT_FLOATS + 3] = g_w;
     }
     if (tex_pa) {
         GpuTex *t = &d.tex[0];
-        t->on = t->linear = true, t->mode = 1, t->addr = tex_pa, t->fmt = 0x12, t->w = W, t->h = H, t->au = t->av = 3;
+        t->on = t->linear = true, t->mode = 1, t->addr = tex_pa, t->fmt = g_fmt ? g_fmt : 0x12, t->w = W, t->h = H, t->au = t->av = 3;
         t->data = ram + tex_pa, t->bytes = W * H * 4, t->decode = tex_decode, memcpy(t->ctx, &tex_pa, 4);
         if (g_borde) t->au = t->av = 4, t->border = g_borde;
     }
@@ -308,6 +311,44 @@ static void carga(void)
     CHECK(!mal && gpu_stats()->splits - van >= 10 && gpu_stats()->lost == caen);
 }
 
+/* v0.20.21: la profundidad y el stencil leídos como una textura de 32 bits,
+ * byte por byte: 160 franjas con valores al azar, y una parte dibujada encima */
+static void profundidad(void)
+{
+    const uint32_t ZT = 0x03B00000u, *pant = (uint32_t *)(void *)(ram + FA);
+    static const struct { unsigned fmt; int r, g, b; } F[] = {{0x12, 16, 8, 0}, {0x3F, 0, 8, 16}, {0x41, 24, 16, 8}, {0x1E, 16, 8, 0}, {0x40, 8, 16, 24}};
+    uint32_t v[160];
+    unsigned mal = 0;
+    uint64_t van = gpu_stats()->ztex;
+    memset(ram + ZT, 0xA5, W * H * 4); /* lo que hay en la RAM no vale */
+    for (unsigned k = 0; k < 11; k++) { /* el primero avisa que se va a leer; después, cada formato dos veces */
+        for (int i = 0; i < 160; i++) v[i] = (uint32_t)rand() << 16 ^ (uint32_t)rand();
+        v[0] = 0xFFFFFFFFu, v[1] = 0, v[2] = 0xFFFFFE01u, v[3] = 0x80000080u, v[4] = 0x7FFFFF7Fu;
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        quad(FA, 0, 0, 0, 1, 1, ZT, false); /* pone esa profundidad */
+        for (int i = 0; i < 160; i++) gpu_clear_zeta(ZT, W * 4, H, i * 4, 0, i * 4 + 4, H, v[i], 2, 3);
+        gpu_clear_zeta(ZT, W * 4, H, 0, 400, W, H, 0xFFFFFF33u, 2, 3);
+        g_escribe = true;
+        quad(FA, 0, 0, 400, W, H, ZT, false); /* a 8000000 */
+        g_escribe = false;
+        g_fmt = F[k ? (k - 1) / 2 : 0].fmt;
+        quad(FA, ZT, 0, 0, W, H, 0, false);
+        g_fmt = 0;
+        gpu_flush_surface(FA), gpu_end_frame();
+        for (int y = 0; k && y < H; y += 7)
+            for (int x = 0; x < W; x++) {
+                uint32_t t = y < 400 ? v[x / 4] : 8000000u << 8 | 0x33;
+                unsigned f = (k - 1) / 2;
+                /* Z más 1 también vale: así pasa llvmpipe de 24 bits a float (en la Switch es exacto) */
+                uint32_t t1 = t >> 8 < 0xFFFFFF ? t + 256 : t, p = pant[y * W + x] & 0xFFFFFF;
+                mal += p != ((t >> F[f].r & 255) << 16 | (t >> F[f].g & 255) << 8 | (t >> F[f].b & 255)) &&
+                       p != ((t1 >> F[f].r & 255) << 16 | (t1 >> F[f].g & 255) << 8 | (t1 >> F[f].b & 255));
+            }
+    }
+    printf("profundidad como textura: %u píxeles mal, %llu lecturas de la gráfica\n", mal, (unsigned long long)(gpu_stats()->ztex - van));
+    CHECK(!mal && gpu_stats()->ztex - van >= 10);
+}
+
 int main(int argc, char **argv)
 {
     static uint32_t a[W * H], b[W * H];
@@ -502,6 +543,7 @@ int main(int argc, char **argv)
     relieves();
     mapas();
     en_uso();
+    profundidad();
     caida();
     carga();
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);

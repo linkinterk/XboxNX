@@ -511,6 +511,17 @@ static VkrTex *texture_for(const GpuTex *t)
             return mt;
         }
     }
+    /* v0.20.21: la profundidad de la escena como textura (el desenfoque y el
+     * resplandor de Conker). Está en la gráfica: en la RAM solo hay basura. */
+    if (!t->cube && !t->depth && t->linear) {
+        int o = t->fmt == 0x3F ? ZT_ABGR : t->fmt == 0x41 ? ZT_RGBA : t->fmt == 0x12 ? ZT_ARGB : t->fmt == 0x1E ? ZT_XRGB :
+                t->fmt == 0x40 ? ZT_BGRA : -1;
+        VkrTex *zt = o >= 0 ? vkr_zeta_tex(V, t->addr, t->w, t->h, o) : NULL;
+        if (zt) {
+            g_st->ztex++;
+            return zt;
+        }
+    }
     /* una superficie dibujada por la GPU: su imagen directo. DXT, con paleta o
      * YUV no puede serlo: el juego reusó esa memoria para otra cosa. */
     {

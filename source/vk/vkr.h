@@ -166,6 +166,10 @@ int vkr_lost(void);
 /* XboxNX v0.20.20: a frame too large for one submit (see vkr.c): 1 with `work`
  * draws or more recorded, or the vertex buffer filling up; and send that part.
  * The caller has no frame submitted and not released. */
+/* XboxNX v0.20.21: the depth buffer at key read as a texture (see vkr.c), its
+ * bytes from the lowest up as A8B8G8R8, R8G8B8A8, A8R8G8B8, X8R8G8B8, B8G8R8A8. */
+enum { ZT_ABGR, ZT_RGBA, ZT_ARGB, ZT_XRGB, ZT_BGRA };
+VkrTex *vkr_zeta_tex(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, int order);
 int vkr_heavy(const VkrContext *c, uint32_t work);
 int vkr_split(VkrContext *c);
 void vkr_test_lose(void);

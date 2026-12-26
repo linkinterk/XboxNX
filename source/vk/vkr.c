@@ -59,6 +59,7 @@ static int dyn_find(uint32_t hash)
 #include "xbox_frag_vol_spv.h"          /* XboxNX: shaders/xbox.frag with VOL */
 #include "xbox_frag_vol_sbump_spv.h"
 #include "xbox_frag_eye_spv.h"          /* with EYE */
+#include "zeta_frag_spv.h"              /* shaders/zeta.frag */
 #include "xbox_frag_wdepth_sbump_spv.h"
 #include "xbox_vsh_open_spv.h"
 #ifdef _WIN32
@@ -257,6 +258,7 @@ typedef struct VkrProfDraw {
 } VkrProfDraw;
 #define VKR_PROF_MAX 8192
 
+enum { ZT_N = 5 };                      /* component orders: ZT_* in vkr.h */
 struct VkrContext {
     VkInstance inst;
     VkPhysicalDevice phys;
@@ -422,7 +424,21 @@ struct VkrContext {
         VkImage img;
         VkDeviceMemory mem;
         VkImageView view;
+        /* XboxNX: read as a texture (vkr_zeta_tex): its guest size, whether the
+         * image can be sampled, what has been drawn into it, and the copy */
+        uint32_t gw, gh, gen, copied;
+        int samp;
+        VkImageView zview, sview;       /* its depth and its stencil */
+        VkImage ci;
+        VkDeviceMemory cmem;
+        VkImageView cview;
+        VkrTex *tex[ZT_N];
     } zeta[8];
+    int zeta_samp;                      /* a depth buffer was asked for as a texture: from then on they can be */
+    VkDescriptorSetLayout zt_dsl;
+    VkPipelineLayout zt_layout;
+    VkPipeline zt_pipe;
+    VkSampler zt_near;
     int nzeta, zeta_cur;
     VkDebugUtilsMessengerEXT dbg;       /* XboxNX: see dbg_start */
     VkImage main_own_depth;
@@ -3455,6 +3471,25 @@ static void tex_evict_old(VkrContext *c, uint32_t age)
 }
 
 static void zeta_release(VkrContext *c);
+/* what vkr_zeta_tex made for a depth buffer */
+static void zeta_tex_free(VkrContext *c, struct VkrZeta *z)
+{
+    for (int i = 0; i < ZT_N; i++)
+        if (z->tex[i]) {
+            vkDestroyImageView(c->dev, z->tex[i]->view, NULL);
+            free(z->tex[i]);
+            z->tex[i] = NULL;
+        }
+    vkDestroyImageView(c->dev, z->zview, NULL);
+    vkDestroyImageView(c->dev, z->sview, NULL);
+    vkDestroyImageView(c->dev, z->cview, NULL);
+    vkDestroyImage(c->dev, z->ci, NULL);
+    vkFreeMemory(c->dev, z->cmem, NULL);
+    z->zview = z->sview = z->cview = VK_NULL_HANDLE;
+    z->ci = VK_NULL_HANDLE;
+    z->cmem = VK_NULL_HANDLE;
+}
+
 void vkr_destroy(VkrContext *c)
 {
     if (!c) return;
@@ -3471,6 +3506,7 @@ void vkr_destroy(VkrContext *c)
     free_target(c);
     vkDeviceWaitIdle(c->dev);
     for (int i = 0; i < c->nzeta; i++) {
+        zeta_tex_free(c, &c->zeta[i]);
         vkDestroyImageView(c->dev, c->zeta[i].view, NULL);
         vkDestroyImage(c->dev, c->zeta[i].img, NULL);
         vkFreeMemory(c->dev, c->zeta[i].mem, NULL);
@@ -3558,6 +3594,10 @@ void vkr_destroy(VkrContext *c)
         free(c->fs_spec);
         c->fs_spec = NULL;
     }
+    vkDestroyPipeline(c->dev, c->zt_pipe, NULL);
+    vkDestroyPipelineLayout(c->dev, c->zt_layout, NULL);
+    vkDestroyDescriptorSetLayout(c->dev, c->zt_dsl, NULL);
+    vkDestroySampler(c->dev, c->zt_near, NULL);
     if (c->sc_pipe) vkDestroyPipeline(c->dev, c->sc_pipe, NULL);
     if (c->sc_layout) vkDestroyPipelineLayout(c->dev, c->sc_layout, NULL);
     if (c->sc_dsl) vkDestroyDescriptorSetLayout(c->dev, c->sc_dsl, NULL);
@@ -4341,7 +4381,7 @@ int vkr_use_zeta(VkrContext *c, uint32_t key)
     }
     for (i = 0; i < c->nzeta; i++)
         if (c->zeta[i].key == key && c->zeta[i].sw == c->sw && c->zeta[i].sh == c->sh
-            && c->zeta[i].samples == c->samples) {
+            && c->zeta[i].samples == c->samples && c->zeta[i].samp == c->zeta_samp) {
             slot = i;
             break;
         }
@@ -4361,6 +4401,7 @@ int vkr_use_zeta(VkrContext *c, uint32_t key)
             }
             if (slot < 0)
                 return 0;
+            zeta_tex_free(c, &c->zeta[slot]);
             vkDestroyImageView(c->dev, c->zeta[slot].view, NULL);
             vkDestroyImage(c->dev, c->zeta[slot].img, NULL);
             vkFreeMemory(c->dev, c->zeta[slot].mem, NULL);
@@ -4368,13 +4409,15 @@ int vkr_use_zeta(VkrContext *c, uint32_t key)
         z = &c->zeta[slot];
         memset(z, 0, sizeof *z);
         end_pass(c);
-        if (!make_image_ms(c, c->depth_fmt, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, ds_aspect(c),
+        if (!make_image_ms(c, c->depth_fmt, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                           | (c->zeta_samp ? VK_IMAGE_USAGE_SAMPLED_BIT : 0), ds_aspect(c),
                            &z->img, &z->mem, &z->view, c->sw, c->sh, 1, c->samples)) {
             if (slot == c->nzeta - 1)
                 c->nzeta--;
             return 0;
         }
         z->key = key; z->sw = c->sw; z->sh = c->sh; z->samples = c->samples;
+        z->gw = c->w; z->gh = c->h; z->samp = c->zeta_samp; z->gen = 1;
         barrier(c, z->img, ds_aspect(c), VK_IMAGE_LAYOUT_UNDEFINED,
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -4390,6 +4433,170 @@ int vkr_use_zeta(VkrContext *c, uint32_t key)
     c->depth_view = z->view;
     c->zeta_cur = slot;
     return 1;
+}
+
+/* XboxNX v0.20.21: the pass that copies a depth buffer (zeta.frag) */
+static int zeta_pipe(VkrContext *c)
+{
+    const VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
+    VkDescriptorSetLayoutBinding b[2] = {
+        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+    };
+    VkDescriptorSetLayoutCreateInfo di = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    VkPipelineShaderStageCreateInfo stg[2] = {
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, 0, 0, VK_SHADER_STAGE_VERTEX_BIT, 0, "main", 0},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, 0, 0, VK_SHADER_STAGE_FRAGMENT_BIT, 0, "main", 0},
+    };
+    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba = {0};
+    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    VkPipelineRenderingCreateInfo ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    VkGraphicsPipelineCreateInfo pi = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    VkShaderModule vs, fs;
+    VkResult r;
+
+    if (c->zt_pipe)
+        return 1;
+    if (!c->zt_layout) {
+        di.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
+        di.bindingCount = 2; di.pBindings = b;
+        CK(vkCreateDescriptorSetLayout(c->dev, &di, NULL, &c->zt_dsl));
+        li.setLayoutCount = 1; li.pSetLayouts = &c->zt_dsl;
+        CK(vkCreatePipelineLayout(c->dev, &li, NULL, &c->zt_layout));
+        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        CK(vkCreateSampler(c->dev, &si, NULL, &c->zt_near));
+    }
+    vs = shader(c, crt_vert_spv, crt_vert_spv_len);
+    fs = shader(c, zeta_frag_spv, zeta_frag_spv_len);
+    stg[0].module = vs; stg[1].module = fs;
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    vp.viewportCount = 1; vp.scissorCount = 1;
+    rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.lineWidth = 1.0f;
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    cba.colorWriteMask = 0xF;
+    cb.attachmentCount = 1; cb.pAttachments = &cba;
+    dy.dynamicStateCount = 2; dy.pDynamicStates = dyn;
+    ri.colorAttachmentCount = 1; ri.pColorAttachmentFormats = &fmt;
+    pi.pNext = &ri; pi.stageCount = 2; pi.pStages = stg;
+    pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
+    pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
+    pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->zt_layout;
+    r = vs && fs ? pipe_create(c, &pi, 0, &c->zt_pipe) : VK_ERROR_UNKNOWN;
+    if (vs) vkDestroyShaderModule(c->dev, vs, NULL);
+    if (fs) vkDestroyShaderModule(c->dev, fs, NULL);
+    if (r != VK_SUCCESS) { vk_failed("vkCreateGraphicsPipelines (zeta)", r, __FILE__, __LINE__); return 0; }
+    return 1;
+}
+
+static int zeta_view(VkrContext *c, VkImage img, VkFormat fmt, VkImageAspectFlags as, const VkComponentMapping *m, VkImageView *v)
+{
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
+    if (m) vi.components = *m;
+    vi.subresourceRange.aspectMask = as;
+    vi.subresourceRange.levelCount = 1; vi.subresourceRange.layerCount = 1;
+    CK(vkCreateImageView(c->dev, &vi, NULL, v));
+    return 1;
+}
+
+/* The depth buffer at guest address key, as the 32-bit texture of w x h that a
+ * title reads there (Conker: out-of-focus blur and glow); order: ZT_*. NULL if
+ * there is none, or not yet: they are made without VK_IMAGE_USAGE_SAMPLED until
+ * the first one is asked for. The copy is made again when something was drawn
+ * into the depth since. */
+VkrTex *vkr_zeta_tex(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, int order)
+{
+#define ZS(x) VK_COMPONENT_SWIZZLE_##x
+    static const VkComponentMapping map[ZT_N] = {   /* the copy is ABGR: R the lowest byte */
+        {ZS(R), ZS(G), ZS(B), ZS(A)}, {ZS(A), ZS(B), ZS(G), ZS(R)}, {ZS(B), ZS(G), ZS(R), ZS(A)},
+        {ZS(B), ZS(G), ZS(R), ZS(ONE)}, {ZS(G), ZS(B), ZS(A), ZS(R)}};
+#undef ZS
+    const VkImageAspectFlags ds = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    const VkPipelineStageFlags2 ZP = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                FS = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, CO = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const VkAccessFlags2 ZW = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    const VkImageLayout RO = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, AT = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                        SR = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, CA = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    struct VkrZeta *z = NULL;
+    int i;
+    if (!key || order < 0 || order >= ZT_N || !c->has_stencil || c->depth_fmt != VK_FORMAT_D24_UNORM_S8_UINT)
+        return NULL;
+    for (i = 0; i < c->nzeta; i++) {
+        struct VkrZeta *y = &c->zeta[i];
+        if (y->key == key && y->valid && y->gw == w && y->gh >= h && y->samples == VK_SAMPLE_COUNT_1_BIT
+            && c->flip_serial - y->last_use <= 2 && (!z || y->last_use > z->last_use || (y->last_use == z->last_use && y->samp)))
+            z = y;
+    }
+    if (!z)
+        return NULL;
+    if (!z->samp) {                     /* from the next use of it on */
+        if (!c->zeta_samp)
+            vk_say("[VKR] depth buffer %08X read as a texture: from here on they can be\n", key);
+        c->zeta_samp = 1;
+        return NULL;
+    }
+    if (!zeta_pipe(c) || !begin_cmd(c))
+        return NULL;
+    if (!z->ci) {
+        if (!zeta_view(c, z->img, c->depth_fmt, VK_IMAGE_ASPECT_DEPTH_BIT, NULL, &z->zview)
+            || !zeta_view(c, z->img, c->depth_fmt, VK_IMAGE_ASPECT_STENCIL_BIT, NULL, &z->sview)
+            || !make_image(c, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, &z->ci, &z->cmem, &z->cview, z->sw, z->sh)) {
+            zeta_tex_free(c, z);
+            return NULL;
+        }
+        z->copied = 0;
+    }
+    if (!z->tex[order]) {
+        VkrTex *t = (VkrTex *)calloc(1, sizeof *t);
+        if (!t || !zeta_view(c, z->ci, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, &map[order], &t->view)) {
+            free(t);
+            return NULL;
+        }
+        t->img = z->ci; t->w = z->sw; t->h = z->sh;
+        t->key = 0x0FF5C3000000000ull | (uint32_t)(z - c->zeta) << 4 | (uint32_t)order;
+        z->tex[order] = t;
+    }
+    if (z->copied != z->gen) {
+        VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+        VkDescriptorImageInfo di[2] = {{c->zt_near, z->zview, RO}, {c->zt_near, z->sview, RO}};
+        VkWriteDescriptorSet wd[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+        VkViewport vp = {0, 0, (float)z->sw, (float)z->sh, 0.0f, 1.0f};
+        VkRect2D sc = {{0, 0}, {z->sw, z->sh}};
+        end_pass(c);
+        barrier(c, z->img, ds, AT, RO, ZP, ZW, FS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        barrier(c, z->ci, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, CA, FS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, CO,
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        ca.imageView = z->cview; ca.imageLayout = CA;
+        ca.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        ri.renderArea = sc; ri.layerCount = 1;
+        ri.colorAttachmentCount = 1; ri.pColorAttachments = &ca;
+        vkCmdBeginRendering(c->cmd, &ri);
+        vkCmdSetViewport(c->cmd, 0, 1, &vp);
+        vkCmdSetScissor(c->cmd, 0, 1, &sc);
+        vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->zt_pipe);
+        for (i = 0; i < 2; i++) {
+            wd[i].dstBinding = (uint32_t)i; wd[i].descriptorCount = 1;
+            wd[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; wd[i].pImageInfo = &di[i];
+        }
+        vkCmdPushDescriptorSet(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->zt_layout, 0, 2, wd);
+        vkCmdDraw(c->cmd, 3, 1, 0, 0);
+        vkCmdEndRendering(c->cmd);
+        barrier(c, z->ci, VK_IMAGE_ASPECT_COLOR_BIT, CA, SR, CO, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, FS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        barrier(c, z->img, ds, RO, AT, FS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, ZP, ZW);
+        z->copied = z->gen;
+    }
+    return z->tex[order];
 }
 
 /* Draws and clears stay inside the NV2A clip rectangle; the target stays the
@@ -4439,6 +4646,8 @@ void vkr_clear(VkrContext *c, const float rgba[4], int clear_depth, float depth)
     memcpy(ca[0].clearValue.color.float32, rgba, 16);
     if (c->tags)
         ca[0].clearValue.color.float32[3] = 0.0f;   /* the rider tag: none */
+    if (clear_depth && c->zeta_cur >= 0)
+        c->zeta[c->zeta_cur].gen++;
     if (clear_depth) {
         ca[1].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT; ca[1].colorAttachment = 0;
         ca[1].clearValue.depthStencil.depth = depth; ca[1].clearValue.depthStencil.stencil = 0;
@@ -4461,6 +4670,8 @@ void vkr_clear_ds(VkrContext *c, int clear_depth, float depth, int clear_stencil
     ca.clearValue.depthStencil.depth = depth;
     ca.clearValue.depthStencil.stencil = stencil;
     vkCmdClearAttachments(c->cmd, 1, &ca, 1, &cr);
+    if (c->zeta_cur >= 0)
+        c->zeta[c->zeta_cur].gen++;
 }
 
 /* ---- offscreen targets ---------------------------------------------------
@@ -5518,6 +5729,8 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
     const VkrTex *none = vol ? c->white_vol : c->white_cube;
 
     c->work++;
+    if (c->zeta_cur >= 0 && ((st->depth_test && st->depth_write) || (st->stencil_test && st->stencil_write_mask)))
+        c->zeta[c->zeta_cur].gen++;
     if (!vkr_dedup(c) || !b->valid) {
         memset(b, 0, sizeof *b);
         b->valid = 1;

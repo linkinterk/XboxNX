@@ -171,6 +171,7 @@ bool gpu_present_ui(const uint32_t *rgba, int w, int h);
 
 typedef struct GpuStats {
     unsigned draws, fallbacks, uploads, flushes, surfaces, textures;
+    uint64_t ztex;   /* v0.20.21: la profundidad leída como textura */
     unsigned splits; /* v0.20.20: envíos de más, por cuadros demasiado grandes para uno */
     unsigned lost; /* v0.20.18: veces que la gráfica se cayó y se abrió otra vez */
     unsigned vs_draws, vs_progs, vs_bad, vs_cached, vs_saved, vs_const_vec;

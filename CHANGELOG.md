@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.21
+
+- **Escenas borrosas o apagadas que de golpe se veían nítidas en Conker** (con Vulkan): el juego desenfoca lo que no está en foco leyendo la profundidad de la escena como si fuera una imagen. Esa profundidad está en la gráfica, y XboxNX leía lo que hubiera en la RAM: unas veces desenfocaba todo y otras nada. Ahora lee la de verdad, y queda borroso solo lo que el juego quiere.
+- **El resplandor** (letreros, fuego, luces) sale de esa misma lectura, con el stencil: casi nunca se veía, y ahora sí.
+
 ## 0.20.20
 
 - **Conker: la pantalla negra y el cierre al entrar a un juego** (con Vulkan). Al cargar un nivel, Conker hace unos 85 000 dibujos sin mostrar un cuadro, y XboxNX los juntaba todos en un solo envío de 128 MB: se perdían dibujos y la gráfica de la Switch se caía. Ahora un cuadro así va por partes. Lo que decía la 0.20.18 (una textura soltada antes de tiempo) era una falla de verdad, pero no la causa de esto.
