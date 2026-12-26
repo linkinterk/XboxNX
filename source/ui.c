@@ -300,7 +300,7 @@ static void library_bar(bool games)
     const char *nv = act_nueva();
     char t[48];
     snprintf(t, sizeof(t), nv ? "Actualizar a la %s" : "Versiones", nv);
-    Hint h[] = {{"A", "Abrir"}, {"Y", "Buscar"}, {"−", t}, {"+ −", "Configuración"}, {"+", "Salir"}};
+    Hint h[] = {{"A", "Jugar"}, {"Y", "Buscar"}, {"−", t}, {"+ −", "Configuración"}, {"+", "Salir"}};
     int skip = games ? 0 : 1;
     bottom_bar_hot(h + skip, 5 - skip, nv ? 2 - skip : -1);
 }
@@ -529,7 +529,7 @@ static void draw_detail(const UiState *s)
         snprintf(b, sizeof(b), "Región %s  ·  versión %u", reg, (unsigned)x->version);
         gfx_text_fit(64, 502, 19, 328, C_ON_VAR, b);
         chip(64, 548, xdisc_kind(&g->disc), C_GREEN_BG, C_GREEN);
-        chip(64, 584, "Y: cargar en la memoria del Xbox", C_GREEN_BG, C_GREEN);
+        chip(64, 584, "A: jugar", C_GREEN_BG, C_GREEN);
     }
 
     /* pestañas */
@@ -562,7 +562,7 @@ static void draw_detail(const UiState *s)
         default: page_files(s); break;
         }
     }
-    Hint h[] = {{"Y", "Cargar en memoria"}, {"L", "Pestaña"}, {"R", "Pestaña"}, {"B", "Volver"}, {"+", "Salir"}};
+    Hint h[] = {{"A", "Jugar"}, {"L", "Pestaña"}, {"R", "Pestaña"}, {"B", "Volver"}, {"+", "Salir"}};
     Hint hbad[] = {{"L", "Pestaña"}, {"R", "Pestaña"}, {"B", "Volver"}, {"+", "Salir"}};
     if (c->ok) {
         bottom_bar(h, 5);
@@ -703,8 +703,8 @@ static void draw_memory(const UiState *s)
     gfx_text_fit(rx + 22, MEM_LIST_Y + 242, 16, rw - 44, C_ON_VAR, "A: ejecutar este código x86");
     gfx_text_fit(rx + 22, MEM_LIST_Y + 264, 16, rw - 44, C_ON_VAR, "en el intérprete.");
 
-    Hint h[] = {{"A", "Ejecutar"}, {"B", "Volver"}, {"+", "Salir"}};
-    bottom_bar(h, 3);
+    Hint h[] = {{"B", "Volver"}, {"+", "Salir"}};
+    bottom_bar(h, 2);
 }
 
 /* ---- etapa 2c: ejecución ---- */
@@ -1209,6 +1209,17 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 fprintf(f, "Texturas revisadas por cuadro: %.0f, %.1f MB\n", (double)tc / (fr ? fr : 1), tb / 1048576.0 / (fr ? fr : 1));
             }
             fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
+            { /* v0.20.29 */
+                static SoundStats p;
+                SoundStats q;
+                sound_stats(&q);
+                double seg = RDELTA(q.salio, p.salio) / 48000.0;
+                fprintf(f, "Sonido: %.1f s con sonido y %.1f callado · repetido %.1f%%, saltado %.1f%% · %u empalmes, %u de apuro · perdido %.0f ms\n", seg,
+                        RDELTA(q.callado, p.callado) / 48000.0, seg > 0 ? RDELTA(q.repetido, p.repetido) / 480.0 / seg : 0.0,
+                        seg > 0 ? RDELTA(q.saltado, p.saltado) / 480.0 / seg : 0.0, RDELTA(q.empalmes, p.empalmes),
+                        RDELTA(q.forzados, p.forzados), RDELTA(q.perdido, p.perdido) / 48.0);
+                p = q;
+            }
             { /* v0.20.26 */
                 static unsigned p_fh, p_fp, p_fc, p_vib, p_ced, p_vm, p_vsk;
                 unsigned fp, fc, fh = sw_fijos(&fp, &fc), vib = nc_pad_rumble_n(), ced = s->run && s->run->k ? s->run->k->cedidos : 0;
@@ -2043,21 +2054,14 @@ static void draw_run(const UiState *s)
     if (s->toast[0]) {
         gfx_rrect(20, BOTBAR_Y - 44, UI_W - 40, 36, 12, C_SURF_HI);
         gfx_text_fit(36, BOTBAR_Y - 36, 18, UI_W - 72, C_GREEN, s->toast);
-    } else if (r->state == RUN_ACTIVE) { /* v0.18.89 */
-        gfx_text_fit(36, BOTBAR_Y - 30, 15, UI_W - 72, C_ON_VAR,
-                     "L + flechas: contraste y brillo  ·  R + ←/→: saturación  ·  R + ↑/↓: gamma");
     }
 
     if (r->state == RUN_ACTIVE) {
-        char clk[32];
-        snprintf(clk, sizeof(clk), "Reloj %u ns", kn ? kn->ns_per_instr : 1);
-        char fs[24];
-        snprintf(fs, sizeof(fs), "%s 1/%u", gpu_enabled() ? "GPU" : "CPU", hw_frameskip());
-        Hint h[] = {{"Y", clk}, {"<>", fs}, {"A", sound_on() ? "Sonido" : "Sin sonido"}, {"X", "Pantalla"},
-                    {"−", "Volcado"}, {"B", "Detener"}, {"+", "Salir"}};
-        bottom_bar(h, 7);
+        /* v0.20.29: el reloj, saltar cuadros, el sonido y el volcado, en el menú */
+        Hint h[] = {{"X", "Volver al juego"}, {"+ −", "Configuración"}, {"B", "Detener"}, {"+", "Salir"}};
+        bottom_bar(h, 4);
     } else {
-        Hint h[] = {{"X", "Pantalla"}, {"A", "Otra vez"}, {"B", "Volver"}, {"+", "Salir"}};
+        Hint h[] = {{"A", "Jugar otra vez"}, {"B", "Biblioteca"}, {"X", "Última imagen"}, {"+", "Salir"}};
         bottom_bar(h, 4);
     }
 }

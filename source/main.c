@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.28"
+#define APP_VER   "0.20.29"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -983,6 +983,21 @@ static void open_detail(void)
     g_ui.screen = UI_DETAIL;
 }
 
+/* v0.20.29: el juego elegido, a jugar de una vez (antes: abrir, cargar en
+ * memoria, ejecutar y X para ver la pantalla). Si algo falla, donde se explica. */
+static void jugar(void)
+{
+    open_detail();
+    if (!g_cards[g_ui.sel].ok) {
+        return; /* la ficha dice por qué no se puede */
+    }
+    g_ui.toast[0] = 0;
+    start_run();
+    if (g_load.ok && g_run.state == RUN_ACTIVE) {
+        g_ui.run_screen = true;
+    }
+}
+
 static int detail_items(void)
 {
     switch (g_ui.page) {
@@ -1122,6 +1137,36 @@ static int menu_step(int v, int d, int step, int lo, int hi)
     return v < lo ? lo : v > hi ? hi : v;
 }
 
+/* v0.20.29: y a la biblioteca */
+static void detener(void)
+{
+    g_run.state = RUN_CPU_STOP;
+    snprintf(g_run.end, sizeof(g_run.end), "Detenido por ti");
+    env_enviar("se detuvo el juego"); /* v0.20.19 */
+    g_ui.run_screen = false;
+    g_ui.screen = UI_LIBRARY;
+}
+
+/* Todo para depurar: RAM, páginas, hilos, llamadas y default.xbe, y el cuadro
+ * que sigue. v0.20.29: desde el menú, pestaña Sistema (antes, − en el registro). */
+static void volcado(void)
+{
+    /* v0.18.89 (de la 0.18.86.4): cada uno en volcados/<juego>_<TitleID>_<n> */
+    snprintf(g_ui.toast, sizeof(g_ui.toast), "Guardando volcado de %s...",
+             g_game.xbe_rc == XBE_OK && g_game.xbe.title_name[0] ? g_game.xbe.title_name : "(sin nombre)");
+    present();
+    hw_pfifo_hold(true); /* v0.18.79: el hilo del push buffer, quieto mientras tanto */
+    gpu_flush_all(); /* lo que está en la GPU, a la RAM */
+    static char vdir[256];
+    bool vok = dump_game(&g_run, &g_game, g_cards[g_ui.sel].file, "sdmc:/switch/XboxNX/volcados", vdir,
+                         sizeof(vdir), g_ui.toast, sizeof(g_ui.toast));
+    /* y el cuadro siguiente entero, para repetirlo en la PC */
+    snprintf(g_cap_path, sizeof(g_cap_path), "%s", vok || vdir[0] ? vdir : "sdmc:/switch/XboxNX/volcado");
+    hw_capture_arm(g_cap_path);
+    hw_pfifo_hold(false);
+    g_cap_seen = 1;
+}
+
 /* Arma las filas de la pestaña; con act != 0 además cambia la elegida
  * (act: -1 ←, 1 →, 2 A). Una sola función: la fila y lo que hace, juntas. */
 static void menu_build(int act)
@@ -1164,6 +1209,15 @@ static void menu_build(int act)
                 menu_close();
                 ver_versiones();
             }
+            if (g_ui.screen == UI_LIBRARY && g_ncards) { /* v0.20.29: antes, al abrirlo */
+                r = menu_add("Datos del juego elegido", true, true);
+                MENU_VAL(r, "pulsa A");
+                if (HIT && act == 2) {
+                    menu_close();
+                    open_detail();
+                    break;
+                }
+            }
             if (g_ui.screen == UI_LIBRARY) {
                 r = menu_add("Pruebas de la consola", true, true);
                 MENU_VAL(r, "pulsa A");
@@ -1181,6 +1235,12 @@ static void menu_build(int act)
         r = menu_add("Traductor (JIT)", true, false);
         if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
         MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
+        r = menu_add("Gráficos en su propio núcleo", true, false); /* v0.20.29: antes ZL + ZR en el registro */
+        MENU_VAL(r, "%s", hw_pfifo_wanted() ? "Sí" : "No (más lento)");
+        if (HIT) {
+            hw_pfifo_set(!hw_pfifo_wanted());
+            save = true;
+        }
         menu_add("Ver el registro del emulador", true, true);
         if (HIT && act == 2) {
             menu_close();
@@ -1188,11 +1248,8 @@ static void menu_build(int act)
         }
         menu_add("Detener el juego", true, true);
         if (HIT && act == 2) {
-            g_run.state = RUN_CPU_STOP;
-            snprintf(g_run.end, sizeof(g_run.end), "Detenido por ti");
-            env_enviar("se detuvo el juego"); /* v0.20.19 */
             menu_close();
-            g_ui.run_screen = false;
+            detener();
         }
         break;
     case 1: { /* Controles */
@@ -1327,6 +1384,14 @@ static void menu_build(int act)
             const char *nm = strrchr(g_cap_dir, '/');
             MENU_VAL(r, "%s%s", cs == 1 ? "esperando un cuadro" : cs == 2 ? "capturando..." : cs == 3 ? "guardado: volcados" :
                      cs < 0 ? "no se pudo (¿SD llena?)" : "pulsa A", cs == 3 && nm ? nm : "");
+            if (vivo) {
+                r = menu_add("Guardar un volcado (para depurar)", puede, true);
+                MENU_VAL(r, "pulsa A");
+                if (HIT && act == 2) {
+                    menu_close();
+                    volcado();
+                }
+            }
         }
         if (vivo) {
             snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "El idioma y la región los lee el juego al arrancar.");
@@ -1399,9 +1464,7 @@ static u64 hint_button(const char *b, bool right)
     } t[] = {{"A", HidNpadButton_A}, {"B", HidNpadButton_B}, {"X", HidNpadButton_X}, {"Y", HidNpadButton_Y},
              {"L", HidNpadButton_L}, {"R", HidNpadButton_R}, {"+", HidNpadButton_Plus}, {"−", HidNpadButton_Minus},
              {"+ −", HidNpadButton_Plus | HidNpadButton_Minus}};
-    if (!strcmp(b, "<>")) {
-        return right ? HidNpadButton_Right : HidNpadButton_Left;
-    }
+    (void)right;
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         if (!strcmp(b, t[i].b)) {
             return t[i].k;
@@ -1707,7 +1770,7 @@ int main(int argc, char **argv)
                 g_ui.sel = hit;
                 dirty = true;
             } else if ((hit >= 0 || (k & HidNpadButton_A)) && n > 0) {
-                open_detail();
+                jugar();
                 dirty = true;
             } else if (k & HidNpadButton_Y) {
                 scan_games();
@@ -1738,8 +1801,8 @@ int main(int argc, char **argv)
                 g_ui.scroll--;
                 dirty = true;
             }
-            if ((k & HidNpadButton_Y) && g_cards[g_ui.sel].ok) {
-                load_into_memory();
+            if ((k & HidNpadButton_A) && g_cards[g_ui.sel].ok) {
+                jugar();
                 dirty = true;
             } else if (k & HidNpadButton_B) {
                 g_ui.screen = UI_LIBRARY;
@@ -1766,11 +1829,8 @@ int main(int argc, char **argv)
                 g_ui.load_scroll = g_ui.load_scroll > ui_memory_rows() ? g_ui.load_scroll - ui_memory_rows() : 0;
                 dirty = true;
             }
-            if ((k & HidNpadButton_A) && g_load.ok) {
-                start_run();
-                dirty = true;
-            } else if (k & HidNpadButton_B) {
-                g_ui.screen = UI_DETAIL;
+            if (k & HidNpadButton_B) { /* v0.20.29: aquí solo se llega si no se pudo cargar */
+                g_ui.screen = UI_LIBRARY;
                 dirty = true;
             }
             break;
@@ -1849,104 +1909,6 @@ int main(int argc, char **argv)
                     dirty = true;
                     k = 0;
                 }
-                if (k & HidNpadButton_Minus) {
-                    /* volcado para depurar: RAM, páginas, hilos, llamadas, default.xbe */
-                    /* v0.18.89 (de la 0.18.86.4): cada uno en volcados/<juego>_<TitleID>_<n> */
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "Guardando volcado de %s...",
-                             g_game.xbe_rc == XBE_OK && g_game.xbe.title_name[0] ? g_game.xbe.title_name : "(sin nombre)");
-                    present();
-                    hw_pfifo_hold(true); /* v0.18.79: el hilo del push buffer, quieto mientras tanto */
-                    gpu_flush_all(); /* lo que está en la GPU, a la RAM */
-                    static char vdir[256];
-                    bool vok = dump_game(&g_run, &g_game, g_cards[g_ui.sel].file, "sdmc:/switch/XboxNX/volcados", vdir,
-                                         sizeof(vdir), g_ui.toast, sizeof(g_ui.toast));
-                    /* y el cuadro siguiente entero, para repetirlo en la PC */
-                    snprintf(g_cap_path, sizeof(g_cap_path), "%s", vok || vdir[0] ? vdir : "sdmc:/switch/XboxNX/volcado");
-                    hw_capture_arm(g_cap_path);
-                    hw_pfifo_hold(false);
-                    g_cap_seen = 1;
-                    dirty = true;
-                }
-                u64 held_lr = padGetButtons(&pad);
-                if ((held_lr & (HidNpadButton_L | HidNpadButton_R)) &&
-                    (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown))) {
-                    /* v0.18.89 (de la 0.18.86.4): L + flechas contraste (←/→) y
-                     * brillo (↑/↓); R + ←/→ saturación, R + ↑/↓ gamma */
-                    int dx = (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0;
-                    int dy = (k & HidNpadButton_AnyUp) ? 1 : (k & HidNpadButton_AnyDown) ? -1 : 0;
-                    if (held_lr & HidNpadButton_L) {
-                        g_contraste += dx * 10;
-                        g_brillo += dy * 5;
-                    } else {
-                        g_saturacion += dx * 10;
-                        g_gamma += dy * 10;
-                    }
-                    g_brillo = g_brillo < -50 ? -50 : g_brillo > 50 ? 50 : g_brillo;
-                    g_contraste = g_contraste < 50 ? 50 : g_contraste > 200 ? 200 : g_contraste;
-                    g_saturacion = g_saturacion < 0 ? 0 : g_saturacion > 200 ? 200 : g_saturacion;
-                    g_gamma = g_gamma < 50 ? 50 : g_gamma > 200 ? 200 : g_gamma;
-                    imagen_aplicar();
-                    ajustes_guardar();
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "Imagen · B%+d C%d%% S%d%% G%d%%", g_brillo, g_contraste,
-                             g_saturacion, g_gamma);
-                    dirty = true;
-                    k &= ~(u64)(HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown);
-                }
-                if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) { /* saltar cuadros: dibujar 1 de cada n */
-                    unsigned n = hw_frameskip();
-                    n = (k & HidNpadButton_AnyRight) ? (n >= 6 ? 6 : n + 1) : (n <= 1 ? 1 : n - 1);
-                    hw_set_frameskip(n);
-                    ajustes_guardar();
-                    if (n == 1) {
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Dibujar todos los cuadros (más lento)");
-                    } else {
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Saltar hasta %u cuadros seguidos si la GPU va atrasada", n - 1);
-                    }
-                    dirty = true;
-                }
-                if (k & HidNpadButton_StickR) { /* R3: JIT sí/no (para saber si un fallo es del JIT) */
-                    g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "JIT %s", g_run.cpu.jit_hot ? "activado" : "apagado (más lento)");
-                    dirty = true;
-                }
-                if (k & HidNpadButton_StickL) { /* L3: dibujo por GPU (4c) o por software */
-                    if (!gpu_ready()) {
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Sin GPU: %s", gpu_info());
-                    } else if (gpu_enabled()) {
-                        hw_pfifo_hold(true);
-                        gpu_flush_all();
-                        gpu_enable(false);
-                        hw_pfifo_hold(false);
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Dibujo por software (CPU)");
-                    } else {
-                        hw_pfifo_hold(true);
-                        gpu_reset();
-                        gpu_enable(true);
-                        hw_pfifo_hold(false);
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Dibujo por GPU (etapa 4c)");
-                    }
-                    dirty = true;
-                }
-                {
-                    u64 held = padGetButtons(&pad);
-                    if ((k & (HidNpadButton_ZL | HidNpadButton_ZR)) && (held & HidNpadButton_ZL) && (held & HidNpadButton_ZR)) {
-                        /* v0.18.79: ZL + ZR: el push buffer en su hilo sí/no */
-                        hw_pfifo_set(!hw_pfifo_wanted());
-                        ajustes_guardar();
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "%s",
-                                 hw_pfifo_wanted() ? "Push buffer en su propio núcleo (más rápido)"
-                                               : "Push buffer en el hilo del juego (como antes)");
-                        dirty = true;
-                        k &= ~(u64)(HidNpadButton_ZL | HidNpadButton_ZR);
-                    }
-                }
-                if (k & HidNpadButton_Y) {
-                    g_nspi = g_nspi >= 8 ? 1 : g_nspi * 2;
-                    g_kernel.ns_per_instr = g_nspi;
-                    ajustes_guardar(); /* para la próxima vez */
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "Reloj %u ns (se recuerda)", g_nspi);
-                    dirty = true;
-                }
             }
             if (g_run.state == RUN_ACTIVE) {
                 /* intérprete entre dibujos de la pantalla (dibujarla cuesta):
@@ -1977,20 +1939,14 @@ int main(int argc, char **argv)
                              : cs < 0 ? "No se pudo capturar el cuadro" : "Esperando el próximo cuadro para capturarlo...");
                 }
                 dirty = true;
-                if (k & HidNpadButton_A) { /* 3h: sonido sí/no */
-                    sound_set_on(!sound_on());
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "Sonido %s", sound_on() ? "encendido" : "apagado");
-                }
                 if (k & HidNpadButton_B) {
-                    g_run.state = RUN_CPU_STOP;
-                    snprintf(g_run.end, sizeof(g_run.end), "Detenido por ti");
-                    env_enviar("se detuvo el juego"); /* v0.20.19 */
+                    detener();
                 }
             } else if (k & HidNpadButton_A) {
-                start_run();
+                jugar();
                 dirty = true;
             } else if (k & HidNpadButton_B) {
-                g_ui.screen = UI_MEMORY;
+                g_ui.screen = UI_LIBRARY;
                 dirty = true;
             }
             int rows = ui_run_rows();

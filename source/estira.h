@@ -1,0 +1,35 @@
+/* XboxNX v0.20.29 — el sonido cuando el juego va un poco lento. SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * El APU entrega el sonido al ritmo del juego, y la consola lo gasta al suyo. Si
+ * el juego va al 95 %, faltan 50 ms de cada segundo. Lo que llega se copia tal
+ * cual; cuando lo guardado baja, se repite una vez un ciclo de la onda (de 2,5 a
+ * 25 ms, donde mejor empalma), y cuando sobra, se salta uno. Entre empalme y
+ * empalme el sonido es el del juego, muestra por muestra. */
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#define EST_TRAMO 256u      /* muestras por canal en cada llamada */
+#define EST_CAP 24576u      /* lo que cabe: 0,5 s */
+#define EST_NIV 24u         /* 128 ms de niveles */
+
+typedef struct Estira {
+    int16_t x[EST_CAP][2];
+    unsigned wr, rd;        /* cuántas hay; la siguiente que toca */
+    unsigned niv[EST_NIV], ni;
+    int salto;              /* empalme en marcha: a dónde se va (rd + salto), y por dónde va */
+    unsigned mezcla;
+    float ro;               /* cuánto se parecen los dos lados */
+    float gan;              /* 0 callado .. 1 */
+    unsigned seguido;       /* lo repetido desde que llegó algo por última vez */
+    bool espera;            /* callado, juntando para empezar */
+    uint64_t repetidas, saltadas, empalmes, forzados; /* para el registro */
+} Estira;
+
+void estira_nuevo(Estira *e);
+/* Cuántas caben; y dónde escribirlas (después, estira_puso). */
+unsigned estira_cabe(Estira *e);
+int16_t *estira_donde(Estira *e);
+void estira_puso(Estira *e, unsigned n);
+/* EST_TRAMO muestras estéreo. */
+void estira_saca(Estira *e, int16_t *out);

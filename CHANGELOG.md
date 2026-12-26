@@ -2,6 +2,15 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.29
+
+- **El sonido robótico.** Cuando el juego baja un poco de velocidad, falta sonido, y XboxNX lo estiraba con pedacitos de 10 ms: menos de lo que dura un ciclo de una voz grave. Además lo hacía casi siempre, también al 100 %. Ahora el sonido sale tal como lo hace el juego, muestra por muestra, y solo cuando falta se repite un ciclo de la onda donde mejor empalma: con el juego al 95 %, unas tres veces por segundo. En las pruebas, con voz y con música, la diferencia con el original es menos de la mitad que antes.
+- **Las voces, más claras.** La mayoría vienen a 22 kHz, y se pasaban a 48 uniendo los puntos con rectas: se perdían agudos y quedaba un zumbido metálico encima. Ahora con un filtro de verdad.
+- El sonido sale con unos 20 ms menos de retraso.
+- **Elegir un juego lo arranca de una vez.** Antes había que abrirlo, cargarlo, ejecutarlo y pasar a la pantalla. Sus datos quedan en el menú, pestaña General.
+- **Menos botones.** El reloj, saltar cuadros, el sonido y el volcado salieron de la barra de abajo: están en el menú, con + y −. Al detener un juego se vuelve a la biblioteca.
+- `resumen.txt` dice cuánto sonido se repitió.
+
 ## 0.20.28
 
 - **Halo 2: agacharse caminando.** Halo 2 ignora el joystick izquierdo apretado si en ese momento va a más de la mitad; hay que detenerse, apretarlo y volver a caminar. Ahora se puede apretar en plena carrera: XboxNX le muestra el joystick quieto unos dos cuadros, lo justo para que el juego lo acepte, y sigue caminando agachado mientras lo mantengas apretado. El código del juego no se toca. Se apaga en el menú, pestaña Controles.

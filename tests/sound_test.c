@@ -9,6 +9,8 @@
 
 #include "sound.h"
 #include "apu/apu.h"
+#include "apu/vp/resample.h"
+#include "estira.h"
 
 /* lo único del APU que usa sound.c */
 void apu_set_output(void (*fn)(void *, const int16_t *, unsigned), void *ctx)
@@ -25,6 +27,19 @@ static int fails;
             fails++;                                                             \
         }                                                                        \
     } while (0)
+
+static double v_f;
+static long v_n;
+static long voz(void *ctx, float **out)
+{
+    static float b[32][2];
+    (void)ctx;
+    for (int i = 0; i < 32; i++, v_n++) {
+        b[i][0] = b[i][1] = (float)sin(2 * M_PI * v_f * (double)v_n);
+    }
+    *out = &b[0][0];
+    return 32;
+}
 
 static double ph;
 static void push_tone(unsigned n, double hz)
@@ -96,15 +111,15 @@ int main(void)
     analyze(out + 2 * 256 * 150, 256 * (HOPS - 150), &mr, &hz);
     printf("a un tercio: rms mínimo %.0f, %.1f Hz\n", mr, hz);
     CHECK(mr > 3000 && fabs(hz - 440) < 20);
-    /* 4. el juego se para: se apaga en menos de 100 ms y queda en silencio */
+    /* 4. el juego se para: sale lo que quedaba, se apaga (250 ms en total) y queda en silencio */
     for (int h = 0; h < 60; h++) {
         sound_render_test(out + 2 * 256 * h, 256);
     }
     double tail = 0;
-    for (unsigned i = 20 * 256; i < 60 * 256; i++) {
+    for (unsigned i = 48 * 256; i < 60 * 256; i++) {
         tail = fmax(tail, fabs((double)out[2 * i]));
     }
-    printf("parado: lo más fuerte después de 100 ms %.0f\n", tail);
+    printf("parado: lo más fuerte después de 250 ms %.0f\n", tail);
     CHECK(tail < 200);
     /* 5. y vuelve sin chasquido grande */
     for (int i = 0; i < 12; i++) {
@@ -122,6 +137,52 @@ int main(void)
     analyze(out + 2 * 256 * 10, 256 * 30, &mr, &hz);
     printf("vuelve: salto máximo entre muestras %d, rms %.0f, %.1f Hz\n", jump, mr, hz);
     CHECK(jump < 2500 && mr > 5000); /* un tramo de transición más bajo */
+    /* 6. v0.20.29: a toda velocidad sale lo mismo que entra, muestra por muestra,
+     * aunque llegue de a montones (un cuadro del juego cada vez) */
+    static int16_t ruido[48000][2], sale[60000][2];
+    srand(9);
+    for (int i = 0; i < 48000; i++) {
+        ruido[i][0] = (int16_t)(rand() % 40000 - 20000), ruido[i][1] = (int16_t)(rand() % 40000 - 20000);
+    }
+    Estira *e = malloc(sizeof(*e));
+    estira_nuevo(e);
+    unsigned in = 0, ns = 0;
+    for (int h = 0; in < 48000 - 1600; h++) {
+        CHECK(estira_cabe(e) >= 1600);
+        unsigned toca = (unsigned)(h + 1) * 256 / 1600 * 1600 + (h == 0 ? 1600 : 0), n = toca > in ? 1600 : 0;
+        memcpy(estira_donde(e), ruido[in], n * 4u);
+        estira_puso(e, n), in += n;
+        estira_saca(e, sale[ns]);
+        ns += e->espera || e->gan < 1 ? 0 : 256;
+    }
+    unsigned mal = 0, d = 0;
+    while (d < 4000 && memcmp(ruido[d], sale[256], 64)) {
+        d++;
+    }
+    for (unsigned i = 256; i < ns; i++) {
+        mal += memcmp(ruido[d + i - 256], sale[i], 4) != 0;
+    }
+    printf("a toda velocidad, %u muestras: %u cambiadas, %llu empalmes\n", ns, mal, (unsigned long long)e->empalmes);
+    CHECK(ns > 40000 && !mal && !e->empalmes);
+    /* 7. una voz de 22 kHz pasada a 48: el tono queda, y su espejo casi no */
+    for (int hz = 1000; hz <= 7000; hz += 2000) {
+        v_f = hz / 22050.0, v_n = 0;
+        int er;
+        SRC_STATE *sr = src_callback_new(voz, SRC_SINC_FASTEST, 2, &er, NULL);
+        static float o[48032][2];
+        for (int k = 0; k < 48000;) {
+            k += (int)src_callback_read(sr, 48000 / 22050.0, 32, o[k]);
+        }
+        double re = 0, im = 0, tot = 0;
+        for (int i = 960; i < 47040; i++) {
+            double w = 2 * M_PI * hz * i / 48000;
+            re += o[i][0] * cos(w), im += o[i][0] * sin(w), tot += o[i][0] * o[i][0];
+        }
+        double p = 2 * (re * re + im * im) / 46080;
+        printf("voz de 22 kHz, %d Hz: nivel %.2f dB, basura %.0f dB\n", hz, 10 * log10(p / 23040), 10 * log10(fabs(tot - p) / tot + 1e-9));
+        CHECK(fabs(10 * log10(p / 23040)) < 0.3 && fabs(tot - p) / tot < 1e-3);
+        free(sr);
+    }
     printf("%s\n", sound_info());
     puts(fails ? "FALLÓ" : "todo bien");
     return fails != 0;

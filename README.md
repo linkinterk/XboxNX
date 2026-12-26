@@ -56,19 +56,19 @@ En la biblioteca pulsa **−** (o toca **Versiones**, abajo): salen las versione
 | L3 y R3 juntos | registro del emulador |
 | − y L3 | capturar un cuadro para depurar |
 
-En la biblioteca: **A** abrir, **Y** buscar juegos, **−** versiones, **+ y − juntos** configuración, **+** salir. En todas las
+En la biblioteca: **A** (o tocar el juego elegido) lo arranca de una vez, **Y** buscar juegos, **−** versiones, **+ y − juntos** configuración, **+** salir. En todas las
 pantallas, los botones de la barra de abajo también se tocan.
 
 ## El menú
 
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
-- **General:** en la biblioteca, idioma, región, formato 4:3 o 16:9, velocidad del reloj, actualizar y pruebas de la consola; en el juego, seguir, velocidad del reloj, traductor, ver el registro y detener.
+- **General:** en la biblioteca, idioma, región, formato 4:3 o 16:9, velocidad del reloj, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, velocidad del reloj, traductor, ver el registro y detener.
 - **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
 - **Red:** apagada, System Link o Insignia, y cómo va la conexión.
-- **Sistema:** idioma, región, EEPROM, vértices en la gráfica, versión, enviar los registros a tu GitHub.
+- **Sistema:** idioma, región, EEPROM, vértices en la gráfica, versión, enviar los registros a tu GitHub, capturar un cuadro y guardar un volcado para depurar.
 
 ## Red
 

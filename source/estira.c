@@ -1,0 +1,200 @@
+/* XboxNX v0.20.29 — ver estira.h. SPDX-License-Identifier: GPL-3.0-or-later */
+#include "estira.h"
+
+#include <math.h>
+#include <string.h>
+
+#define MEZ 240         /* lo que dura un empalme: 5 ms; siempre quedan guardadas para poder hacerlo */
+#define PMIN 120        /* el ciclo más corto que se repite: 2,5 ms (400 Hz) */
+#define PMAX 1200       /* el más largo: 25 ms (40 Hz) */
+#define ANTES 240       /* lo ya oído que también se compara */
+#define ATRAS (PMAX + ANTES + 8) /* lo ya oído que se guarda */
+#define POCO 720u       /* si lo mínimo guardado baja de esto (15 ms), se repite */
+#define MUCHO 2880u     /* si no baja de esto (60 ms), se salta */
+#define ARRANCA 1680u   /* después de un silencio, se junta esto (35 ms) */
+#define PARADO 4800u    /* repitiendo lo último, sin que llegue nada (0,1 s): se va apagando */
+
+/* Lo que se puede tocar sin quedarse sin con qué empalmar. */
+static unsigned guardado(const Estira *e) { return e->wr - e->rd > MEZ ? e->wr - e->rd - MEZ : 0; }
+
+void estira_nuevo(Estira *e)
+{
+    memset(e, 0, sizeof(*e));
+    e->espera = true;
+}
+
+unsigned estira_cabe(Estira *e)
+{
+    if (e->rd > ATRAS + 4096u) { /* lo ya oído, fuera del principio */
+        unsigned q = e->rd - ATRAS;
+        memmove(e->x, e->x[q], (e->wr - q) * sizeof(e->x[0]));
+        e->wr -= q, e->rd -= q;
+    }
+    return EST_CAP - e->wr;
+}
+
+int16_t *estira_donde(Estira *e) { return e->x[e->wr]; }
+
+void estira_puso(Estira *e, unsigned n)
+{
+    e->wr += n;
+    e->seguido = n ? 0 : e->seguido;
+}
+
+static float parecido(const Estira *e, int a, int b, int n, int paso)
+{
+    float ab = 0, aa = 0, bb = 0;
+    for (int i = 0; i < n; i += paso) {
+        float p = (float)(e->x[a + i][0] + e->x[a + i][1]), q = (float)(e->x[b + i][0] + e->x[b + i][1]);
+        ab += p * q, aa += p * p, bb += q * q;
+    }
+    float d = sqrtf(aa * bb);
+    return d < 1e4f * (float)(n / paso) ? 1.0f : ab / d; /* casi silencio: cualquiera sirve */
+}
+
+/* El mejor salto desde rd: hacia atrás (signo -1) o adelante (1); 0 si no cabe. */
+static int busca(const Estira *e, int signo, int pmax, float *ro)
+{
+    int a = (int)e->rd - ANTES, n = ANTES + MEZ;
+    if (a < 0) {
+        n += a, a = 0;
+    }
+    if (signo < 0 && pmax > a) {
+        pmax = a;
+    }
+    if (signo > 0 && pmax > (int)e->wr - (int)e->rd - MEZ) {
+        pmax = (int)e->wr - (int)e->rd - MEZ;
+    }
+    if (pmax < PMIN) {
+        return 0;
+    }
+    float mejor = -9, r;
+    int mp = 0;
+    for (int p = PMIN; p <= pmax; p += 4) {
+        r = parecido(e, a, a + signo * p, n, 6) + 0.2f * (float)p / (float)PMAX; /* entre iguales, el largo: menos empalmes */
+        if (r > mejor) {
+            mejor = r, mp = p;
+        }
+    }
+    int c = mp;
+    mejor = -9;
+    for (int p = c - 4 < PMIN ? PMIN : c - 4; p <= c + 4 && p <= pmax; p++) {
+        r = parecido(e, a, a + signo * p, n, 1);
+        if (r > mejor) {
+            mejor = r, mp = p;
+        }
+    }
+    *ro = mejor;
+    return signo * mp;
+}
+
+static void empalma(Estira *e, int salto, float ro)
+{
+    e->salto = salto;
+    e->mezcla = MEZ;
+    e->ro = ro < 0 ? 0 : ro > 1 ? 1 : ro;
+    e->empalmes++;
+    if (salto < 0) {
+        e->repetidas += (uint64_t)-salto;
+        e->seguido += (unsigned)-salto;
+    } else {
+        e->saltadas += (uint64_t)salto;
+    }
+}
+
+/* ¿Hace falta repetir o saltar un ciclo? */
+static void decide(Estira *e)
+{
+    unsigned g = guardado(e), m = g;
+    e->niv[e->ni] = g;
+    e->ni = (e->ni + 1) % EST_NIV;
+    for (unsigned i = 0; i < EST_NIV; i++) {
+        m = e->niv[i] < m ? e->niv[i] : m;
+    }
+    int s = 0;
+    float ro = 0, pide;
+    if (m < POCO) {
+        /* con tiempo se espera un buen lugar; si apura, cualquiera */
+        pide = 0.92f - 0.9f * (float)(POCO - m) / (float)POCO;
+        s = busca(e, -1, PMAX, &ro);
+    } else if (m > MUCHO) {
+        pide = m > MUCHO * 2 ? 0 : 0.92f - 0.6f * (float)(m - MUCHO) / (float)MUCHO;
+        s = busca(e, 1, m - POCO > PMAX ? PMAX : (int)(m - POCO), &ro);
+    }
+    if (s && ro >= pide) {
+        empalma(e, s, ro);
+        for (unsigned i = 0; i < EST_NIV; i++) { /* lo guardado cambió en eso */
+            int v = (int)e->niv[i] - s;
+            e->niv[i] = v < 0 ? 0 : (unsigned)v;
+        }
+    }
+}
+
+void estira_saca(Estira *e, int16_t *out)
+{
+    if (e->espera) {
+        memset(out, 0, EST_TRAMO * 4u);
+        if (guardado(e) >= ARRANCA) {
+            e->espera = false;
+            e->gan = 0;
+            for (unsigned i = 0; i < EST_NIV; i++) {
+                e->niv[i] = guardado(e);
+            }
+        }
+        return;
+    }
+    if (!e->mezcla) {
+        decide(e);
+    }
+    unsigned k = 0;
+    int16_t *o = out;
+    while (k < EST_TRAMO) {
+        if (!e->mezcla) {
+            unsigned n = EST_TRAMO - k, g = guardado(e);
+            if (g) { /* tal cual */
+                n = n < g ? n : g;
+                memcpy(o, e->x[e->rd], n * 4u);
+                e->rd += n, o += 2 * n, k += n;
+                continue;
+            }
+            /* no queda: repetir lo último */
+            float ro = 0;
+            int s = busca(e, -1, PMAX, &ro);
+            if (!s) {
+                memset(o, 0, (EST_TRAMO - k) * 4u);
+                e->espera = true;
+                break;
+            }
+            empalma(e, s, ro);
+            e->forzados++;
+        }
+        unsigned n = e->mezcla < EST_TRAMO - k ? e->mezcla : EST_TRAMO - k;
+        for (unsigned i = 0; i < n; i++, o += 2) {
+            float t = (float)(MEZ - e->mezcla + i + 1) / (float)(MEZ + 1);
+            t = t * t * (3 - 2 * t);
+            float a = 1 - t, c = 1 / sqrtf(a * a + t * t + 2 * e->ro * a * t); /* que no baje el volumen si se parecen poco */
+            const int16_t *p = e->x[e->rd + i], *q = e->x[(int)(e->rd + i) + e->salto];
+            for (int h = 0; h < 2; h++) {
+                float v = (a * (float)p[h] + t * (float)q[h]) * c;
+                o[h] = (int16_t)(v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int)lrintf(v));
+            }
+        }
+        e->rd += n, k += n, e->mezcla -= n;
+        if (!e->mezcla) {
+            e->rd = (unsigned)((int)e->rd + e->salto);
+        }
+    }
+    /* sin nada nuevo hace rato (el juego parado, cargando): se apaga despacio */
+    float g1 = e->seguido > PARADO ? e->gan * 0.7f : e->gan + 0.25f > 1 ? 1 : e->gan + 0.25f;
+    if (e->gan != 1 || g1 != 1) {
+        for (unsigned i = 0; i < EST_TRAMO; i++) {
+            float g = e->gan + (g1 - e->gan) * (float)i / (float)EST_TRAMO;
+            out[2 * i] = (int16_t)lrintf((float)out[2 * i] * g);
+            out[2 * i + 1] = (int16_t)lrintf((float)out[2 * i + 1] * g);
+        }
+        e->gan = g1;
+        if (e->seguido > PARADO && g1 < 0.01f) {
+            e->espera = true;
+        }
+    }
+}

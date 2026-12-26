@@ -13,6 +13,13 @@ void sound_exit(void);
 /* Encender / apagar (A en el registro, con el juego corriendo). */
 void sound_set_on(bool on);
 bool sound_on(void);
+/* v0.20.29: para resumen.txt (muestras por canal; empalmes, cuántos; forzados: los
+ * que no pudieron esperar un buen lugar) */
+typedef struct SoundStats {
+    uint64_t salio, callado, perdido, repetido, saltado;
+    uint32_t empalmes, forzados;
+} SoundStats;
+void sound_stats(SoundStats *s);
 /* Una línea para la pantalla. */
 const char *sound_info(void);
 #ifndef __SWITCH__

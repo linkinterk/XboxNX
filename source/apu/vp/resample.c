@@ -11,6 +11,11 @@
 /*
  * Linear-interpolation resampler stub used in place of libsamplerate.
  *
+ * XboxNX v0.20.29: eight-tap windowed sinc in its place. The voices of most
+ * titles are 22 or 24 kHz ADPCM: a straight line between samples takes 6 dB
+ * off their treble (10 kHz) and leaves its mirror above 11 kHz, a metallic
+ * edge on speech. A voice at 48 kHz still comes out sample by sample.
+ *
  * Per-refill malloc/memcpy/free was the bulk of the cost in profiling
  * (PGR2 race, 2026-06-01 ~3.4% host CPU). Replace with a fixed inline
  * buffer + memmove-compact on refill. The lerp inner loop gets a NEON
@@ -20,11 +25,51 @@
  *
  * Buffer sizing: the only producer is voice_resample_callback which
  * returns at most NUM_SAMPLES_PER_FRAME=32 frames per call. Worst-case
- * residue carried across a refill is < 1 frame (we compact whole
- * frames), so 2 * 32 = 64 frames is a safe upper bound. We use 128 to
- * give comfortable headroom and absorb any future bumps.
+ * residue carried across a refill is < TAPS + 1 frames, so 64 frames is a
+ * safe upper bound. We use 128 to give comfortable headroom and absorb any
+ * future bumps.
  */
 #define STUB_MAX_CHANNELS 2
+#define TAPS 8          /* frames idx - BACK .. idx + TAPS - 1 - BACK */
+#define BACK 3
+#define PHASES 256
+#ifndef KAISER
+#define KAISER 4.0
+#endif
+static float s_fir[PHASES + 1][TAPS] __attribute__((aligned(16)));
+
+static double bessel0(double x)
+{
+    double s = 1, t = 1;
+    for (int k = 1; k < 30; k++) {
+        t *= (x / 2) / k;
+        s += t * t;
+    }
+    return s;
+}
+
+/* Before any voice runs, on one thread (src_callback_new's first call is
+ * under the APU's lock). */
+static void fir_init(void)
+{
+    static int done;
+    if (done) {
+        return;
+    }
+    for (int p = 0; p <= PHASES; p++) {
+        double c[TAPS], sum = 0;
+        for (int k = 0; k < TAPS; k++) {
+            double x = (double)(k - BACK) - (double)p / PHASES, w = x / (TAPS / 2);
+            double sinc = fabs(x) < 1e-9 ? 1 : sin(3.14159265358979 * x) / (3.14159265358979 * x);
+            c[k] = w * w >= 1 ? 0 : sinc * bessel0(KAISER * sqrt(1 - w * w)) / bessel0(KAISER);
+            sum += c[k];
+        }
+        for (int k = 0; k < TAPS; k++) {
+            s_fir[p][k] = (float)(c[k] / sum);
+        }
+    }
+    done = 1;
+}
 #define STUB_BUFFER_FRAMES 128
 
 struct SRC_STATE {
@@ -39,6 +84,8 @@ struct SRC_STATE {
     int input_len;     /* frames currently live in input_buf */
     float input_pos;   /* fractional read cursor in frames; >=0, < input_len */
 };
+
+int src_reset(SRC_STATE *state);
 
 SRC_STATE *src_callback_new(src_callback_t cb, int converter_type, int channels,
                             int *error, void *cb_data)
@@ -63,8 +110,8 @@ SRC_STATE *src_callback_new(src_callback_t cb, int converter_type, int channels,
     state->cb = cb;
     state->cb_data = cb_data;
     state->channels = channels;
-    state->input_len = 0;
-    state->input_pos = 0.0f;
+    fir_init();
+    src_reset(state);
     return state;
 }
 
@@ -72,8 +119,7 @@ SRC_STATE *src_callback_new(src_callback_t cb, int converter_type, int channels,
  * Compact already-consumed frames out of the buffer and pull new data
  * from the callback.
  *
- * Returns 1 if the buffer now has at least 2 frames (the minimum
- * needed to produce a single interpolated output), 0 otherwise.
+ * Returns 1 if there was new data, 0 otherwise.
  */
 static int src_refill_input(SRC_STATE *state)
 {
@@ -81,7 +127,7 @@ static int src_refill_input(SRC_STATE *state)
 
     /* Number of whole frames already consumed. The fractional part of
      * input_pos stays with us; we will rebase it onto frame 0. */
-    int consumed = (int)state->input_pos;
+    int consumed = (int)state->input_pos - BACK;
     if (consumed < 0) {
         consumed = 0;
     }
@@ -112,9 +158,7 @@ static int src_refill_input(SRC_STATE *state)
     float *new_data = NULL;
     long got = state->cb(state->cb_data, &new_data);
     if (got <= 0 || new_data == NULL) {
-        /* End-of-stream: no new data. Caller can still drain whatever
-         * residue we have (>=2 frames required for one lerp output). */
-        return residue >= 2;
+        return 0; /* End-of-stream */
     }
 
     int max_new = STUB_BUFFER_FRAMES - residue;
@@ -131,7 +175,7 @@ static int src_refill_input(SRC_STATE *state)
         state->input_len = residue + (int)got;
     }
 
-    return state->input_len >= 2;
+    return got > 0;
 }
 
 long src_callback_read(SRC_STATE *state, double ratio, long frames, float *data)
@@ -148,110 +192,54 @@ long src_callback_read(SRC_STATE *state, double ratio, long frames, float *data)
     float step = (float)(1.0 / ratio);
     long out_frames = 0;
 
-#if defined(__aarch64__)
-    if (ch == 2) {
-        /* Fast path: 2-channel NEON lerp. One float32x2_t FMA per
-         * output frame. Bit-identical to the scalar form
-         *   out[c] = s0[c] + frac * (s1[c] - s0[c])
-         * because vfma_n_f32(a, b, n) computes a + b*n with a single
-         * rounding (same as the scalar expression after CSE on this
-         * target's IEEE-754 FMA-or-not behavior — both forms compile
-         * to the same FMLA on AArch64 with -ffp-contract=fast, which
-         * is the project default; otherwise both produce the same
-         * unfused mul+add). */
-        float pos = state->input_pos;
-        while (out_frames < frames) {
-            int need = (int)pos + 1;
-            if (need >= state->input_len) {
-                /* Flush pos back to state before refill so refill's
-                 * consumed-frame math sees the latest cursor. */
-                state->input_pos = pos;
-                if (!src_refill_input(state)) {
-                    break;
-                }
-                pos = state->input_pos;
-                if (state->input_len < 2) {
-                    break;
-                }
-                continue;
-            }
-
-            int idx0 = (int)pos;
-            int idx1 = idx0 + 1;
-            if (idx1 >= state->input_len) {
-                /* Need refill — same path as above. */
-                state->input_pos = pos;
-                if (!src_refill_input(state)) {
-                    break;
-                }
-                pos = state->input_pos;
-                if (state->input_len < 2) {
-                    break;
-                }
-                continue;
-            }
-
-            float frac = pos - (float)idx0;
-            const float *base = state->input_buf;
-            float32x2_t s0 = vld1_f32(base + idx0 * 2);
-            float32x2_t s1 = vld1_f32(base + idx1 * 2);
-            float32x2_t d  = vsub_f32(s1, s0);
-            float32x2_t r  = vfma_n_f32(s0, d, frac);
-            vst1_f32(data + out_frames * 2, r);
-
-            out_frames++;
-            pos += step;
-        }
-        state->input_pos = pos;
-        return out_frames;
-    }
-#endif
-
-    /* Scalar fallback: any channel count, non-AArch64. */
+    float pos = state->input_pos;
     while (out_frames < frames) {
-        int need = (int)state->input_pos + 1;
-        if (need >= state->input_len) {
-            if (!src_refill_input(state)) {
-                break;
-            }
-            if (state->input_len < 2) {
-                break;
-            }
-            continue;
-        }
-
-        int idx0 = (int)state->input_pos;
-        int idx1 = idx0 + 1;
-        if (idx1 >= state->input_len) {
-            if (!src_refill_input(state)) {
-                break;
-            }
-            if (state->input_len < 2) {
+        int idx = (int)pos;
+        if (idx + TAPS - BACK > state->input_len) {
+            /* Flush pos back to state before refill so refill's
+             * consumed-frame math sees the latest cursor. */
+            state->input_pos = pos;
+            int more = src_refill_input(state);
+            pos = state->input_pos;
+            if (!more) {
                 break;
             }
             continue;
         }
-
-        float frac = state->input_pos - (float)idx0;
-        const float *s0 = state->input_buf + idx0 * ch;
-        const float *s1 = state->input_buf + idx1 * ch;
-
-        for (int c = 0; c < ch; c++) {
-            data[out_frames * ch + c] = s0[c] + frac * (s1[c] - s0[c]);
+        const float *c = s_fir[(int)((pos - (float)idx) * PHASES + 0.5f)];
+        const float *x = state->input_buf + (idx - BACK) * ch;
+#if defined(__aarch64__)
+        if (ch == 2) {
+            float32x4x2_t a = vld2q_f32(x), b = vld2q_f32(x + 8);
+            float32x4_t c0 = vld1q_f32(c), c1 = vld1q_f32(c + 4);
+            float32x4_t l = vfmaq_f32(vmulq_f32(a.val[0], c0), b.val[0], c1);
+            float32x4_t r = vfmaq_f32(vmulq_f32(a.val[1], c0), b.val[1], c1);
+            l = vpaddq_f32(l, r);
+            l = vpaddq_f32(l, l);
+            vst1_f32(data + out_frames * 2, vget_low_f32(l));
+        } else
+#endif
+        for (int h = 0; h < ch; h++) {
+            float v = 0;
+            for (int k = 0; k < TAPS; k++) {
+                v += x[k * ch + h] * c[k];
+            }
+            data[out_frames * ch + h] = v;
         }
-
         out_frames++;
-        state->input_pos += step;
+        pos += step;
     }
+    state->input_pos = pos;
 
     return out_frames;
 }
 
 int src_reset(SRC_STATE *state)
 {
-    if (state) {
-        state->input_len = 0;
-        state->input_pos = 0.0f;
+    if (state) { /* silence before the first frame, and the cursor on it */
+        memset(state->input_buf, 0, sizeof(float) * BACK * STUB_MAX_CHANNELS);
+        state->input_len = BACK;
+        state->input_pos = (float)BACK;
     }
     return 0;
 }
