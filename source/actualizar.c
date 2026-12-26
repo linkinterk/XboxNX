@@ -456,19 +456,29 @@ static int instala(const ActVersion *v)
     return r;
 }
 
+bool act_red(void)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    bool ok = true;
+    pthread_mutex_lock(&lock);
+#ifdef __SWITCH__
+    ok = net_sockets();
+#endif
+    if (ok && !A.curl) {
+        ok = A.curl = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+    }
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
 static void *trabajo(void *u)
 {
     (void)u;
     int j = A.job, r;
-#ifdef __SWITCH__
-    if (!net_sockets()) {
+    if (!act_red()) {
         falla("la Switch no dejó usar la red");
         cambia(ACT_ERROR);
         return NULL;
-    }
-#endif
-    if (!A.curl) {
-        A.curl = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
     }
     r = j < 0 ? busca() : instala(&A.v[j]);
     if (r == 0 && j < 0) {

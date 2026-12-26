@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.19
+
+- **Los registros se pueden mandar solos a tu GitHub**, sin sacar archivos de la tarjeta: a un repositorio privado tuyo, con un token limitado que pones en `github_token.txt` (los pasos, en el README). Salen al abrir XboxNX, con lo que dejó la vez anterior aunque se haya cerrado por un error; cuando un juego se detiene; y desde el menú, pestaña Sistema. Solo registros de texto: nunca la EEPROM, las claves, la RAM, los volcados ni las partidas. Sin ese archivo no se manda nada.
+- `vulkan.txt` de la vez anterior queda como `vulkan_anterior.txt`: antes se escribía encima.
+
 ## 0.20.18
 
 - **Pantalla negra con el juego andando** (con Vulkan): una textura que se dibujaba en todos los cuadros se soltaba «por vieja», a los 10 segundos con mucha memoria en uso o al minuto con poca, mientras el chip todavía la leía. En la Switch eso tumba la gráfica, y desde ahí no se dibuja nada más. Pasa en pantallas que no usan superficies aparte, como las de carga y algunos menús. Es la causa más probable de la pantalla negra al entrar a un juego de Conker.

@@ -34,13 +34,14 @@
 #include "hw.h"
 #include "ui.h"
 #include "actualizar.h"
+#include "enviar.h"
 #include "usb/usb.h"
 #include "prof.h"
 #include "workers.h"
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.18"
+#define APP_VER   "0.20.19"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1106,6 +1107,7 @@ static void menu_build(int act)
         if (HIT && act == 2) {
             g_run.state = RUN_CPU_STOP;
             snprintf(g_run.end, sizeof(g_run.end), "Detenido por ti");
+            env_enviar("se detuvo el juego"); /* v0.20.19 */
             menu_close();
             g_ui.run_screen = false;
         }
@@ -1208,6 +1210,18 @@ static void menu_build(int act)
         { /* v0.22.0: el cuadro para repetirlo en la PC, sin el volcado entero */
             int cs = hw_capture_state();
             bool puede = g_run.state == RUN_ACTIVE && cs != 1 && cs != 2;
+            r = menu_add("Enviar los registros a tu GitHub", env_hay() && g_run.state == RUN_ACTIVE, true); /* v0.20.19 */
+            if (HIT && act == 2) {
+                diag_full(&g_run, "se pidió desde el menú");
+                gpu_log_save(NULL);
+                env_enviar("se pidió desde el menú");
+            }
+            {
+                char et[200];
+                env_texto(et, sizeof(et));
+                MENU_VAL(r, "%.90s", !env_hay() ? "falta github_token.txt" : env_estado() == ENV_ENVIANDO ? "enviando..." :
+                         env_estado() == ENV_NADA ? "pulsa A" : et);
+            }
             r = menu_add("Capturar un cuadro (− y L3 al jugar)", puede, true);
             if (HIT && act == 2 && capture_start()) {
                 cs = 1;
@@ -1332,6 +1346,13 @@ int main(int argc, char **argv)
         }
     }
 #endif
+    { /* v0.20.19: el de la sesión anterior, aparte: abrir la gráfica escribe uno nuevo */
+        struct stat sv;
+        if (stat(DIR_APP "vulkan.txt", &sv) == 0) {
+            remove(DIR_APP "vulkan_anterior.txt");
+            rename(DIR_APP "vulkan.txt", DIR_APP "vulkan_anterior.txt");
+        }
+    }
     bool probar = gpu_check_previous(forzar);
     if (probar) {
         g_gpu_log = fopen(GPU_LOG, "w");
@@ -1416,6 +1437,7 @@ int main(int argc, char **argv)
         rename("sdmc:/switch/XboxNX/cierre.txt", "sdmc:/switch/XboxNX/cierre.txt.ant");
     }
     cierre_anterior(); /* después de cierre.txt: si hubo, ese manda */
+    env_init(DIR_APP, APP_VER); /* v0.20.19: con github_token.txt, los registros de la vez anterior a tu GitHub */
     bool dirty = true;
     { /* v0.20.16: ¿hay una versión nueva en GitHub? En otro hilo; sin Internet, nada */
         struct stat sn;
@@ -1455,6 +1477,11 @@ int main(int argc, char **argv)
         static unsigned act_seen; /* v0.20.16: la búsqueda o la descarga avanzó */
         if (act_seen != act_cambios() && (g_ui.screen == UI_LIBRARY || g_ui.screen == UI_VERSIONS)) {
             act_seen = act_cambios();
+            dirty = true;
+        }
+        static unsigned env_seen; /* v0.20.19 */
+        if (env_seen != env_cambios() && g_ui.screen == UI_LIBRARY) {
+            env_seen = env_cambios();
             dirty = true;
         }
 
@@ -1625,7 +1652,8 @@ int main(int argc, char **argv)
                     g_ui.run_screen = false;
                     if (g_run.state == RUN_ACTIVE && diag_on()) {
                         diag_full(&g_run, "se salió de la pantalla del juego");
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Informe listo: switch/XboxNX/diagnostico.txt · X: volver");
+                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Informe listo: switch/XboxNX/diagnostico.txt%s · X: volver",
+                                 env_enviar("L3 y R3: se salió de la pantalla del juego") ? " (y va a tu GitHub)" : "");
                     }
                     if (g_game.other && g_run.state == RUN_ACTIVE) {
                         /* v0.20.7: un actualizador que parece pegado: en qué está */
@@ -1760,6 +1788,7 @@ int main(int argc, char **argv)
                     /* v0.20.5: paró solo: el motivo a la vista, y en parada.txt */
                     parada();
                     diag_full(&g_run, g_run.end);
+                    env_enviar("el programa se detuvo solo"); /* v0.20.19 */
                     g_ui.run_screen = false;
                     snprintf(g_ui.toast, sizeof(g_ui.toast), "El programa se detuvo: el motivo quedó en switch/XboxNX (parada...txt)");
                 }
@@ -1779,6 +1808,7 @@ int main(int argc, char **argv)
                 if (k & HidNpadButton_B) {
                     g_run.state = RUN_CPU_STOP;
                     snprintf(g_run.end, sizeof(g_run.end), "Detenido por ti");
+                    env_enviar("se detuvo el juego"); /* v0.20.19 */
                 }
             } else if (k & HidNpadButton_A) {
                 start_run();
@@ -1904,6 +1934,7 @@ int main(int argc, char **argv)
     crash_step("terminar el hilo del push buffer");
     hw_pfifo_exit(); /* v0.18.81: que no toque la RAM del Xbox ni la GPU, y que termine (si no: error al salir) */
     crash_step("parar el actualizador");
+    env_exit();
     act_exit();
     crash_step("parar la red");
     net_exit();

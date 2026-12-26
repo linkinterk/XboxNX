@@ -11,6 +11,7 @@
 #include "../source/ui.h"
 #include "../source/hw.h"
 #include "../source/actualizar.h"
+#include "../source/enviar.h"
 #include <unistd.h>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -128,6 +129,16 @@ int main(int argc, char **argv)
     ui_draw(&s);
     save(argv[3], "2_biblioteca");
 
+    if (getenv("REGISTROS")) { /* v0.20.19: una carpeta con github_token.txt */
+        env_init(getenv("REGISTROS"), "0.20.19");
+        while (env_estado() == ENV_ENVIANDO) usleep(20000);
+        ui_draw(&s);
+        save(argv[3], "2b_biblioteca_registros");
+        snprintf(s.last_crash, sizeof(s.last_crash), "tipo 0x101 (acceso a memoria inválido) · pc +0x123456 · parte GPU");
+        ui_draw(&s);
+        save(argv[3], "2c_biblioteca_cierre");
+        s.last_crash[0] = 0;
+    }
     s.ncards = 0;
     ui_draw(&s);
     save(argv[3], "3_vacia");

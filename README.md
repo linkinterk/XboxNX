@@ -65,7 +65,7 @@ En la biblioteca: **R** idioma, **L** región, **ZR** formato 4:3 o 16:9, **X** 
 - **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
 - **Red:** apagada, System Link o Insignia, y cómo va la conexión.
-- **Sistema:** idioma, región, EEPROM, versión.
+- **Sistema:** idioma, región, EEPROM, versión, enviar los registros a tu GitHub.
 
 ## Red
 
@@ -111,11 +111,30 @@ Todo queda en `sd:/switch/XboxNX/`:
 | `red.txt` | qué pasó con la red |
 | `cierre.txt`, `caja_negra.txt` | qué hacía si se cerró |
 | `salida.txt` | al salir con +: si la memoria quedó limpia para volver al menú homebrew |
-| `vulkan.txt` | lo que dijo la gráfica: si se cayó, por qué, y cuánta memoria usa |
+| `vulkan.txt`, `vulkan_anterior.txt` | lo que dijo la gráfica, ahora y la vez anterior: si se cayó, por qué, y cuánta memoria usa |
+| `github_token.txt` | lo pones tú: para mandar los registros solos (abajo) |
+| `por_enviar.txt`, `enviados.txt` | lo que falta mandar, y qué se mandó ya |
 | `diagnostico.txt` | con cualquier juego menos Halo 2: qué pide que falte, y en qué estaba si se detiene o no muestra imagen |
 
 Para probar sin alguna parte, crea un archivo vacío con ese nombre: `jit_simple.txt`,
 `sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`.
+
+### Mandar los registros solos a tu GitHub
+
+Opcional. Sin `github_token.txt` no se manda nada a ningún lado.
+
+1. Crea un repositorio **privado** llamado `XboxNX-registros`: [página ya llenada](https://github.com/new?name=XboxNX-registros&visibility=private).
+2. Crea un token limitado: [página ya llenada](https://github.com/settings/personal-access-tokens/new?name=XboxNX&description=Registros+de+XboxNX&contents=write&expires_in=365). En *Repository access*, elige *Only select repositories* y marca solo `XboxNX-registros`. El permiso es *Contents: Read and write*.
+3. Guárdalo solo, en una línea, en `sd:/switch/XboxNX/github_token.txt`.
+
+XboxNX manda lo que haya cambiado al abrirse (lo que dejó la vez anterior, también si se
+cerró por un error), cuando un juego se detiene, y al pedirlo en el menú, pestaña
+**Sistema**. Si no hay red, sale la próxima vez.
+
+Van solo los registros de texto de la tabla de arriba. **Nunca** la EEPROM, las claves, la
+cuenta, los volcados, la RAM, las partidas ni la ISO; en `red.txt` se tapa la mitad de cada
+dirección IP. Si el repositorio es público no se manda nada, y los tokens clásicos
+(`ghp_...`), que abren toda la cuenta, no se aceptan. No le pases el token a nadie.
 
 ## Si algo falla
 

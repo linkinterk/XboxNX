@@ -26,6 +26,7 @@ bool act_buscar(void);          /* en otro hilo; false: ya hay algo en marcha */
 bool act_instalar(int i);       /* baja la versión i, la comprueba y la pone */
 void act_parar(void);           /* corta lo que haya en marcha y espera al hilo */
 void act_exit(void);
+bool act_red(void);             /* deja listas la red y libcurl (también para enviar.c); desde cualquier hilo */
 ActEstado act_estado(void);
 int act_cuantas(void);          /* con ACT_BUSCANDO o ACT_NADA: 0 */
 const ActVersion *act_version(int i);

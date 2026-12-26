@@ -7,6 +7,7 @@
 #include "net.h"
 #include "ui.h"
 #include "actualizar.h"
+#include "enviar.h"
 #include "crash.h"
 
 #include <stdio.h>
@@ -2150,10 +2151,18 @@ void ui_draw(const UiState *s)
     case UI_LOADING: draw_loading(s); break;
     case UI_LIBRARY:
         draw_library(s);
-        if (s->last_crash[0]) {
-            gfx_rrect(20, BOTBAR_Y - 64, UI_W - 40, 56, 12, C_SURF_HI);
-            gfx_text_fit(36, BOTBAR_Y - 58, 15, UI_W - 72, C_GREEN, "La vez anterior XboxNX se cerró (sd:/switch/XboxNX/cierre.txt):");
-            gfx_text_fit(36, BOTBAR_Y - 36, 15, UI_W - 72, C_ON, s->last_crash);
+        {
+            char e[200]; /* v0.20.19: el envío de registros */
+            uint32_t ec = env_estado() == ENV_ERROR ? C_WARN : env_estado() == ENV_LISTO ? C_GREEN : C_ON_VAR;
+            env_texto(e, sizeof(e));
+            if (s->last_crash[0]) {
+                gfx_rrect(20, BOTBAR_Y - 64, UI_W - 40, 56, 12, C_SURF_HI);
+                gfx_text_fit(36, BOTBAR_Y - 58, 15, 400, C_GREEN, "La vez anterior XboxNX se cerró (cierre.txt.ant):");
+                gfx_text_fit(460, BOTBAR_Y - 58, 15, UI_W - 496, ec, e);
+                gfx_text_fit(36, BOTBAR_Y - 36, 15, UI_W - 72, C_ON, s->last_crash);
+            } else if (e[0]) {
+                gfx_text_fit(40, BOTBAR_Y - 42, 17, UI_W - 80, ec, e);
+            }
         }
         break;
     case UI_DETAIL: draw_detail(s); break;
