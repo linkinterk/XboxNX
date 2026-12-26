@@ -162,6 +162,10 @@ typedef struct KThread {
     unsigned napc;
     bool in_apc;
     uint32_t apc_ret_eip, apc_ret_esp; /* a dónde vuelve la espera tras los APC */
+    /* v0.20.35, para que ningún hilo se quede sin turno (kps.c) */
+    uint64_t listo_ns;         /* desde cuándo está listo sin correr (0: no lo está) */
+    uint64_t hambre_ns;        /* hasta cuándo se le da el tiempo que otro pasa esperando */
+    uint32_t impulso;          /* instrucciones que le quedan yendo antes que los demás */
 } KThread;
 
 typedef struct KTimerRec {
@@ -257,6 +261,8 @@ typedef struct Kernel {
     uint64_t carga_real, carga_juego; /* la última vez que se miró: el de verdad y el del juego */
     uint64_t carga_ns;           /* lo que se le sumó en total */
     unsigned cedidos;            /* cuántas veces */
+    int cede_a;                  /* v0.20.35: para este, que llevaba mucho sin correr (índice + 1; 0: para cualquiera) */
+    unsigned hambrientos, impulsos; /* turnos dados así */
 } Kernel;
 
 bool kernel_init(Kernel *k, Vm *vm);

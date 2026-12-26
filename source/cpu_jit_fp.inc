@@ -20,7 +20,6 @@
 
 enum { W14 = 14, W15 = 15 };
 
-static void ldrs_r(Em *e, int vt, int rn, int rm) { E(e, 0xBC606800u | (uint32_t)rm << 16 | (uint32_t)rn << 5 | (uint32_t)vt); }
 static void strs_r(Em *e, int vt, int rn, int rm) { E(e, 0xBC206800u | (uint32_t)rm << 16 | (uint32_t)rn << 5 | (uint32_t)vt); }
 static void ldrq_r(Em *e, int vt, int rn, int rm) { E(e, 0x3CE06800u | (uint32_t)rm << 16 | (uint32_t)rn << 5 | (uint32_t)vt); }
 static void strq_r(Em *e, int vt, int rn, int rm) { E(e, 0x3CA06800u | (uint32_t)rm << 16 | (uint32_t)rn << 5 | (uint32_t)vt); }
@@ -2104,8 +2103,17 @@ static bool emit_sse2(Em *e, const Block *b, unsigned i, const Vm *vm)
     Slow s = {{0}, 0};
     switch (op) {
     case 0x2A: /* cvtsi2ss xmm, r/m32 */
-        if (!ss) {
-            return false;
+        if (!ss) { /* v0.20.35: cvtpi2ps xmm, mm/m64 (los videos: de YUV a RGB) */
+            int n = 1;
+            if (in->is_reg) {
+                n = mm_reg(e, 1, in->rm);
+            } else {
+                mem_at(e, in, 8, false, &s);
+                acc1(e); ldrd_r(e, 1, W10, W11);
+            }
+            E(e, 0x0E21D800u | (uint32_t)n << 5 | 2u); /* scvtf v2.2s, vn.2s */
+            strd(e, 2, XC, XO + xo);                    /* los dos de arriba quedan */
+            break;
         }
         if (in->is_reg) {
             ldrw(e, W12, XC, ROFF(in->rm));
@@ -2117,6 +2125,109 @@ static bool emit_sse2(Em *e, const Block *b, unsigned i, const Vm *vm)
         xmm_base(e);
         strs_i(e, 0, XC, XO + xo);
         break;
+    case 0x2C: case 0x2D: { /* v0.20.35: cvt(t)ps2pi mm, xmm/m64; cvtss2si r32, xmm/m32 */
+        if (ss && op == 0x2C) {
+            return false; /* la hace emit_sse */
+        }
+        if (op == 0x2D) { /* con otro redondeo que al más cercano (mxcsr), la de C */
+            ldrw(e, W12, XC, OFF(mxcsr));
+            E(e, 0x530D3800u | (uint32_t)W12 << 5 | (uint32_t)W12); /* ubfx w12, w12, #13, #2 */
+            slow_add(e, &s, fwd_cb(e, J_CBNZ, W12));
+        }
+        if (ss) {
+            if (in->is_reg) {
+                ldrs_i(e, 0, XC, XO + 16u * in->rm);
+            } else {
+                mem_at(e, in, 4, false, &s);
+                acc1(e); ldrs_r(e, 0, W10, W11);
+            }
+            fcmps(e, 0, 0);
+            slow_bcond(e, &s, COND_VS);
+            E(e, 0x9E200000u | (uint32_t)W12); /* fcvtns x12, s0 */
+            E(e, 0xEB2CC19Fu);                 /* cmp x12, w12, sxtw */
+            slow_bcond(e, &s, COND_NE);
+            strw(e, W12, XC, ROFF(x));
+            break;
+        }
+        int n = 1, d = mm_dst(e, x);
+        if (in->is_reg) {
+            n = xreg(e, 1, in->rm, false);
+        } else {
+            mem_at(e, in, 8, false, &s);
+            acc1(e); ldrd_r(e, 1, W10, W11);
+        }
+        /* fuera de rango (o NaN) da 0x80000000: fcvt satura arriba y da 0 con NaN */
+        E(e, 0x0F0265E0u | 3u);                                     /* movi v3.2s, #0x4F, lsl #24 (2^31) */
+        E(e, 0x0F046400u | 4u);                                     /* movi v4.2s, #0x80, lsl #24 */
+        E(e, 0x2EA0E400u | (uint32_t)n << 16 | 3u << 5 | 3u);       /* fcmgt v3.2s, v3.2s, vn.2s */
+        E(e, (op == 0x2C ? 0x0EA1B800u : 0x0E21A800u) | (uint32_t)n << 5 | (uint32_t)d); /* fcvtzs / fcvtns vd.2s, vn.2s */
+        E(e, 0x2EE01C00u | 3u << 16 | 4u << 5 | (uint32_t)d);       /* bif vd.8b, v4.8b, v3.8b */
+        mm_put(e, x);
+        break;
+    }
+    case 0xAE: /* v0.20.35: ldmxcsr / stmxcsr m32 (a entero en SSE, con su redondeo) */
+        if (ss || in->is_reg || (x != 2 && x != 3)) {
+            return false;
+        }
+        mem_at(e, in, 4, x == 3, &s);
+        if (x == 2) {
+            acc1(e); ldrw_r(e, W12, W10, W11);
+            strw(e, W12, XC, OFF(mxcsr));
+        } else {
+            ldrw(e, W12, XC, OFF(mxcsr));
+            acc1(e); strw_r(e, W12, W10, W11);
+        }
+        break;
+    case 0xC4: { /* v0.20.35: pinsrw mm, r32/m16, imm */
+        if (ss) {
+            return false;
+        }
+        int w = W12;
+        if (in->is_reg) {
+            w = k_rmap[in->rm & 7u];
+        } else {
+            mem_at(e, in, 2, false, &s);
+            acc1(e); ldrh_r(e, W12, W10, W11);
+        }
+        int d = mm_reg(e, 0, x);
+        E(e, 0x4E001C00u | ((in->imm & 3u) << 2 | 2u) << 16 | (uint32_t)w << 5 | (uint32_t)d); /* ins vd.h[i], w */
+        mm_put(e, x);
+        break;
+    }
+    case 0xC5: /* pextrw r32, mm, imm */
+        if (ss || !in->is_reg) {
+            return false;
+        }
+        E(e, 0x0E003C00u | ((in->imm & 3u) << 2 | 2u) << 16 | (uint32_t)mm_reg(e, 0, in->rm) << 5 | (uint32_t)W12); /* umov */
+        strw(e, W12, XC, ROFF(x));
+        return true;
+    case 0xD7: /* pmovmskb r32, mm */
+        if (ss || !in->is_reg) {
+            return false;
+        }
+        E(e, 0x9E660000u | (uint32_t)mm_reg(e, 0, in->rm) << 5 | (uint32_t)W12); /* fmov x12, dn */
+        E(e, 0x9201C18Cu);                         /* and x12, x12, #0x8080808080808080 */
+        movx(e, W13, 0x0002040810204081ull);
+        E(e, 0x9B0D7D8Cu);                         /* mul x12, x12, x13 */
+        E(e, 0xD378FD8Cu);                         /* lsr x12, x12, #56 */
+        strw(e, W12, XC, ROFF(x));
+        return true;
+    case 0xF6: { /* psadbw mm, mm/m64 */
+        if (ss) {
+            return false;
+        }
+        int n = 1;
+        if (in->is_reg) {
+            n = mm_reg(e, 1, in->rm);
+        } else {
+            mem_at(e, in, 8, false, &s);
+            acc1(e); ldrd_r(e, 1, W10, W11);
+        }
+        E(e, 0x2E207000u | (uint32_t)n << 16 | (uint32_t)mm_reg(e, 0, x) << 5 | 2u); /* uabdl v2.8h, vd.8b, vn.8b */
+        E(e, 0x4E71B800u | 2u << 5 | (uint32_t)mm_dst(e, x));                       /* addv hd, v2.8h */
+        mm_put(e, x);
+        break;
+    }
     case 0x50: { /* movmskps r32, xmm */
         if (ss || !in->is_reg) {
             return false;
@@ -2341,6 +2452,7 @@ static bool emit_extra(Em *e, const Block *b, unsigned i, const Vm *vm)
         movw(e, W12, 0xFF);
         strb(e, W12, XC, OFF(fp.empty));
         strb(e, XZR, XC, OFF(fp.mmx));
+        e->mm1 = false;
         return true;
     }
     if (f == x_setcc && !in->is_reg) {

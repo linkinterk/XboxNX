@@ -511,7 +511,9 @@ RunState runner_slice(Runner *r, uint64_t max)
         r->quantum_left = done >= r->quantum_left ? 0 : r->quantum_left - done;
         k->now_ns += done * (k->ns_per_instr ? k->ns_per_instr : 1);
         if (k->cur >= 0 && !k->in_dpc) {
-            k->threads[k->cur].instructions += done;
+            KThread *t = &k->threads[k->cur];
+            t->instructions += done;
+            t->impulso = done < t->impulso ? t->impulso - (uint32_t)done : 0; /* v0.20.35 */
         }
         kps_carga_reloj(k, prof_now_ns); /* v0.20.27 */
         /* v0.18.70: el hilo del sonido sigue al tiempo del juego en cada
@@ -541,6 +543,20 @@ RunState runner_slice(Runner *r, uint64_t max)
                  * veces, el tiempo salta al siguiente evento (vblank, USB,
                  * temporizador) y se reparte el turno */
                 r->cpu.idle = false;
+                { /* v0.20.35: dónde, los que más (para resumen.txt) */
+                    unsigned j = 0, lo = 0;
+                    while (j < 8 && r->spin_who[j] != r->cpu.eip) {
+                        lo = r->spin_cnt[j] < r->spin_cnt[lo] ? j : lo;
+                        j++;
+                    }
+                    if (j == 8) {
+                        j = lo;
+                        r->spin_who[j] = r->cpu.eip;
+                        r->spin_cnt[j] = 0;
+                    }
+                    r->spin_cnt[j]++;
+                    r->spin_th[j] = (uint8_t)(k->cur + 1);
+                }
                 kps_idle_skip(k, r->cpu.idle_own);
                 r->cpu.idle_own = false;
                 r->quantum_left = 0;

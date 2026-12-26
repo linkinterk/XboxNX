@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.35
+
+- **Unreal Championship 2: la partida no empezaba nunca.** La pantalla de carga es un video, y el juego lo hace en un hilo con más prioridad que el que carga la partida. Entre un cuadro y otro ese video solo da vueltas esperando; XboxNX se saltaba esa espera, y el hilo que carga, siempre listo, no recibía ni un turno. Ahora, si un hilo lleva mucho sin correr, se le da el tiempo que otro pasa esperando; y si el otro no espera nunca, un rato por delante de todos. Con el juego dibujando de verdad se le da mucho menos, para no quitar cuadros.
+- **Los videos, mucho más livianos.** El 80 % del tiempo de ese video se iba en pasar los colores de YUV a RGB, con instrucciones (MMX y SSE mezcladas) que XboxNX todavía hacía una por una, sin traducir. Ahora están traducidas todas las que usa: `cvtpi2ps`, `cvtps2pi`, `pshufw`, los desplazamientos con cuenta en un registro y otras; y los registros MMX quedan en registros de la Switch en vez de ir y venir de la memoria. En las pruebas, ese bucle va unas seis veces más rápido. Sirve a cualquier juego con videos o con MMX.
+- `resumen.txt` dice qué hilo del juego usa el tiempo y dónde da vueltas esperando.
+
 ## 0.20.34
 
 - La guía de Insignia dice dónde y cómo poner sus DNS (`46.101.64.175` y `1.1.1.1`) en el menú de Xbox, qué versión del menú hace falta, y qué hacer si el proveedor de Internet no deja usarlos. En la Switch no hay que ponerlos: los pone XboxNX.

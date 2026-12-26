@@ -48,7 +48,9 @@ def mem_floats():
     m += b"".join(struct.pack("<d", nice()) for _ in range(12))  # 0x80-0xDF: doubles
     m += bytes(rnd.getrandbits(8) for _ in range(16))  # 0xE0-0xEF
     cw = rnd.choice([0x027F, 0x067F, 0x0A7F, 0x0E7F, 0x027F, 0x007F])
-    m += struct.pack("<H", cw) + bytes(14)             # 0xF0: palabra de control
+    m += struct.pack("<H", cw) + bytes(2)              # 0xF0: palabra de control
+    m += struct.pack("<I", rnd.choice([0x1F80, 0x3F80, 0x5F80, 0x7F80]))  # 0xF4: mxcsr
+    m += struct.pack("<I", 0x1F80) + bytes(4)          # 0xF8: el de siempre
     return m
 
 # esi = MEM (floats), edi = MEM+0x80 (doubles), ebx = MEM+0x40 (destino), ebp = MEM+0xF0 (cw)
@@ -132,6 +134,70 @@ def gen_mmx():
     return pre + body + post, "mmx"
 
 
+MMX3 = [0xFC, 0xFD, 0xFE, 0xF8, 0xF9, 0xFA, 0xEC, 0xED, 0xE8, 0xE9, 0xDC, 0xDD, 0xD8, 0xD9, 0x74, 0x75, 0x76,
+        0x64, 0x65, 0x66, 0xD5, 0xE5, 0xE4, 0xDB, 0xDF, 0xEB, 0xEF, 0x60, 0x61, 0x62, 0x68, 0x69, 0x6A, 0x63, 0x67,
+        0x6B, 0xDA, 0xDE, 0xEA, 0xEE, 0xE0, 0xE3, 0xF5, 0xF6, 0xD1, 0xD2, 0xD3, 0xE1, 0xE2, 0xF1, 0xF2, 0xF3]
+
+
+def video_op():
+    """v0.20.35: una de las que usan los videos (MMX, SSE y conversiones), con cualquier registro o [esi + d]"""
+    a, b = rnd.randrange(8), rnd.randrange(8)
+    mem = rnd.random() < 0.25
+    d = 4 * rnd.randrange(0, 60)
+    rm = bytes([0x46 | a << 3, d if d < 0x80 else 0x7C]) if mem else bytes([0xC0 | a << 3 | b])
+    im = bytes([rnd.randrange(256)])
+    k = rnd.randrange(20)
+    if k < 6:
+        return bytes([0x0F, rnd.choice(MMX3)]) + rm
+    if k == 6:
+        sh = rnd.choice([0x71, 0x72, 0x73])
+        return bytes([0x0F, sh, 0xC0 | rnd.choice([2, 6] if sh == 0x73 else [2, 4, 6]) << 3 | a,
+                      rnd.choice([0, 1, 8, 15, 16, 31, 32, 63, 64, rnd.randrange(70)])])
+    if k == 7:
+        return b"\x0f\x70" + rm + rnd.choice([im, b"\x50", b"\xfa", b"\x00", b"\x55", b"\xff", b"\xee", b"\x1b"])
+    if k == 8:
+        return b"\x0f\x2a" + rm  # cvtpi2ps
+    if k in (9, 10):
+        return bytes([0x0F, rnd.choice([0x2C, 0x2D, 0x2D])]) + rm  # cvt(t)ps2pi
+    if k == 11:
+        return b"\xf3" + bytes([0x0F, rnd.choice([0x2C, 0x2D])]) + bytes([0xC0 | rnd.choice([0, 1, 2]) << 3 | b])
+    if k == 12:
+        return rnd.choice([b"\x0f\xc5" + bytes([0xC0 | rnd.choice([0, 1, 2]) << 3 | b]) + im,  # pextrw
+                           b"\x0f\xd7" + bytes([0xC0 | rnd.choice([0, 1, 2]) << 3 | b]),        # pmovmskb
+                           b"\x0f\xc4" + bytes([0xC0 | a << 3 | rnd.randrange(3)]) + im,         # pinsrw
+                           b"\x0f\xc4" + bytes([0x46 | a << 3, d & 0x7E]) + im])
+    if k == 13:
+        return rnd.choice([b"\x0f\x6e" + bytes([0xC0 | a << 3 | rnd.randrange(3)]),
+                           b"\x0f\x7e" + bytes([0xC0 | a << 3 | rnd.randrange(3)]),
+                           b"\x0f\x6e" + bytes([0x46 | a << 3, d & 0x7C]),
+                           b"\x0f\x7e" + bytes([0x43 | a << 3, d & 0x3C])])
+    if k == 14:
+        return rnd.choice([b"\x0f\x6f" + rm, b"\x0f\x7f" + bytes([0xC0 | a << 3 | b]),
+                           bytes([0x0F, rnd.choice([0x7F, 0xE7]), 0x43 | a << 3, d & 0x3C])])
+    if k == 15:
+        return b"\x0f\xc6" + bytes([0xC0 | a << 3 | b]) + rnd.choice([im, b"\x50", b"\x44", b"\x2e"])
+    if k == 16:
+        return bytes([0x0F, rnd.choice([0x58, 0x59, 0x5C, 0x28, 0x14, 0x57])]) + bytes([0xC0 | a << 3 | b])
+    if k == 17:
+        return b"\x0f\x10" + bytes([0x46 | a << 3, d & 0x70])
+    if k == 18 and rnd.random() < 0.2:
+        # ldmxcsr [ebp + 4] (otro redondeo), una conversión y el de siempre
+        return b"\x0f\xae\x55\x04" + rnd.choice([b"\x0f\x2d", b"\x0f\x2c", b"\xf3\x0f\x2d"]) + \
+            bytes([0xC0 | (a % 3) << 3 | b]) + b"\x0f\xae\x55\x08"
+    return rnd.choice([b"\x0f\x6f", b"\x0f\x6f", b"\x0f\x2d"]) + rm
+
+
+def gen_video():
+    body = b""
+    for _ in range(rnd.randrange(3, 36)):
+        body += video_op()
+        if len(body) > 160:
+            break
+    post = b"".join(bytes([0x0F, 0x7F, 0x43 | k << 3, 8 * k]) for k in range(8))  # movq [ebx + 8k], mmk
+    post += b"".join(bytes([0x0F, 0x11, 0x47 | k << 3, 16 * k]) for k in range(6))  # movups [edi + 16k], xmmk
+    return body + post + b"\x0f\x77", "video"
+
+
 def run_unicorn(code, regs, flags, mem):
     mu = Uc(UC_ARCH_X86, UC_MODE_32)
     mu.mem_map(0, 0x4000)
@@ -155,7 +221,7 @@ def main():
     proc = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     fails, missing, by = 0, set(), {}
     for _ in range(cases):
-        code, name = rnd.choice([gen_sse, gen_sse, gen_x87, gen_x87, gen_mmx])()
+        code, name = rnd.choice([gen_sse, gen_sse, gen_x87, gen_x87, gen_mmx, gen_video])()
         regs = [rnd.getrandbits(32) for _ in range(8)]
         regs[1] = rnd.choice([0, 1, 3, 7, 15, 16, 31, 33, 63, 64, rnd.getrandbits(32)])
         regs[3], regs[4], regs[5], regs[6], regs[7] = MEM + 0x40, STACK, MEM + 0xF0, MEM, MEM + 0x80

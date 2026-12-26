@@ -353,6 +353,7 @@ static bool deadline_of(Kernel *k, uint32_t ptr, uint64_t *out)
     return true;
 }
 
+static bool ceder_al_hambriento(Kernel *k);
 static uint64_t wait_begin(KCall *c, const uint32_t *objs, unsigned n, bool all, uint32_t timeout_ptr, uint32_t cs,
                            const char *what)
 {
@@ -372,6 +373,7 @@ static uint64_t wait_begin(KCall *c, const uint32_t *objs, unsigned n, bool all,
     if (has && dl <= k->now_ns) {
         if (!n && !cs) {
             c->resched = true; /* esperar 0: ceder */
+            ceder_al_hambriento(k);
             return ST_SUCCESS;
         }
         /* v0.18.94: mirar un objeto sin esperar (plazo 0) y no estaba: que
@@ -381,6 +383,7 @@ static uint64_t wait_begin(KCall *c, const uint32_t *objs, unsigned n, bool all,
         k->waits_zero++;
         if (t && !k->in_dpc && !k->in_isr) {
             c->resched = true;
+            ceder_al_hambriento(k);
         }
         return ST_TIMEOUT;
     }
@@ -396,6 +399,7 @@ static uint64_t wait_begin(KCall *c, const uint32_t *objs, unsigned n, bool all,
     t->deadline_ns = dl;
     t->wait_cs = cs;
     t->wait_what = what;
+    t->impulso = 0;
     t->state = KT_WAITING;
     c->block = true;
     return 0;
@@ -714,6 +718,56 @@ void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
     k->carga_juego = k->now_ns;
 }
 
+/* v0.20.35: que ningún hilo se quede sin turno. En Unreal Championship 2 el
+ * video de la pantalla de carga va en un hilo de más prioridad que el que carga
+ * la partida. Entre cuadro y cuadro da vueltas esperando al vblank, y ese tiempo
+ * se saltaba: el que cargaba, siempre listo, no corría nunca y la partida no
+ * empezaba. El turno que da el planificador a los de menos prioridad tampoco le
+ * llegaba: cada interrupción (el USB, cada ms) empezaba la cuenta otra vez.
+ * Ahora, a uno que lleva HAMBRE_NS listo sin correr:
+ * - se le da lo que el otro pasa esperando, en vez de saltarlo;
+ * - y si el otro no espera nunca, un rato por delante de todos (impulso).
+ * Con el juego dibujando de verdad (muchos dibujos por cuadro), mucho menos (un
+ * turno cada 300 ms), para no quitarle cuadros. */
+#define HAMBRE_NS 50000000u
+#define HAMBRE_JUGANDO_NS 300000000u
+#define HAMBRE_DURA_NS 500000000u
+#define IMPULSO 10000000u
+#define JUGANDO_DIBUJOS 60u
+static bool jugando(const Kernel *k)
+{
+    return !cargando(k) && hw_stats()->last.draws >= JUGANDO_DIBUJOS;
+}
+
+/* El hilo actual solo espera: el turno, para el de más prioridad de los que
+ * llevan mucho listos sin correr (false: ninguno). */
+static bool ceder_al_hambriento(Kernel *k)
+{
+    if (k->cur < 0 || k->in_dpc || k->in_isr || rd8(k, K_KPCR_VA + PCR_IRQL) >= 2) {
+        return false;
+    }
+    /* él mismo no hace nada: que no le quite el turno a nadie por hambre */
+    k->threads[k->cur].hambre_ns = 0;
+    k->threads[k->cur].impulso = 0;
+    int h = -1;
+    bool jug = jugando(k);
+    uint64_t umbral = jug ? HAMBRE_JUGANDO_NS : HAMBRE_NS;
+    for (int i = 0; i < K_MAX_THREADS; i++) {
+        const KThread *t = &k->threads[i];
+        if (t->state == KT_READY && !t->suspend && !t->system && i != k->cur &&
+            ((!jug && t->hambre_ns > k->now_ns) || (t->listo_ns && k->now_ns - t->listo_ns > umbral)) &&
+            (h < 0 || t->priority > k->threads[h].priority)) {
+            h = i;
+        }
+    }
+    if (h < 0) {
+        return false;
+    }
+    k->cede = true;
+    k->cede_a = h + 1;
+    return true;
+}
+
 static bool otro_listo(const Kernel *k)
 {
     for (int i = 0; i < K_MAX_THREADS; i++) {
@@ -743,6 +797,10 @@ void kps_idle_skip(Kernel *k, bool own)
         return;
     }
     int prio = k->cur >= 0 ? k->threads[k->cur].priority : -1000;
+    if (k->cur >= 0) { /* v0.20.35: solo espera: sin turnos de más */
+        k->threads[k->cur].hambre_ns = 0;
+        k->threads[k->cur].impulso = 0;
+    }
     for (int i = 0; i < K_MAX_THREADS; i++) {
         const KThread *t = &k->threads[i];
         if (i != k->cur && t->state == KT_READY && !t->suspend && t->priority >= prio) {
@@ -752,6 +810,9 @@ void kps_idle_skip(Kernel *k, bool own)
     /* los de menos prioridad no correrían mientras este espera (en el Xbox
      * tampoco); su turno de vez en cuando lo da el planificador igual */
     uint64_t next, before = k->now_ns;
+    if (ceder_al_hambriento(k)) {
+        return; /* v0.20.35: salvo que lleven mucho sin correr */
+    }
     if (kio_async_pending()) {
         return; /* v0.18.71: esperando a la SD, el tiempo no salta */
     }
@@ -963,6 +1024,9 @@ static uint64_t KeSynchronizeExecution(KCall *c)
 
 /* ------------------------------------------------------- planificador */
 
+/* v0.20.35: la prioridad con que compite (el de los ISR, siempre antes) */
+static int yendo(const KThread *t) { return t->impulso && !t->system ? 1000 + t->priority : t->priority; }
+
 bool kps_schedule(Kernel *k, Cpu *c, bool preempt)
 {
     if (k->in_dpc) {
@@ -1011,6 +1075,10 @@ bool kps_schedule(Kernel *k, Cpu *c, bool preempt)
         kps_update_tick(k);
         irq_dispatch(k, c);
         if (k->ndpc && !k->in_isr) {
+            if (k->cede_a) { /* v0.20.35: puede ser lo que el otro esperaba */
+                k->cede = false;
+                k->cede_a = 0;
+            }
             dpc_start(k, c);
             return true;
         }
@@ -1018,24 +1086,56 @@ bool kps_schedule(Kernel *k, Cpu *c, bool preempt)
          * cuantos, el siguiente sin mirar prioridad (que nadie se quede sin CPU). */
         bool rr = preempt && !k->in_isr && (++k->quantum_count % (cargando(k) ? 2 : 8)) == 0;
         k->turno_corto = false;
+        int pick = -1;
         if (k->cede && !k->in_isr) { /* v0.20.26 */
             rr = true;
-            k->turno_corto = !cargando(k);
+            int a = k->cede_a - 1; /* v0.20.35 */
+            if (a >= 0 && k->threads[a].state == KT_READY && !k->threads[a].suspend) {
+                pick = a;
+                k->threads[a].hambre_ns = k->now_ns + HAMBRE_DURA_NS;
+                k->hambrientos++;
+            } else {
+                k->turno_corto = !cargando(k);
+            }
         }
         k->cede = false;
-        int pick = -1;
-        for (int n = 1; n <= K_MAX_THREADS; n++) {
+        k->cede_a = 0;
+        bool dado = pick >= 0;
+        for (int n = 1; n <= K_MAX_THREADS && !dado; n++) {
             int i = ((prev < 0 ? 0 : prev) + n) % K_MAX_THREADS;
             KThread *x = &k->threads[i];
             if (x->state != KT_READY || x->suspend) {
                 continue;
             }
-            if (pick < 0 || (!rr && x->priority > k->threads[pick].priority)) {
+            if (pick < 0 || (!rr && yendo(x) > yendo(&k->threads[pick]))) {
                 pick = i;
                 if (rr) {
                     break;
                 }
             }
+        }
+        if (pick >= 0 && !k->in_isr) {
+            /* v0.20.35: quién espera turno y desde cuándo; y al que lleva
+             * demasiado, un rato por delante de los demás */
+            uint64_t umbral = 0;
+            for (int i = 0; i < K_MAX_THREADS; i++) {
+                KThread *x = &k->threads[i];
+                if (i == pick || x->state != KT_READY || x->suspend || x->system) {
+                    continue;
+                }
+                if (!x->listo_ns) {
+                    x->listo_ns = k->now_ns ? k->now_ns : 1;
+                    continue;
+                }
+                if (!umbral) {
+                    umbral = jugando(k) ? HAMBRE_JUGANDO_NS : HAMBRE_NS;
+                }
+                if (!x->impulso && k->now_ns - x->listo_ns > umbral && x->priority < k->threads[pick].priority) {
+                    x->impulso = umbral == HAMBRE_NS ? IMPULSO : IMPULSO / 2;
+                    k->impulsos++;
+                }
+            }
+            k->threads[pick].listo_ns = 0;
         }
         if (pick >= 0) {
             if (pick != prev) {
@@ -1468,6 +1568,7 @@ static uint64_t KeDelayExecutionThread(KCall *c)
 static uint64_t NtYieldExecution(KCall *c)
 {
     c->resched = true;
+    ceder_al_hambriento(c->k);
     return ST_SUCCESS;
 }
 

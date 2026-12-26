@@ -175,6 +175,8 @@ def piece():
         return abs_mem()
     if rnd.random() < 0.1:
         return comiss_jcc()
+    if rnd.random() < 0.15:  # v0.20.35: MMX, SSE y conversiones mezcladas, sin emms
+        return b"".join(fp_diff.video_op() for _ in range(rnd.randrange(2, 16)))
     if rnd.random() < 0.3:
         code, _ = rnd.choice([fp_diff.gen_sse, fp_diff.gen_x87, fp_diff.gen_mmx, fp_diff.gen_mmx])()
         return code

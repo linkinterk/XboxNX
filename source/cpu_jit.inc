@@ -163,7 +163,7 @@ typedef struct Em {
     struct {
         uint32_t *back;
         uint16_t first, n, i;
-        uint8_t xd, xl; /* v0.18.80: xmm por guardar antes y por recargar después */
+        uint16_t xd, xl; /* v0.18.80: xmm (y v0.20.35, mm) por guardar antes y por recargar después */
         uint8_t nzk; /* v0.18.86: tras C, NZCV de los flags que dejó, con este tipo (0: no) */
         uint8_t nzl; /* v0.22.14: NZCV lleva flags sin guardar de este tipo (0: no) */
         bool x87;    /* es del x87: tras C, recargar los st de k1 */
@@ -216,11 +216,13 @@ typedef struct Em {
     unsigned pc_clock;
     bool pc_stack; /* v0.18.86: w9 es el operando de pila de push/pop/call/ret (no de emit_ea) */
     /* v0.18.80, los xmm en v16..v23 dentro del bloque: xl = cargados de
-     * c->fp.xmm, xd = cambiados (hay que guardarlos antes de C y al salir) */
+     * c->fp.xmm, xd = cambiados (hay que guardarlos antes de C y al salir).
+     * v0.20.35: los bits 8..15 son los mm (c->fp.mm), en v24..v31. */
     bool xc_on, xc_locked, xc_bad;
     uint8_t xz; /* v0.22.14: los que tienen a cero los tres carriles de arriba (tras un movss de memoria) */
-    uint8_t xl, xd, xd_before; /* xd_before: al empezar la instrucción */
-    uint8_t xc_cd, xc_cl;      /* el camino lento que se emite: guardar xc_cd, recargar xc_cl */
+    bool mm1; /* v0.20.35: fp.mmx ya vale 1 (lo puso una instrucción de este bloque) */
+    uint16_t xl, xd, xd_before; /* xd_before: al empezar la instrucción */
+    uint16_t xc_cd, xc_cl;      /* el camino lento que se emite: guardar xc_cd, recargar xc_cl */
     uint32_t *xw_first;        /* la primera escritura a un xmm de esta instrucción */
     uint8_t nzk;               /* v0.18.86: la instrucción deja NZCV de este tipo: su lento lo rehace */
     /* v0.22.14: unos flags que solo están en NZCV (nzcv_only) siguen ahí
@@ -254,7 +256,8 @@ typedef struct Em {
     uint32_t *ea_start;
     struct {
         uint32_t *at;
-        uint8_t i, xd, nzl;
+        uint16_t xd;
+        uint8_t i, nzl;
         bool x87; /* la comprobación del x87 (no un grupo) */
         FkSt k;
     } gmiss[BLK_MAX];
@@ -1399,7 +1402,9 @@ static void emit_call(Em *e, const Block *b, unsigned i, const Vm *vm)
         }
         xc_load(e, e->xc_cl); /* lo que el camino rápido espera tener */
     } else {
-        e->xl = e->xz = 0;
+        e->xl = 0;
+        e->xz = 0;
+        e->mm1 = false;
     }
     for (int k = 0; k < 2; k++) {
         if (e->fallback && (e->pc[k].est[(i >> 6) & 3] >> (i & 63) & 1)) {
@@ -1650,19 +1655,29 @@ static void emit_store_or_call(Em *e, const Block *b, unsigned i, const Vm *vm) 
 static void raw_ldrq(Em *e, int vt, int rn, uint32_t off) { E(e, 0x3DC00000u | ((off / 16) << 10) | (uint32_t)rn << 5 | (uint32_t)vt); }
 static void raw_strq(Em *e, int vt, int rn, uint32_t off) { E(e, 0x3D800000u | ((off / 16) << 10) | (uint32_t)rn << 5 | (uint32_t)vt); }
 static void vmov16(Em *e, int d, int n) { E(e, 0x4EA01C00u | (uint32_t)n << 16 | (uint32_t)n << 5 | (uint32_t)d); } /* orr vd.16b, vn, vn */
+#define MMV(k) (24 + (int)(k)) /* v0.20.35: los mm, igual */
+#define MMK(k) (8u + ((unsigned)(k) & 7u)) /* su bit en xl y xd */
+static void xc_ldst(Em *e, unsigned k, bool load)
+{
+    if (k < 8) {
+        load ? raw_ldrq(e, XV(k), 19, XO + 16u * k) : raw_strq(e, XV(k), 19, XO + 16u * k);
+    } else { /* ldr / str d */
+        E(e, (load ? 0xFD400000u : 0xFD000000u) | (MMOFF(k - 8u) / 8u) << 10 | 19u << 5 | (uint32_t)MMV(k - 8u));
+    }
+}
 static void xc_store(Em *e, unsigned m)
 {
-    for (unsigned k = 0; k < 8; k++) {
+    for (unsigned k = 0; k < 16; k++) {
         if (m >> k & 1) {
-            raw_strq(e, XV(k), 19, XO + 16u * k);
+            xc_ldst(e, k, false);
         }
     }
 }
 static void xc_load(Em *e, unsigned m)
 {
-    for (unsigned k = 0; k < 8; k++) {
+    for (unsigned k = 0; k < 16; k++) {
         if (m >> k & 1) {
-            raw_ldrq(e, XV(k), 19, XO + 16u * k);
+            xc_ldst(e, k, true);
         }
     }
 }
@@ -1676,7 +1691,9 @@ static void xc_flush(Em *e)
 static void xc_drop(Em *e)
 {
     xc_flush(e);
-    e->xl = e->xz = 0;
+    e->xl = 0;
+    e->xz = 0;
+    e->mm1 = false;
 }
 static void xc_need(Em *e, unsigned k)
 {
@@ -1684,14 +1701,14 @@ static void xc_need(Em *e, unsigned k)
         if (e->xc_locked) {
             e->xc_bad = true; /* una carga a mitad de la instrucción: sin caché */
         }
-        raw_ldrq(e, XV(k), 19, XO + 16u * k);
-        e->xl |= (uint8_t)(1u << k);
+        xc_ldst(e, k, true);
+        e->xl |= (uint16_t)(1u << k);
     }
 }
 static void xc_wrote(Em *e, unsigned k)
 {
-    e->xl |= (uint8_t)(1u << k);
-    e->xd |= (uint8_t)(1u << k);
+    e->xl |= (uint16_t)(1u << k);
+    e->xd |= (uint16_t)(1u << k);
     e->xz &= (uint8_t)~(1u << k);
     if (!e->xw_first) {
         e->xw_first = e->p - 1;
@@ -1797,6 +1814,7 @@ static void strd(Em *e, int vt, int rn, uint32_t off)
     E(e, 0xFD000000u | ((off / 8) << 10) | (uint32_t)rn << 5 | (uint32_t)vt);
 }
 static void ldrd_r(Em *e, int vt, int rn, int rm) { E(e, 0xFC606800u | (uint32_t)rm << 16 | (uint32_t)rn << 5 | (uint32_t)vt); }
+static void ldrs_r(Em *e, int vt, int rn, int rm) { E(e, 0xBC606800u | (uint32_t)rm << 16 | (uint32_t)rn << 5 | (uint32_t)vt); }
 static void strd_r(Em *e, int vt, int rn, int rm) { E(e, 0xFC206800u | (uint32_t)rm << 16 | (uint32_t)rn << 5 | (uint32_t)vt); }
 
 /* Como emit_page, para 8 bytes. */
@@ -1826,10 +1844,13 @@ static void emit_page8(Em *e, bool write, uint32_t **slow1, uint32_t **slow2, ui
     pc_post(e, hit, est, write);
 }
 
-/* La operación NEON de 64 bits sobre v0 (y v1); false si no la hay. */
-static bool neon_op(Em *e, InsnFn f, const Insn *in)
+/* La operación NEON de 64 bits: vd = va op vb (v0.20.35: en cualquier
+ * registro; usa v2 y v3 de paso); false si no la hay. Lo de arriba de vd
+ * puede quedar con cualquier cosa: los mm solo se leen de a 64 bits. */
+static bool neon_op(Em *e, InsnFn f, const Insn *in, int vd, int va, int vb)
 {
-#define V3(U, size, opc) (0x0E200400u | (uint32_t)(U) << 29 | (uint32_t)(size) << 22 | 1u << 16 | (uint32_t)(opc) << 11)
+    const uint32_t d = (uint32_t)vd, a = (uint32_t)va, b = (uint32_t)vb, abd = b << 16 | a << 5 | d;
+#define V3(U, size, opc) (0x0E200400u | (uint32_t)(U) << 29 | (uint32_t)(size) << 22 | (uint32_t)(opc) << 11)
     uint32_t op = 0;
     if (f == x_paddb) op = V3(0, 0, 0x10);
     else if (f == x_paddw) op = V3(0, 1, 0x10);
@@ -1860,41 +1881,59 @@ static bool neon_op(Em *e, InsnFn f, const Insn *in)
     else if (f == x_pavgw) op = V3(1, 1, 0x02);
 #undef V3
     if (op) {
-        /* el campo Rm de V3 era 1 (v1); Rn = v0, Rd = v0 */
-        E(e, op);
+        E(e, op | abd);
         return true;
     }
     if (f == x_mmx_logic) {
         switch (in->aop) {
-        case 0xDB: E(e, 0x0E201C00u | 1u << 16); return true;           /* and v0, v0, v1 */
-        case 0xDF: E(e, 0x0E601C00u | 0u << 16 | 1u << 5); return true; /* bic v0, v1, v0: ~a & b */
-        case 0xEB: E(e, 0x0EA01C00u | 1u << 16); return true;           /* orr */
-        default: E(e, 0x2E201C00u | 1u << 16); return true;             /* eor */
+        case 0xDB: E(e, 0x0E201C00u | abd); return true;                    /* and */
+        case 0xDF: E(e, 0x0E601C00u | a << 16 | b << 5 | d); return true;   /* bic vd, vb, va: ~a & b */
+        case 0xEB: E(e, 0x0EA01C00u | abd); return true;                    /* orr */
+        default: E(e, a == b ? 0x2F00E400u | d : 0x2E201C00u | abd); return true; /* pxor mm, mm: movi #0; eor */
         }
     }
     if (f == x_pmulhw || f == x_pmulhuw) {
-        E(e, (f == x_pmulhw ? 0x0E60C000u : 0x2E60C000u) | 1u << 16 | 0u << 5 | 2u); /* s/umull v2.4s, v0.4h, v1.4h */
-        E(e, 0x0F108400u | 2u << 5 | 0u);                                         /* shrn v0.4h, v2.4s, #16 */
+        E(e, (f == x_pmulhw ? 0x0E60C000u : 0x2E60C000u) | b << 16 | a << 5 | 2u); /* s/umull v2.4s, va.4h, vb.4h */
+        E(e, 0x0F108400u | 2u << 5 | d);                                         /* shrn vd.4h, v2.4s, #16 */
         return true;
     }
     if (f == x_pmaddwd) {
-        E(e, 0x0E60C000u | 1u << 16 | 0u << 5 | 2u); /* smull v2.4s, v0.4h, v1.4h */
-        E(e, 0x4EA0BC00u | 2u << 16 | 2u << 5 | 0u); /* addp v0.4s, v2.4s, v2.4s */
+        E(e, 0x0E60C000u | b << 16 | a << 5 | 2u); /* smull v2.4s, va.4h, vb.4h */
+        E(e, 0x4EA0BC00u | 2u << 16 | 2u << 5 | d); /* addp vd.4s, v2.4s, v2.4s */
         return true;
     }
     if (f == x_punpck) {
         uint32_t size = (in->aop & 3) == 0 ? 0 : (in->aop & 3) == 1 ? 1 : 2;
-        E(e, (in->aop >= 0x68 ? 0x0E007800u : 0x0E003800u) | size << 22 | 1u << 16); /* zip2 / zip1 v0, v0, v1 */
+        E(e, (in->aop >= 0x68 ? 0x0E007800u : 0x0E003800u) | size << 22 | abd); /* zip2 / zip1 vd, va, vb */
         return true;
     }
     if (f == x_pack) {
-        E(e, 0x6E180400u | 1u << 5 | 0u); /* ins v0.d[1], v1.d[0] */
+        E(e, 0x0E003800u | 3u << 22 | 1u << 30 | b << 16 | a << 5 | 2u); /* zip1 v2.2d, va.2d, vb.2d */
         if (in->aop == 0x63) {
-            E(e, 0x0E214800u);            /* sqxtn v0.8b, v0.8h */
+            E(e, 0x0E214800u | 2u << 5 | d);            /* sqxtn vd.8b, v2.8h */
         } else if (in->aop == 0x67) {
-            E(e, 0x2E212800u);            /* sqxtun v0.8b, v0.8h */
+            E(e, 0x2E212800u | 2u << 5 | d);            /* sqxtun vd.8b, v2.8h */
         } else {
-            E(e, 0x0E614800u);            /* sqxtn v0.4h, v0.4s */
+            E(e, 0x0E614800u | 2u << 5 | d);            /* sqxtn vd.4h, v2.4s */
+        }
+        return true;
+    }
+    if (f == x_mmx_shift_r) { /* v0.20.35: la cuenta (64 bits) en vb; de 64 en adelante, 64 */
+        uint32_t size = in->aop & 3u;
+        bool left = in->aop >= 0xF0, sra = in->aop >= 0xE0 && !left;
+        E(e, 0x7EA14800u | b << 5 | 3u);  /* uqxtn s3, db */
+        E(e, 0x7E614800u | 3u << 5 | 3u); /* uqxtn h3, s3 */
+        E(e, 0x7E214800u | 3u << 5 | 3u); /* uqxtn b3, h3 */
+        E(e, 0x0F02E400u | 2u);           /* movi v2.8b, #64 */
+        E(e, 0x2E206C00u | 2u << 16 | 3u << 5 | 3u); /* umin v3.8b, v3.8b, v2.8b */
+        if (!left) {
+            E(e, 0x2E20B800u | 3u << 5 | 3u); /* neg v3.8b, v3.8b */
+        }
+        E(e, 0x0E010400u | 3u << 5 | 3u); /* dup v3.8b, v3.b[0]: cada carril mira su byte bajo */
+        if (size == 3) {
+            E(e, 0x7EE04400u | 3u << 16 | a << 5 | d); /* ushl dd, da, d3 */
+        } else {
+            E(e, (sra ? 0x0E204400u : 0x2E204400u) | size << 22 | 3u << 16 | a << 5 | d); /* sshl / ushl */
         }
         return true;
     }
@@ -1908,22 +1947,93 @@ static bool is_mmx_op(InsnFn f)
            f == x_psubusb || f == x_psubusw || f == x_pmullw || f == x_pmulhw || f == x_pmulhuw || f == x_pcmpeqb ||
            f == x_pcmpeqw || f == x_pcmpeqd || f == x_pcmpgtb || f == x_pcmpgtw || f == x_pcmpgtd || f == x_pminub ||
            f == x_pmaxub || f == x_pminsw || f == x_pmaxsw || f == x_pavgb || f == x_pavgw || f == x_mmx_logic ||
-           f == x_pmaddwd || f == x_punpck || f == x_pack;
+           f == x_pmaddwd || f == x_punpck || f == x_pack || f == x_mmx_shift_r || f == x_pshufw;
 }
 
-/* La fuente de 64 bits en v1 (registro mm o memoria); con memoria deja en
- * *slow los saltos al camino de respaldo. */
-static void mmx_src(Em *e, const Insn *in, uint32_t **s1, uint32_t **s2)
+/* v0.20.35, los mm en registros: el que tiene mm k (o tmp, cargado), el que
+ * recibirá mm k (o v0) y el apunte de que ya está escrito. */
+static int mm_reg(Em *e, int tmp, unsigned k)
+{
+    if (e->xc_on) {
+        xc_need(e, MMK(k));
+        return MMV(k & 7u);
+    }
+    ldrd(e, tmp, XC, MMOFF(k & 7u));
+    return tmp;
+}
+static int mm_dst(const Em *e, unsigned k) { return e->xc_on ? MMV(k & 7u) : 0; }
+static void mm_put(Em *e, unsigned k)
+{
+    if (e->xc_on) {
+        xc_wrote(e, MMK(k));
+    } else {
+        strd(e, 0, XC, MMOFF(k & 7u));
+    }
+}
+/* fp.mmx = true (una vez por bloque) */
+static void mm_mode(Em *e)
+{
+    if (!e->mm1) {
+        movw(e, W12, 1);
+        strb(e, W12, XC, OFF(fp.mmx));
+        e->mm1 = true;
+    }
+}
+
+/* La fuente de 64 bits (registro mm o memoria, en v1): devuelve dónde quedó;
+ * con memoria deja en *slow los saltos al camino de respaldo. */
+static int mmx_src(Em *e, const Insn *in, uint32_t **s1, uint32_t **s2)
 {
     *s1 = *s2 = NULL;
     if (in->is_reg) {
-        ldrd(e, 1, XC, MMOFF(in->rm));
-        return;
+        return mm_reg(e, 1, in->rm);
     }
     uint32_t *s3;
     emit_ea(e, in, true);
     emit_page8(e, false, s1, s2, &s3);
     acc1(e); ldrd_r(e, 1, W10, W11);
+    return 1;
+}
+
+/* v0.20.35, pshufw: vd = los cuatro de 16 bits de vn en el orden de imm */
+static void emit_pshufw(Em *e, int vd, int vn, unsigned imm)
+{
+    static const struct {
+        uint8_t imm;
+        bool two; /* de dos fuentes (las dos vn) */
+        uint32_t op;
+    } T[] = {
+        {0xE4, true, 0x0EA01C00u}, /* mov (orr) */
+        {0x00, false, 0x0E020400u}, {0x55, false, 0x0E060400u}, {0xAA, false, 0x0E0A0400u}, {0xFF, false, 0x0E0E0400u}, /* dup .4h */
+        {0x44, false, 0x0E040400u}, {0xEE, false, 0x0E0C0400u}, /* dup .2s */
+        {0x50, true, 0x0E403800u}, {0xFA, true, 0x0E407800u}, /* zip1 zip2 .4h */
+        {0x88, true, 0x0E401800u}, {0xDD, true, 0x0E405800u}, /* uzp1 uzp2 */
+        {0xA0, true, 0x0E402800u}, {0xF5, true, 0x0E406800u}, /* trn1 trn2 */
+        {0x4E, false, 0x0EA00800u}, {0x1B, false, 0x0E600800u}, {0xB1, false, 0x2E600800u}, /* rev64 .2s, rev64 .4h, rev32 .4h */
+        {0x39, true, 0x2E001000u}, {0x93, true, 0x2E003000u}, /* ext #2 #6 */
+    };
+    unsigned bt = 0, best = 9;
+    for (unsigned t = 0; t < sizeof(T) / sizeof(T[0]); t++) {
+        unsigned miss = 0;
+        for (unsigned k = 0; k < 4; k++) {
+            miss += (T[t].imm >> (2 * k) & 3u) != (imm >> (2 * k) & 3u);
+        }
+        if (miss < best) {
+            best = miss;
+            bt = t;
+        }
+    }
+    int to = best && vd == vn ? 2 : vd; /* con ins detrás hace falta el original */
+    E(e, T[bt].op | (T[bt].two ? (uint32_t)vn << 16 : 0u) | (uint32_t)vn << 5 | (uint32_t)to);
+    for (unsigned k = 0; k < 4 && best; k++) {
+        unsigned l = imm >> (2 * k) & 3u;
+        if ((T[bt].imm >> (2 * k) & 3u) != l) {
+            E(e, 0x6E000400u | (k << 2 | 2u) << 16 | l << 12 | (uint32_t)vn << 5 | (uint32_t)to); /* ins vto.h[k], vn.h[l] */
+        }
+    }
+    if (to != vd) {
+        E(e, 0x1E604000u | (uint32_t)to << 5 | (uint32_t)vd); /* fmov dd, d2 */
+    }
 }
 
 static void mmx_tail(Em *e, const Block *b, unsigned i, const Vm *vm, uint32_t *s1, uint32_t *s2)
@@ -1940,92 +2050,182 @@ static bool emit_mmx(Em *e, const Block *b, unsigned i, const Vm *vm)
     const Insn *in = &b->in[i];
     InsnFn f = in->fn;
     uint32_t *s1, *s2, *s3;
+    int d = mm_dst(e, in->reg);
+    if (f == x_pshufw) { /* v0.20.35 */
+        int src = mmx_src(e, in, &s1, &s2);
+        emit_pshufw(e, d, src, in->imm & 0xFFu);
+        mm_put(e, in->reg);
+        mmx_tail(e, b, i, vm, s1, s2);
+        return true;
+    }
     if (is_mmx_op(f)) {
-        mmx_src(e, in, &s1, &s2);
-        ldrd(e, 0, XC, MMOFF(in->reg));
-        neon_op(e, f, in);
-        strd(e, 0, XC, MMOFF(in->reg));
+        int src = mmx_src(e, in, &s1, &s2);
+        neon_op(e, f, in, d, mm_reg(e, 0, in->reg), src);
+        mm_put(e, in->reg);
         mmx_tail(e, b, i, vm, s1, s2);
         return true;
     }
     if (f == x_movq_load) {
-        mmx_src(e, in, &s1, &s2);
-        strd(e, 1, XC, MMOFF(in->reg));
-        movw(e, W12, 1);
-        strb(e, W12, XC, OFF(fp.mmx));
+        if (in->is_reg) {
+            int src = mm_reg(e, 0, in->rm);
+            if (src != d) {
+                E(e, 0x1E604000u | (uint32_t)src << 5 | (uint32_t)d); /* fmov */
+            }
+            mm_put(e, in->reg);
+            mm_mode(e);
+            return true;
+        }
+        emit_ea(e, in, true);
+        emit_page8(e, false, &s1, &s2, &s3);
+        acc1(e); ldrd_r(e, d, W10, W11);
+        mm_put(e, in->reg);
+        mm_mode(e);
         mmx_tail(e, b, i, vm, s1, s2);
         return true;
     }
     if (f == x_movq_store) {
-        ldrd(e, 0, XC, MMOFF(in->reg));
+        int src = mm_reg(e, 0, in->reg);
         if (in->is_reg) {
-            strd(e, 0, XC, MMOFF(in->rm));
+            d = mm_dst(e, in->rm);
+            if (src != d) {
+                E(e, 0x1E604000u | (uint32_t)src << 5 | (uint32_t)d);
+            }
+            mm_put(e, in->rm);
             return true;
         }
         emit_ea(e, in, true);
         emit_page8(e, true, &s1, &s2, &s3);
-        acc1(e); strd_r(e, 0, W10, W11);
+        acc1(e); strd_r(e, src, W10, W11);
         uint32_t *sites[3] = {s1, s2, s3};
         slow_cold(e, b, i, vm, sites, 3);
         return true;
     }
     if (f == x_movd_load) {
         if (in->is_reg) {
-            ldrw(e, W12, XC, ROFF(in->rm));
-            E(e, 0x1E270000u | (uint32_t)W12 << 5 | 0u); /* fmov s0, w12 (el resto en 0) */
-            strd(e, 0, XC, MMOFF(in->reg));
+            E(e, 0x1E270000u | (uint32_t)k_rmap[in->rm & 7u] << 5 | (uint32_t)d); /* fmov sd, wR (el resto en 0) */
             s1 = s2 = NULL;
         } else {
             emit_ea(e, in, true);
             emit_page(e, false, &s1, &s2, &s3);
-            acc1(e); ldrw_r(e, W12, W10, W11);
-            E(e, 0x1E270000u | (uint32_t)W12 << 5 | 0u);
-            strd(e, 0, XC, MMOFF(in->reg));
+            acc1(e); ldrs_r(e, d, W10, W11);
         }
-        movw(e, W12, 1);
-        strb(e, W12, XC, OFF(fp.mmx));
+        mm_put(e, in->reg);
+        mm_mode(e);
         mmx_tail(e, b, i, vm, s1, s2);
         return true;
     }
     if (f == x_movd_store) {
-        ldrw(e, W12, XC, MMOFF(in->reg)); /* la mitad baja */
+        int src = mm_reg(e, 0, in->reg);
         if (in->is_reg) {
-            strw(e, W12, XC, ROFF(in->rm));
+            E(e, 0x1E260000u | (uint32_t)src << 5 | (uint32_t)k_rmap[in->rm & 7u]); /* fmov wR, sN: la mitad baja */
             return true;
         }
+        E(e, 0x1E260000u | (uint32_t)src << 5 | W12);
         emit_ea(e, in, true);
         emit_store_or_call(e, b, i, vm);
         return true;
     }
     if (f == x_mmx_shift_i) {
         unsigned bits = in->sz * 8u, cnt = in->imm, kind = in->reg;
-        ldrd(e, 0, XC, MMOFF(in->rm));
+        uint32_t n = (uint32_t)mm_reg(e, 0, in->rm), dn;
+        d = mm_dst(e, in->rm);
+        dn = n << 5 | (uint32_t)d;
         if (bits == 64) {
             if (cnt >= 64) {
-                E(e, 0x2F00E400u); /* movi d0, #0 */
+                E(e, 0x2F00E400u | (uint32_t)d); /* movi dd, #0 */
             } else if (cnt) {
                 if (kind == 2) {
-                    E(e, 0x7F000400u | (128u - cnt) << 16); /* ushr d0, d0, #cnt */
+                    E(e, 0x7F000400u | (128u - cnt) << 16 | dn); /* ushr dd, dn, #cnt */
                 } else {
-                    E(e, 0x5F005400u | (64u + cnt) << 16);  /* shl d0, d0, #cnt */
+                    E(e, 0x5F005400u | (64u + cnt) << 16 | dn);  /* shl dd, dn, #cnt */
                 }
+            } else {
+                return true; /* no cambia nada */
             }
         } else if (cnt >= bits && kind != 4) {
-            E(e, 0x2F00E400u);
+            E(e, 0x2F00E400u | (uint32_t)d);
         } else {
             unsigned c2 = cnt >= bits ? bits - 1 : cnt;
-            if (c2) {
-                if (kind == 6) {
-                    E(e, 0x0F005400u | (bits + c2) << 16);      /* shl v0.4h/2s, v0, #c2 */
-                } else {
-                    E(e, (kind == 4 ? 0x0F000400u : 0x2F000400u) | (2 * bits - c2) << 16); /* sshr / ushr */
-                }
+            if (!c2) {
+                return true;
+            }
+            if (kind == 6) {
+                E(e, 0x0F005400u | (bits + c2) << 16 | dn);      /* shl vd.4h/2s, vn, #c2 */
+            } else {
+                E(e, (kind == 4 ? 0x0F000400u : 0x2F000400u) | (2 * bits - c2) << 16 | dn); /* sshr / ushr */
             }
         }
-        strd(e, 0, XC, MMOFF(in->rm));
+        mm_put(e, in->rm);
         return true;
     }
     return false;
+}
+
+/* v0.20.35: antes de la instrucción, a registros los mm y xmm que lee (en
+ * los dos caminos, el rápido y el lento, tienen que estar los mismos) */
+static void xc_pre(Em *e, const Insn *in)
+{
+    InsnFn f = in->fn;
+    unsigned g = in->reg & 7u, m = in->rm & 7u;
+    if (is_mmx_op(f)) {
+        if (f != x_pshufw) {
+            xc_need(e, MMK(g));
+        }
+        if (in->is_reg) {
+            xc_need(e, MMK(m));
+        }
+    } else if (f == x_movq_load) {
+        if (in->is_reg) {
+            xc_need(e, MMK(m));
+        }
+    } else if (f == x_movq_store || f == x_movd_store) {
+        xc_need(e, MMK(g));
+    } else if (f == x_mmx_shift_i) {
+        xc_need(e, MMK(m));
+    }
+    if (f != x_interp || (in->sz & (INTERP_MARK | INTERP_0F)) != (INTERP_MARK | INTERP_0F) ||
+        (in->sz & (INTERP_P66 | INTERP_PF2)) || in->aop == 0x18) { /* v0.18.86: prefetch no usa xmm */
+        return;
+    }
+    unsigned op = in->aop;
+    bool ss = (in->sz & INTERP_PF3) != 0;
+    switch (op) {
+    case 0x2A: /* cvtpi2ps, cvtsi2ss */
+        xc_need(e, g);
+        if (in->is_reg && !ss) {
+            xc_need(e, MMK(m));
+        }
+        return;
+    case 0x2C: case 0x2D: case 0x50: /* cvt(t)ps2pi, cvt(t)ss2si, movmskps: solo leen el xmm */
+        if (in->is_reg) {
+            xc_need(e, m);
+        }
+        return;
+    case 0xC4: /* pinsrw */
+        xc_need(e, MMK(g));
+        return;
+    case 0xF6: /* psadbw */
+        xc_need(e, MMK(g));
+        if (in->is_reg) {
+            xc_need(e, MMK(m));
+        }
+        return;
+    case 0xC5: case 0xD7: /* pextrw, pmovmskb */
+        xc_need(e, MMK(m));
+        return;
+    default:
+        break;
+    }
+    if ((op < 0x10 || op > 0x17) && (op < 0x28 || op > 0x2F) && (op < 0x50 || op > 0x5F) && op != 0xC2 && op != 0xC6) {
+        return; /* no usa xmm */
+    }
+    bool full = (op == 0x10 || op == 0x28) && (!in->is_reg || !ss);
+    if (!full) {
+        xc_need(e, g);
+    }
+    if (in->is_reg) {
+        xc_need(e, m);
+    }
 }
 
 /* ---- 2d.3: más instrucciones en código nativo ---- */
@@ -2372,7 +2572,7 @@ static bool fp_flag_neutral(const Insn *in)
     unsigned op = in->aop;
     if (in->sz & INTERP_0F) {
         return (op >= 0x10 && op <= 0x18) || (op >= 0x28 && op <= 0x2D) || (op >= 0x50 && op <= 0x7F) || /* 18: prefetch */
-               op == 0xC2 || op == 0xC6 || (op >= 0xD0 && op <= 0xFE);
+               op == 0xC2 || (op >= 0xC4 && op <= 0xC6) || (op >= 0xD0 && op <= 0xFE);
     }
     if (op < 0xD8 || op > 0xDF) {
         return false;
@@ -3539,7 +3739,9 @@ static bool jit_compile(Cpu *c, Block *b)
             e.fk_emp = c->fp.empty;
             e.fk_cw = c->fpu_cw;
         }
-        e.xl = e.xd = e.xz = 0;
+        e.xl = e.xd = 0;
+        e.xz = 0;
+        e.mm1 = false;
         e.ea_mark = NULL;
         memset(e.pc, 0, sizeof(e.pc));
         e.pc_clock = 0;
@@ -3624,17 +3826,7 @@ static bool jit_compile(Cpu *c, Block *b)
                     xc_flush(&e); /* puede salir del bloque */
                 }
                 e.xc_locked = false;
-                if (xi->fn == x_interp && (xi->sz & (INTERP_MARK | INTERP_0F)) == (INTERP_MARK | INTERP_0F) &&
-                    !(xi->sz & (INTERP_P66 | INTERP_PF2)) && xi->aop != 0x18) { /* v0.18.86: prefetch no usa xmm */
-                    unsigned xop = xi->aop;
-                    bool full = (xop == 0x10 || xop == 0x28) && (!xi->is_reg || !(xi->sz & INTERP_PF3));
-                    if (!full) {
-                        xc_need(&e, xi->reg & 7u);
-                    }
-                    if (xi->is_reg) {
-                        xc_need(&e, xi->rm & 7u);
-                    }
-                }
+                xc_pre(&e, xi);
                 e.xc_locked = true;
             }
             if (b->in[i].fn == x_jcc || (i + 1 == b->n && !fk_x87(&b->in[i])) || b->in[i].fn == x_kcall) {

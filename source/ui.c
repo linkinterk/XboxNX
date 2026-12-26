@@ -1187,6 +1187,40 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                     fprintf(f, " · esperas de plazo 0 sin cumplir %u\n", wz - pwz);
                     pwz = wz;
                 }
+                if (rr->k) { /* v0.20.35: en qué hilo se va el tiempo, y dónde esperan */
+                    static uint64_t p_ins[K_MAX_THREADS];
+                    static const char *const ks[] = {"libre", "listo", "corre", "espera", "terminó"};
+                    fprintf(f, "Hilos (millones de instrucciones):");
+                    for (int i = 0; i < K_MAX_THREADS; i++) {
+                        const KThread *t = &rr->k->threads[i];
+                        uint64_t d = RDELTA(t->instructions, p_ins[i]);
+                        p_ins[i] = t->instructions;
+                        if (t->state != KT_FREE && !t->system && (d > 1000000u || t->state == KT_READY)) {
+                            fprintf(f, " h%d (prioridad %d, inicio %08X, %s) %.0f;", i + 1, t->priority, (unsigned)t->start,
+                                    (unsigned)t->state < 5 ? ks[t->state] : "?", d / 1e6);
+                        }
+                    }
+                    fprintf(f, " · dan vueltas en:");
+                    for (int j = 0; j < 8; j++) {
+                        if (rr->spin_cnt[j]) {
+                            fprintf(f, " %08X (h%u)×%u", (unsigned)rr->spin_who[j], rr->spin_th[j], (unsigned)rr->spin_cnt[j]);
+                        }
+                    }
+                    fprintf(f, "\n");
+                    static uint32_t dicho[8]; /* el código de cada sitio, una vez */
+                    for (int j = 0; j < 8; j++) {
+                        if (rr->spin_cnt[j] < 100 || dicho[j] == rr->spin_who[j]) {
+                            continue;
+                        }
+                        dicho[j] = rr->spin_who[j];
+                        fprintf(f, "  %08X:", (unsigned)dicho[j]);
+                        for (uint32_t b = 0; b < 64; b++) {
+                            const uint8_t *h = vm_host(rr->cpu.vm, dicho[j] - 16 + b);
+                            fprintf(f, h ? "%s%02X" : "%s??", b == 16 ? " | " : "", h ? *h : 0);
+                        }
+                        fprintf(f, "\n");
+                    }
+                }
             }
         }
         if (gpu_vulkan()) { /* v0.21.0 */
@@ -1221,16 +1255,17 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 p = q;
             }
             { /* v0.20.26 */
-                static unsigned p_fh, p_fp, p_fc, p_vib, p_ced, p_vm, p_vsk;
+                static unsigned p_fh, p_fp, p_fc, p_vib, p_ced, p_vm, p_vsk, p_ham, p_imp;
                 unsigned fp, fc, fh = sw_fijos(&fp, &fc), vib = nc_pad_rumble_n(), ced = s->run && s->run->k ? s->run->k->cedidos : 0;
+                unsigned ham = s->run && s->run->k ? s->run->k->hambrientos : 0, imp = s->run && s->run->k ? s->run->k->impulsos : 0;
                 unsigned vm = nc_pad_rumble_msgs();
                 uint16_t vg = 0, vc = 0;
                 nc_pad_rumble(0, &vg, &vc);
-                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u · vibración: %u avisos del juego, %u cambios (ahora %u y %u) · %u dibujos dejados para cuando su efecto esté listo\n",
-                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(vm, p_vm), RDELTA(vib, p_vib), vg, vc,
+                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u; a hilos que llevaban mucho sin correr: %u (y %u por delante) · vibración: %u avisos del juego, %u cambios (ahora %u y %u) · %u dibujos dejados para cuando su efecto esté listo\n",
+                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(ham, p_ham), RDELTA(imp, p_imp), RDELTA(vm, p_vm), RDELTA(vib, p_vib), vg, vc,
                         RDELTA(gs->vs_skip, p_vsk));
                 p_vm = vm, p_vsk = gs->vs_skip;
-                p_fh = fh, p_fp = fp, p_fc = fc, p_vib = vib, p_ced = ced;
+                p_fh = fh, p_fp = fp, p_fc = fc, p_vib = vib, p_ced = ced, p_ham = ham, p_imp = imp;
             }
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);

@@ -1621,8 +1621,11 @@ static uint64_t g_reloj;
 static uint64_t reloj_falso(void) { return g_reloj; }
 static void carga_tests(void)
 {
-    double ms[3];
-    for (int modo = 0; modo < 3; modo++) { /* 0 jugando, 1 cargando, 2 jugando pero el primero espera */
+    double ms[5];
+    /* 0 jugando, 1 cargando, 2 jugando pero el primero espera a la GPU; v0.20.35:
+     * 3 el primero espera al vblank (el video de carga de Unreal Championship 2),
+     * 4 no para, y hay una interrupción cada 1 ms (el USB) */
+    for (int modo = 0; modo < 5; modo++) {
         g_pc = 0;
         uint32_t otro = here();
         b1(0xB9); d4(2000000);                           /* mov ecx, vueltas */
@@ -1659,7 +1662,8 @@ static void carga_tests(void)
         uint64_t t0 = k.now_ns, c0 = k.carga_ns; /* sin lo que se le suma por el reloj de verdad */
         int uno = k.cur;
         bool quieto = false;
-        while (st == RUN_ACTIVE && k.now_ns - k.carga_ns - (t0 - c0) < 200000000u) {
+        uint64_t usb = 0;
+        while (st == RUN_ACTIVE && k.now_ns - k.carga_ns - (t0 - c0) < 400000000u) {
             st = runner_slice(&g_run, 50000);
             if (modo == 2 && k.cur == uno && st == RUN_ACTIVE && hw_pfifo_on()) { /* como si diera vueltas esperando a la GPU */
                 g_run.cpu.idle = true;
@@ -1673,6 +1677,19 @@ static void carga_tests(void)
                 CHECK(k.cede == (k.threads[uno ^ 1].state == KT_READY || k.threads[uno + 1].state == KT_READY));
                 g_run.cpu.idle = false;
                 g_run.quantum_left = 0;
+            }
+            if (modo == 3 && k.cur == uno && st == RUN_ACTIVE) {
+                kps_idle_skip(&k, true);
+                if (!k.cede) {
+                    k.now_ns += 1000000u; /* al evento siguiente, y su ISR */
+                }
+                CHECK(kps_schedule(&k, &g_run.cpu, false));
+                g_run.quantum_left = 2000000;
+            }
+            if (modo == 4 && st == RUN_ACTIVE && k.now_ns / 1000000u != usb) { /* como al volver de un ISR */
+                usb = k.now_ns / 1000000u;
+                CHECK(kps_schedule(&k, &g_run.cpu, false));
+                g_run.quantum_left = 2000000;
             }
         }
         if (quieto) {
@@ -1709,7 +1726,8 @@ static void carga_tests(void)
         kps_carga_reloj(&k, reloj_falso);
         CHECK(!k.carga_real);
     }
-    printf("3g un hilo que carga detrás de uno que no para: jugando %.0f ms, cargando %.0f ms, si el otro espera a la GPU %.0f ms\n", ms[0], ms[1], ms[2]);
+    printf("3g un hilo que carga detrás de uno que no para: jugando %.0f ms, cargando %.0f ms, si el otro espera a la GPU %.0f ms, al vblank %.0f ms, y si no para y hay interrupciones %.0f ms\n", ms[0], ms[1], ms[2], ms[3], ms[4]);
+    CHECK(ms[3] < 90 && ms[4] < 150);
     CHECK(ms[0] > 40 && ms[1] < 20 && ms[1] * 3 < ms[0]);
     CHECK(!hw_pfifo_on() || ms[2] * 2 < ms[0]);
 }
