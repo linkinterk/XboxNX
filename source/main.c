@@ -34,6 +34,7 @@
 #include "hw.h"
 #include "ui.h"
 #include "vibra.h"
+#include "agacha.h"
 #include "actualizar.h"
 #include "enviar.h"
 #include "usb/usb.h"
@@ -43,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.27"
+#define APP_VER   "0.20.28"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -162,6 +163,7 @@ static bool g_wide;
 /* v0.18.89 (de la 0.18.86.4): la imagen del juego */
 static unsigned g_scale = 1; /* v0.20.0: escala interna con Vulkan */
 static unsigned g_vibra = VIBRA_NORMAL; /* v0.20.26 */
+static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
 static int g_brillo, g_contraste = 100, g_saturacion = 100, g_gamma = 100;
 
@@ -185,6 +187,7 @@ static void ajustes_guardar(void)
         fprintf(f, "escala=%u\nfps=%d\n", g_scale, g_fps_on ? 1 : 0); /* v0.20.0 */
         fprintf(f, "red=%d\n", net_mode()); /* v0.23.0 */
         fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
+        fprintf(f, "agacharse_caminando=%d\n", g_agacha ? 1 : 0); /* v0.20.28 */
         fprintf(f, "brillo=%d\ncontraste=%d\nsaturacion=%d\ngamma=%d\n", g_brillo, g_contraste, g_saturacion, g_gamma);
         fclose(f);
     }
@@ -224,6 +227,8 @@ static void ajustes_leer(void)
             net_set_mode((int)v);
         } else if (sscanf(line, "vibracion=%u", &v) == 1 && v < VIBRA_N) {
             g_vibra = v;
+        } else if (sscanf(line, "agacharse_caminando=%u", &v) == 1) {
+            g_agacha = v != 0;
         } else if (sscanf(line, "fps=%u", &v) == 1) {
             g_fps_on = v != 0;
         } else {
@@ -1191,7 +1196,7 @@ static void menu_build(int act)
         }
         break;
     case 1: { /* Controles */
-        static const char *const m[][2] = {{"A del Xbox", "B"}, {"B del Xbox", "A"}, {"X del Xbox", "Y"}, {"Y del Xbox", "X"},
+        static const char *const m[][2] = {{"A y B del Xbox", "B y A"}, {"X del Xbox", "Y"}, {"Y del Xbox", "X"},
                                            {"Negro y blanco", "R y L"}, {"Gatillos", "ZL y ZR"}, {"Start y Back", "+ y -"},
                                            {"Este menú", "- y + juntos"}};
         for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
@@ -1209,6 +1214,9 @@ static void menu_build(int act)
             if (g_vibra && !vibra_permitida()) {
                 snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "La vibración está apagada en la consola: Configuración → Controles y sensores");
             }
+            r = menu_add("Halo 2: agacharse caminando", true, false); /* v0.20.28 */
+            if (HIT) g_agacha = !g_agacha, save = true;
+            MENU_VAL(r, "%s", g_agacha ? "Sí" : "No");
         }
         break;
     }
@@ -1825,6 +1833,11 @@ int main(int argc, char **argv)
                         dirty = true; /* los datos se mostraron u ocultaron */
                     }
                     pad_to_xbox(&pad, held, &ps);
+                    static Agacha ag; /* v0.20.28 */
+                    if (agacha_tick(&ag, (ps.buttons & NC_PAD_LTHUMB) != 0, ps.lx, ps.ly, hw_stats()->flips, prof_now_ns()) &&
+                        g_agacha && g_game.xbe.title_id == 0x4D530064u) {
+                        ps.lx = ps.ly = 0;
+                    }
                 }
                 nc_pad_set(0, &ps);
                 k = 0;

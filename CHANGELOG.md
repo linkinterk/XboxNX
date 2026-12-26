@@ -2,6 +2,10 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.28
+
+- **Halo 2: agacharse caminando.** Halo 2 ignora el joystick izquierdo apretado si en ese momento va a más de la mitad; hay que detenerse, apretarlo y volver a caminar. Ahora se puede apretar en plena carrera: XboxNX le muestra el joystick quieto unos dos cuadros, lo justo para que el juego lo acepte, y sigue caminando agachado mientras lo mantengas apretado. El código del juego no se toca. Se apaga en el menú, pestaña Controles.
+
 ## 0.20.27
 
 - **Halo 2, la niebla que tapaba todo** (con Vulkan). En algunas zonas el juego pone la niebla al final, leyendo la profundidad de la escena como si fuera una imagen. Halo 2 guarda la distancia tal cual, y XboxNX la guarda en la gráfica de otra forma, más precisa de cerca: se la daba al juego sin convertirla, y todo parecía estar lejísimos. Ahora la convierte. Venía de la 0.20.21.

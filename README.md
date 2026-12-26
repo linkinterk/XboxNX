@@ -64,7 +64,7 @@ pantallas, los botones de la barra de abajo también se tocan.
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
 - **General:** en la biblioteca, idioma, región, formato 4:3 o 16:9, velocidad del reloj, actualizar y pruebas de la consola; en el juego, seguir, velocidad del reloj, traductor, ver el registro y detener.
-- **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. Cambiar los botones está pendiente.
+- **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
 - **Red:** apagada, System Link o Insignia, y cómo va la conexión.
