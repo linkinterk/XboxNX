@@ -2,6 +2,10 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.34
+
+- La guía de Insignia dice dónde y cómo poner sus DNS (`46.101.64.175` y `1.1.1.1`) en el menú de Xbox, qué versión del menú hace falta, y qué hacer si el proveedor de Internet no deja usarlos. En la Switch no hay que ponerlos: los pone XboxNX.
+
 ## 0.20.33
 
 - **Funciona con solo copiar el `.nro`.** Vulkan y la pantalla directa vienen encendidos: ya no hay que crear archivos ni buscarlos en el menú. Si Vulkan se cierra al abrir, la vez siguiente XboxNX usa OpenGL y lo avisa.

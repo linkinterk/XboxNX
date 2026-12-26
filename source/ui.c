@@ -2304,7 +2304,7 @@ static void draw_insignia(const UiState *s)
     }
     static const char *const l[] = {"Esa página explica todo paso a paso, con los enlaces oficiales:",
                                     "·  generar tu EEPROM y registrarla en Insignia con xemu",
-                                    "·  crear tu cuenta de Xbox Live", "·  sacar de xemu los tres datos y mandarlos aquí"};
+                                    "·  poner los DNS de Insignia (46.101.64.175) y crear tu cuenta", "·  sacar de xemu los tres datos y mandarlos aquí"};
     for (int i = 0; i < 4; i++) {
         gfx_text_fit(x + 28, y + 178 + i * 32, 19, w - 56, i ? C_ON : C_ON_VAR, l[i]);
     }
