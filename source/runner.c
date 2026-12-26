@@ -557,6 +557,13 @@ RunState runner_slice(Runner *r, uint64_t max)
                     r->spin_cnt[j]++;
                     r->spin_th[j] = (uint8_t)(k->cur + 1);
                 }
+                if (kps_espera_pasada(k, &r->cpu)) {
+                    r->cpu.idle_own = false;
+                    if (!r->quantum_left) {
+                        reschedule(r, true);
+                    }
+                    continue;
+                }
                 kps_idle_skip(k, r->cpu.idle_own);
                 r->cpu.idle_own = false;
                 r->quantum_left = 0;

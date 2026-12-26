@@ -263,9 +263,12 @@ typedef struct Kernel {
     unsigned cedidos;            /* cuántas veces */
     int cede_a;                  /* v0.20.35: para este, que llevaba mucho sin correr (índice + 1; 0: para cualquiera) */
     unsigned hambrientos, impulsos; /* turnos dados así */
+    unsigned pasadas;            /* v0.20.36: esperas a la GPU que ya habían pasado (kps_espera_pasada) */
 } Kernel;
 
 bool kernel_init(Kernel *k, Vm *vm);
+/* v0.20.36: el bucle de D3D que espera a la GPU, si ella ya pasó de largo: lo termina (kps.c) */
+bool kps_espera_pasada(Kernel *k, Cpu *c);
 /* Registra la implementación de una exportación por nombre. */
 void kernel_impl(Kernel *k, const char *name, KFn fn);
 /* Cuántas funciones tienen implementación real aquí. */

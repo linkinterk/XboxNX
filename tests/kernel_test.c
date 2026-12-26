@@ -1732,6 +1732,43 @@ static void carga_tests(void)
     CHECK(!hw_pfifo_on() || ms[2] * 2 < ms[0]);
 }
 
+/* v0.20.36: la espera de D3D a la GPU (Unreal Championship 2). Mientras no llega,
+ * espera; si llega, sigue; si otro hilo la hizo pasar de largo, también. */
+static void espera_pasada_tests(void)
+{
+    const uint32_t G = SCRATCH + 0x560, SI = SCRATCH + 0x564;
+    for (int modo = 0; modo < 3; modo++) {
+        g_pc = 0;
+        uint32_t main_va = here();
+        b1(0xB8); d4(2);                                   /* mov eax, 2 (el límite) */
+        b1(0xBA); d4(G);                                   /* mov edx, la cuenta de la GPU */
+        b1(0xBE); d4(0x79A7);                              /* mov esi, lo último pedido */
+        uint32_t l = here();
+        b1(0x8B); b1(0x0A); b1(0x8B); b1(0xFE); b1(0x2B); b1(0xF9); b1(0x3B); b1(0xC7);
+        b1(0x72); b1((uint8_t)(l - (here() + 1)));         /* jb l */
+        mov_mem_imm(SI, 1);
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        wr(G, 0x7990), wr(SI, 0);
+        RunState st = RUN_ACTIVE;
+        for (int i = 0; i < 50 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 1000);
+        }
+        CHECK(st == RUN_ACTIVE && !rd(SI) && !k.pasadas); /* no llegó: sigue ahí */
+        wr(G, modo == 0 ? 0x79A5 : modo == 1 ? 0x8A3F : 0xF0000000u);
+        for (int i = 0; i < 50 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 1000);
+        }
+        if (modo == 2) {
+            CHECK(!rd(SI) && !k.pasadas); /* eso no es la cuenta de la GPU */
+        } else {
+            CHECK(st == RUN_SYSTEM_STOP && rd(SI) == 1 && k.pasadas == (unsigned)modo);
+        }
+    }
+    printf("3h la espera de D3D que la GPU ya pasó: sigue\n");
+}
+
 static void hw_tests(void)
 {
     const uint32_t EV = SCRATCH + 0x600, DPC = SCRATCH + 0x620, KI = SCRATCH + 0x640;
@@ -2368,6 +2405,7 @@ int main(int argc, char **argv)
     flat_tests();
     dpc_espera_tests();
     carga_tests();
+    espera_pasada_tests();
     hw_tests();
     if (argc > 1) {
         io_tests(argv[1]);

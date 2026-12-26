@@ -163,42 +163,63 @@ bool dump_text(const Runner *r, const char *path)
     return fclose(f) == 0;
 }
 
+/* Las zonas de código ya escritas (3 KB cada una), sin repetir. */
+typedef struct {
+    uint32_t lo, hi, done[48];
+    unsigned n;
+} Zonas;
+static void codigo(FILE *f, Vm *vm, Zonas *z, uint32_t a, bool vuelta)
+{
+    if (z->n >= sizeof(z->done) / sizeof(z->done[0]) || a < z->lo + 0x1000 || a >= z->hi || !vm_host(vm, a) || !vm_host(vm, a - 6)) {
+        return;
+    }
+    /* en la pila, solo lo que parece una vuelta: detrás hay un call */
+    const uint8_t *p = vm_host(vm, a - 6);
+    if (vuelta && !((a & 0xFFF) < 6 || p[1] == 0xE8 || (p[0] == 0xFF && p[1] == 0x15) ||
+                    (p[4] == 0xFF && (p[5] & 0x38) == 0x10) || (p[3] == 0xFF && (p[4] & 0x38) == 0x10))) {
+        return;
+    }
+    for (unsigned i = 0; i < z->n; i++) {
+        if (a - z->done[i] + 1024 < 2048) {
+            return;
+        }
+    }
+    z->done[z->n++] = a;
+    for (uint32_t b = (a & ~31u) - 2048; b < a + 1024; b += 32) {
+        if (b < z->lo || !vm_host(vm, b)) {
+            continue;
+        }
+        fprintf(f, "%08X", b);
+        for (uint32_t i = 0; i < 32; i++) {
+            fprintf(f, "%s%02X", i & 3 ? "" : " ", *vm_host(vm, b + i));
+        }
+        fprintf(f, "\n");
+    }
+    fprintf(f, "--\n");
+}
+
 void dump_text_to(const Runner *r, FILE *f)
 {
     text(f, r);
     const Cpu *c = &r->cpu;
     Vm *vm = c->vm;
-    uint32_t lo = r->k->xbe_base, hi = lo + (lo ? vm_rd32(vm, lo + 0x10C) : 0), done[24];
-    unsigned nd = 0;
-    fprintf(f, "\nCÓDIGO (XBE %08X-%08X, entrada %08X)\n", lo, hi, r->entry);
-    for (int j = -1; j < 256 && nd < 24; j++) {
-        uint32_t a = j < 0 ? (c->stop == CPU_RUNNING ? c->eip : c->stop_eip) : vm_rd32(vm, c->r[R_ESP] + 4 * (uint32_t)j);
-        if (a < lo + 0x1000 || a >= hi || !vm_host(vm, a) || !vm_host(vm, a - 6)) {
+    Zonas z = {.lo = r->k->xbe_base};
+    z.hi = z.lo + (z.lo ? vm_rd32(vm, z.lo + 0x10C) : 0);
+    fprintf(f, "\nCÓDIGO (XBE %08X-%08X, entrada %08X)\n", z.lo, z.hi, r->entry);
+    codigo(f, vm, &z, c->stop == CPU_RUNNING ? c->eip : c->stop_eip, false);
+    for (uint32_t j = 0; j < 256 && z.n < 24; j++) {
+        codigo(f, vm, &z, vm_rd32(vm, c->r[R_ESP] + 4 * j), true);
+    }
+    /* v0.20.36: de los otros hilos vivos, dónde van, su rutina y quién los llamó */
+    for (int i = 0; i < K_MAX_THREADS; i++) {
+        const KThread *t = &r->k->threads[i];
+        if (t->state == KT_FREE || t->state == KT_DEAD || t->system) {
             continue;
         }
-        /* en la pila, solo lo que parece una vuelta: detrás hay un call */
-        const uint8_t *p = vm_host(vm, a - 6);
-        bool call = (a & 0xFFF) < 6 || p[1] == 0xE8 || (p[0] == 0xFF && p[1] == 0x15) || (p[4] == 0xFF && (p[5] & 0x38) == 0x10) ||
-                    (p[3] == 0xFF && (p[4] & 0x38) == 0x10);
-        bool rep = false;
-        for (unsigned i = 0; i < nd; i++) {
-            rep |= a - done[i] + 1024 < 2048;
+        codigo(f, vm, &z, t->start + 1024, false);
+        for (uint32_t j = 0; j < 48 && i != r->k->cur; j++) {
+            codigo(f, vm, &z, j ? vm_rd32(vm, t->ctx.r[R_ESP] + 4 * (j - 1)) : t->ctx.eip, j != 0);
         }
-        if (rep || (j >= 0 && !call)) {
-            continue;
-        }
-        done[nd++] = a;
-        for (uint32_t b = (a & ~31u) - 2048; b < a + 1024; b += 32) {
-            if (b < lo || !vm_host(vm, b)) {
-                continue;
-            }
-            fprintf(f, "%08X", b);
-            for (uint32_t i = 0; i < 32; i++) {
-                fprintf(f, "%s%02X", i & 3 ? "" : " ", *vm_host(vm, b + i));
-            }
-            fprintf(f, "\n");
-        }
-        fprintf(f, "--\n");
     }
 }
 

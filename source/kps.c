@@ -779,6 +779,44 @@ static bool otro_listo(const Kernel *k)
     return false;
 }
 
+/* v0.20.36: la espera de D3D a que la GPU llegue a un punto del push buffer
+ * (BlockOnTime de la XDK) lee una vez el último punto pedido (P) y da vueltas:
+ *   mov g, [cuenta de la GPU] / mov d, P / sub d, g / cmp límite, d / jb otra vez
+ * o sea, hasta que P - g no pase del límite. Si otro hilo le quita el turno ahí
+ * y pide más trabajo, la GPU sigue y pasa también de P: P - g da un número
+ * enorme (sin signo) y el bucle no termina nunca, aunque lo que esperaba está
+ * hecho hace rato. Unreal Championship 2 lo hace al cargar una partida: el hilo
+ * que la carga quedaba ahí para siempre mientras el video seguía. En el Xbox el
+ * video espera al disco a cada rato y el otro alcanza a verlo; aquí el disco
+ * contesta en el momento. Si la GPU ya pasó de P, la espera se cumplió: seguir
+ * después del jb. */
+bool kps_espera_pasada(Kernel *k, Cpu *c)
+{
+    uint8_t b[10];
+    for (uint32_t i = 0; i < sizeof(b); i++) {
+        const uint8_t *h = vm_host(k->vm, c->eip + i);
+        if (!h) {
+            return false;
+        }
+        b[i] = *h;
+    }
+    if (b[0] != 0x8B || b[2] != 0x8B || b[4] != 0x2B || b[6] != 0x3B || b[8] != 0x72 || b[9] != 0xF6) {
+        return false;
+    }
+    unsigned g = b[1] >> 3 & 7u, ptr = b[1] & 7u, d = b[3] >> 3 & 7u, p = b[3] & 7u, lim = b[7] >> 3 & 7u;
+    if (b[1] >> 6 || ptr == 4 || ptr == 5 || b[3] >> 6 != 3 || b[5] != (0xC0u | d << 3 | g) || (b[7] & 0xC7u) != (0xC0u | d) ||
+        d == p || d == lim || g == p || g == lim || g == ptr || d == ptr || !vm_host(k->vm, c->r[ptr])) {
+        return false;
+    }
+    int32_t falta = (int32_t)(c->r[p] - rd(k, c->r[ptr]));
+    if (falta >= 0 || falta < -0x40000000 || c->r[lim] >= 0x40000000u) {
+        return false; /* todavía no llega (o no es esa cuenta) */
+    }
+    c->eip += sizeof(b);
+    k->pasadas++;
+    return true;
+}
+
 void kps_idle_skip(Kernel *k, bool own)
 {
     if (k->in_isr) {

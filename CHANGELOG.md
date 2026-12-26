@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.36
+
+- **Unreal Championship 2: seguía sin entrar a la partida.** La 0.20.35 ya le daba turnos al hilo que la carga, pero ese hilo estaba atrapado: esperaba a que la gráfica llegara a cierto punto, el video de la pantalla de carga le quitó el turno justo ahí, y la gráfica pasó de largo. La espera de la biblioteca gráfica del Xbox (D3D) compara de una forma que, si eso pasa, no termina nunca. En la consola casi no puede pasar, porque el video se detiene a cada rato a leer del disco. Ahora XboxNX reconoce esa espera y, si lo que esperaba ya está hecho, la termina. Vale para cualquier juego con esa biblioteca.
+- El diagnóstico guarda el código de todos los hilos del juego, no solo del que corre.
+
 ## 0.20.35
 
 - **Unreal Championship 2: la partida no empezaba nunca.** La pantalla de carga es un video, y el juego lo hace en un hilo con más prioridad que el que carga la partida. Entre un cuadro y otro ese video solo da vueltas esperando; XboxNX se saltaba esa espera, y el hilo que carga, siempre listo, no recibía ni un turno. Ahora, si un hilo lleva mucho sin correr, se le da el tiempo que otro pasa esperando; y si el otro no espera nunca, un rato por delante de todos. Con el juego dibujando de verdad se le da mucho menos, para no quitar cuadros.

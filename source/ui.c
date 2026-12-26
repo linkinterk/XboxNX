@@ -1255,17 +1255,18 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 p = q;
             }
             { /* v0.20.26 */
-                static unsigned p_fh, p_fp, p_fc, p_vib, p_ced, p_vm, p_vsk, p_ham, p_imp;
+                static unsigned p_fh, p_fp, p_fc, p_vib, p_ced, p_vm, p_vsk, p_ham, p_imp, p_pas;
                 unsigned fp, fc, fh = sw_fijos(&fp, &fc), vib = nc_pad_rumble_n(), ced = s->run && s->run->k ? s->run->k->cedidos : 0;
                 unsigned ham = s->run && s->run->k ? s->run->k->hambrientos : 0, imp = s->run && s->run->k ? s->run->k->impulsos : 0;
+                unsigned pas = s->run && s->run->k ? s->run->k->pasadas : 0;
                 unsigned vm = nc_pad_rumble_msgs();
                 uint16_t vg = 0, vc = 0;
                 nc_pad_rumble(0, &vg, &vc);
-                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u; a hilos que llevaban mucho sin correr: %u (y %u por delante) · vibración: %u avisos del juego, %u cambios (ahora %u y %u) · %u dibujos dejados para cuando su efecto esté listo\n",
-                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(ham, p_ham), RDELTA(imp, p_imp), RDELTA(vm, p_vm), RDELTA(vib, p_vib), vg, vc,
+                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u; a hilos que llevaban mucho sin correr: %u (y %u por delante) · esperas a la GPU que ya habían pasado: %u · vibración: %u avisos del juego, %u cambios (ahora %u y %u) · %u dibujos dejados para cuando su efecto esté listo\n",
+                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(ham, p_ham), RDELTA(imp, p_imp), RDELTA(pas, p_pas), RDELTA(vm, p_vm), RDELTA(vib, p_vib), vg, vc,
                         RDELTA(gs->vs_skip, p_vsk));
                 p_vm = vm, p_vsk = gs->vs_skip;
-                p_fh = fh, p_fp = fp, p_fc = fc, p_vib = vib, p_ced = ced, p_ham = ham, p_imp = imp;
+                p_fh = fh, p_fp = fp, p_fc = fc, p_vib = vib, p_ced = ced, p_ham = ham, p_imp = imp, p_pas = pas;
             }
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);
