@@ -1497,7 +1497,7 @@ static void draw_xbox_screen(const UiState *s)
      * 4:3) y en los costados quedan los FPS y el botón de salir; tocar la
      * imagen muestra u oculta los datos (antes tapaban la parte de arriba
      * del juego y dibujarlos costaba más de 10 ms por cuadro) */
-    bool ovl = s->run_diag;
+    bool ovl = s->run_diag, toca = s->touch || r->state != RUN_ACTIVE; /* v0.20.32 */
     if (ok) {
         int h, w, ix, iy;
         if (ovl) {
@@ -1539,11 +1539,13 @@ static void draw_xbox_screen(const UiState *s)
             if (mw) {
                 snprintf(t, sizeof(t), "%dx%d", img.w, img.h);
                 gfx_text(22, 74, 15, C_ON_VAR, t);
-                gfx_text_fit(14, UI_H - 62, 14, mw - 20, C_ON_VAR, "Toca la imagen");
-                gfx_text_fit(14, UI_H - 42, 14, mw - 20, C_ON_VAR, "para ver los datos");
+                gfx_text_fit(14, UI_H - 62, 14, mw - 20, C_ON_VAR, toca ? "Toca la imagen" : "− y + juntos:");
+                gfx_text_fit(14, UI_H - 42, 14, mw - 20, C_ON_VAR, toca ? "para ver los datos" : "menú y salir");
             }
             int rw = UI_W - ix - w; /* el de la derecha */
-            if (rw >= 150) {
+            if (!toca) {
+                /* v0.20.32: tocar no hace nada: sin el botón */
+            } else if (rw >= 150) {
                 gfx_rrect(ix + w + 12, UI_H - 64, rw - 24, 48, 24, C_SURF_HI);
                 gfx_text_center(ix + w + 12, rw - 24, UI_H - 52, 19, C_ON, "Salir");
             } else {
@@ -1728,13 +1730,13 @@ static void draw_xbox_screen(const UiState *s)
         ovl = true;
     }
     if (ovl) {
-        gfx_text_fit(20, 6, 18, UI_W - 40, C_ON_VAR, b);
+        gfx_text_fit(20, 6, 18, UI_W - 20 - 540, C_ON_VAR, b); /* v0.20.32: a la derecha va el control */
         /* aquí los botones son del juego: L3 + R3 vuelve al registro */
         gfx_rect(0, BOTBAR_Y, UI_W, 1, C_OUTLINE);
         /* los botones son del juego: para salir, tocar aquí (o L3 + R3) */
         gfx_rrect(UI_W - 330, BOTBAR_Y + 10, 310, 44, 22, C_SURF_HI);
-        gfx_text_center(UI_W - 330, 310, BOTBAR_Y + 21, 19, C_ON, "Toca aquí para salir");
-        gfx_text_fit(20, BOTBAR_Y + 4, 14, 880, C_ON_VAR, "Tocar la imagen oculta los datos");
+        gfx_text_center(UI_W - 330, 310, BOTBAR_Y + 21, 19, C_ON, toca ? "Toca aquí para salir" : "− y + juntos: menú");
+        gfx_text_fit(20, BOTBAR_Y + 4, 14, 880, C_ON_VAR, toca ? "Tocar la imagen oculta los datos" : "");
         const UsbStats *us = usb_stats();
         snprintf(b, sizeof(b), "Control: %s · el juego lo leyó %u veces", us->operational ? "USB activo" : "USB sin iniciar",
                  us->polls);

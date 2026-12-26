@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.31"
+#define APP_VER   "0.20.32"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -164,6 +164,7 @@ static bool g_wide;
 static unsigned g_scale = 1; /* v0.20.0: escala interna con Vulkan */
 static unsigned g_vibra = VIBRA_NORMAL; /* v0.20.26 */
 static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
+static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
 static int g_brillo, g_contraste = 100, g_saturacion = 100, g_gamma = 100;
 
@@ -188,6 +189,7 @@ static void ajustes_guardar(void)
         fprintf(f, "red=%d\n", net_mode()); /* v0.23.0 */
         fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
         fprintf(f, "agacharse_caminando=%d\n", g_agacha ? 1 : 0); /* v0.20.28 */
+        fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
         fprintf(f, "brillo=%d\ncontraste=%d\nsaturacion=%d\ngamma=%d\n", g_brillo, g_contraste, g_saturacion, g_gamma);
         fclose(f);
     }
@@ -229,6 +231,8 @@ static void ajustes_leer(void)
             g_vibra = v;
         } else if (sscanf(line, "agacharse_caminando=%u", &v) == 1) {
             g_agacha = v != 0;
+        } else if (sscanf(line, "tocar_datos=%u", &v) == 1) {
+            g_ui.touch = g_toque = v != 0;
         } else if (sscanf(line, "fps=%u", &v) == 1) {
             g_fps_on = v != 0;
         } else {
@@ -1259,6 +1263,12 @@ static void menu_build(int act)
             }
             break;
         }
+        r = menu_add("Datos al tocar la pantalla", true, false); /* v0.20.32 */
+        if (HIT) {
+            g_ui.touch = g_toque = !g_toque, save = true;
+            g_ui.run_diag = false;
+        }
+        MENU_VAL(r, "%s", g_toque ? "Sí" : "No");
         r = menu_add("Traductor (JIT)", true, false);
         if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
         MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
@@ -1907,7 +1917,8 @@ int main(int argc, char **argv)
                 if (cap_now) {
                     /* el juego no los ve */
                 } else if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
-                    (tx >= 0 && ui_run_touch(&g_ui, tx, ty))) {
+                    /* v0.20.32: jugando, un toque sin querer no hace nada (se elige en el menú) */
+                    (tx >= 0 && (g_toque || g_run.state != RUN_ACTIVE) && ui_run_touch(&g_ui, tx, ty))) {
                     g_ui.run_screen = false;
                     if (g_run.state == RUN_ACTIVE && diag_on()) {
                         diag_full(&g_run, "se salió de la pantalla del juego");

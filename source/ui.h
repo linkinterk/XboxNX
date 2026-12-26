@@ -69,6 +69,7 @@ typedef struct UiState {
     int stage_back;          /* la pantalla a la que vuelve */
     bool run_screen;         /* X: ver la pantalla del Xbox en vez del registro */
     bool run_diag;           /* v0.18.68: los datos encima del juego (tocar la imagen) */
+    bool touch;              /* v0.20.32: al jugar, tocar la pantalla muestra los datos (si no, no hace nada) */
     unsigned eff_scale;      /* v0.20.10: la resolución interna que se usa ahora (0: todavía no) */
     bool wide;               /* v0.18.84: la imagen estirada a 16:9 (toda la pantalla) */
     char console[96];        /* v0.18.84: idioma, región y pantalla (en la biblioteca) */

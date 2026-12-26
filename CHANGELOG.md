@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.32
+
+- **Tocar la pantalla al jugar ya no muestra los datos** ni saca del juego sin querer. Quien los quiera ver: menú (− y +) → General → "Datos al tocar la pantalla: Sí". El menú se sigue pudiendo tocar.
+- En los datos, el texto del control ya no se encima con el de los FPS.
+
 ## 0.20.31
 
 - El autor que muestra el Homebrew Menu ahora es **Linkinterk**. Los créditos de hakuX y de los demás proyectos siguen en el README.
