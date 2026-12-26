@@ -1063,6 +1063,24 @@ static int vs_draw(const GpuDraw *d, const VsProg *p, VkrDrawState *st, const fl
 static float *s_tv;
 static uint32_t s_tvn;
 
+static uint64_t ns_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+
+/* v0.20.27: transformar vértices aquí es lento (el programa del juego, paso por
+ * paso), y el pipeline de mientras interpreta también los colores: de 5 a 10 ms
+ * de la gráfica cada uno. Al empezar una parte nueva, con 200 modelos cuyo
+ * pipeline se está compilando, un cuadro tardaba casi un segundo, y eran cuatro
+ * segundos así. Pasado este tiempo en un cuadro, los modelos que falten no se
+ * dibujan en ese cuadro: aparecen en cuanto su pipeline está. Los dibujos chicos
+ * (rectángulos: el fondo, las letras) y los que miden visibilidad, siempre. */
+#define CPUV_TOPE_NS 12000000u
+#define CPUV_CHICO 48u
+static uint64_t s_cpuv_ns;
+
 static bool vs_cpu(const GpuDraw *d, const VsProg *p, const float *pk, uint32_t nv)
 {
     if (!grow((void **)&s_tv, &s_tvn, nv, GPU_VERT_FLOATS * sizeof(float))) {
@@ -1198,9 +1216,16 @@ bool gvk_draw(const GpuDraw *d)
             return true;
         }
         g_st->vs_wait++; /* su pipeline se está compilando */
+        st.no_spec = vkr_vsh_pending(V); /* (si falló, no: ese se queda así) */
+        if (st.no_spec && s_cpuv_ns > CPUV_TOPE_NS && n > CPUV_CHICO && !d->query) {
+            g_st->vs_skip++;
+            return true;
+        }
+        uint64_t t0 = ns_now();
         if (!vs_cpu(d, p, pk, n)) {
             return false;
         }
+        s_cpuv_ns += ns_now() - t0;
         verts = s_tv;
     } else {
         se_lee_log(d, NULL, NULL, n);
@@ -1409,13 +1434,6 @@ void gvk_flush_surface_async(uint32_t pa)
 /* v0.22.4: un informe listo: a la RAM, como el NV2A (hora, cuenta y al final
  * la marca de hecho; mientras, D3D lo ve pendiente y usa el anterior) */
 static uint64_t s_rep_t[256]; /* cuándo se pidió cada uno (por su dirección) */
-static uint64_t ns_now(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
-}
-
 static void report_write(uint32_t pa, uint64_t stamp, uint32_t count)
 {
     uint64_t dt = ns_now() - s_rep_t[(pa >> 4) & 255];
@@ -1507,6 +1525,7 @@ void gvk_end_frame(void)
         revive();
     }
     s_frame++;
+    s_cpuv_ns = 0;
     gvk_query_poll();
 }
 

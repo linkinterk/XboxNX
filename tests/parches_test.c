@@ -1,0 +1,66 @@
+/* parches.c: solo el juego y el código que son. SPDX-License-Identifier: GPL-3.0-or-later */
+#include "parches.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { printf("FALLA línea %d: %s\n", __LINE__, #c); fails++; } } while (0)
+
+static Vm vm;
+#define BASE 0x10000u
+#define SPAN 0x40000u
+
+/* La función de la carga: guarda, llama a la hora, resta, y compara con 16. */
+static const uint8_t k_cod[22] = {0x51, 0x55, 0x56, 0x8B, 0xE9, 0xE8, 1, 2, 3, 4, 0x8B, 0x75, 0x18, 0x8B, 0xC8, 0x2B, 0xCE, 0x83, 0xF9, 0x10, 0x0F, 0x82};
+
+static void imagen(uint32_t titulo)
+{
+    static uint8_t z[VM_PAGE];
+    for (uint32_t i = 0; i < VM_PAGE; i++) {
+        z[i] = (uint8_t)(i % 7 ? i * 31 : 0x51); /* muchos principios falsos */
+    }
+    for (uint32_t p = 0; p < SPAN; p += VM_PAGE) {
+        if (p != 0x20000) { /* una página sin memoria en medio */
+            CHECK(vm_write(&vm, BASE + p, z, VM_PAGE));
+        }
+    }
+    vm_wr32(&vm, BASE + 0x118, BASE + 0x180);
+    vm_wr32(&vm, BASE + 0x180 + 8, titulo);
+}
+
+int main(void)
+{
+    const uint32_t en[] = {BASE + 0x7CF0, BASE + 0x9000 - 5, BASE + 0x9000 - 20, BASE + SPAN - 22, BASE + 0x1000};
+    CHECK(vm_init(&vm));
+    CHECK(vm_alloc_at(&vm, BASE, 0x20000) && vm_alloc_at(&vm, BASE + 0x21000, SPAN - 0x21000));
+    if (fails) {
+        return 1;
+    }
+    for (unsigned i = 0; i < sizeof(en) / sizeof(en[0]); i++) {
+        imagen(0x4D530051u);
+        CHECK(vm_write(&vm, en[i], k_cod, sizeof(k_cod)));
+        CHECK(parches_aplicar(&vm, BASE, SPAN) == 1);
+        uint8_t r[22];
+        CHECK(vm_read(&vm, en[i], r, sizeof(r)) && r[19] == 2);
+        r[19] = 0x10;
+        CHECK(!memcmp(r, k_cod, sizeof(r))); /* nada más cambió */
+        CHECK(strstr(parches_nota(), "Conker"));
+        CHECK(parches_aplicar(&vm, BASE, SPAN) == 0); /* ya no es ese código */
+    }
+    /* otro juego; apagado; dos veces; ninguna */
+    imagen(0x4D530064u);
+    CHECK(vm_write(&vm, en[0], k_cod, sizeof(k_cod)) && parches_aplicar(&vm, BASE, SPAN) == 0 && *vm_host(&vm, en[0] + 19) == 0x10);
+    CHECK(!parches_nota()[0]);
+    imagen(0x4D530051u);
+    CHECK(vm_write(&vm, en[0], k_cod, sizeof(k_cod)));
+    parches_on = false;
+    CHECK(parches_aplicar(&vm, BASE, SPAN) == 0 && *vm_host(&vm, en[0] + 19) == 0x10 && strstr(parches_nota(), "apagado"));
+    parches_on = true;
+    CHECK(vm_write(&vm, en[1], k_cod, sizeof(k_cod)));
+    CHECK(parches_aplicar(&vm, BASE, SPAN) == 0 && *vm_host(&vm, en[0] + 19) == 0x10 && *vm_host(&vm, en[1] + 19) == 0x10);
+    CHECK(strstr(parches_nota(), "más de una vez"));
+    imagen(0x4D530051u);
+    CHECK(parches_aplicar(&vm, BASE, SPAN) == 0 && strstr(parches_nota(), "no está"));
+    printf(fails ? "parches: %d fallas\n" : "parches: todo bien\n", fails);
+    return fails != 0;
+}

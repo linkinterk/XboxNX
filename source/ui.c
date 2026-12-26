@@ -24,6 +24,7 @@
 #include "apu/apu.h"
 #include "nv2a_sw.h"
 #include "prof.h"
+#include "parches.h"
 #include "sampler.h"
 #include "usb/usb.h"
 
@@ -928,7 +929,7 @@ static void diag_end(const UiState *s)
 
 /* v0.20.24: cada tirón (más de 70 ms entre dos cuadros), y qué se hizo mientras */
 typedef struct {
-    uint64_t t, game, kf, sd, dec, pb, gpu, qw, ups, pbw;
+    uint64_t t, game, kf, sd, dec, pb, gpu, qw, ups, pbw, carga;
     unsigned cpuv, splits, draws, dpc;
 } Foto;
 static const Runner *g_tir_run;
@@ -951,14 +952,14 @@ static void tiron_flip(void)
     uint64_t runs, waits;
     Foto f = {.t = prof_now_ns(), .game = r->k->now_ns, .kf = r->kfast, .sd = r->kns[219], .dec = r->cpu.st_t_dec, .gpu = gs->ns_busy,
               .qw = gs->ns_qwait, .ups = gs->upload_bytes, .cpuv = gs->vs_wait, .splits = gs->splits, .draws = gs->draws,
-              .dpc = r->k->isrs_dpc};
+              .dpc = r->k->isrs_dpc, .carga = r->k->carga_ns};
     hw_pfifo_stats(&runs, &f.pb, &waits, &f.pbw);
     if (p.t && f.t - p.t > 70000000u && f.t - p.t < 60000000000ull && f.game >= p.game) {
         unsigned n = g_tir_n;
         if (n < sizeof(g_tir) / sizeof(g_tir[0])) {
             g_tir[n].at = time(NULL);
             g_tir[n].d = (Foto){f.t - p.t, f.game - p.game, f.kf - p.kf, f.sd - p.sd, f.dec - p.dec, f.pb - p.pb, f.gpu - p.gpu, f.qw - p.qw,
-                                f.ups - p.ups, f.pbw - p.pbw, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
+                                f.ups - p.ups, f.pbw - p.pbw, f.carga - p.carga, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
             g_tir[n].que[0] = 0;
             if (f.t - p.t > 250000000u) {
                 sampler_reciente((unsigned)((f.t - p.t) / 1000000u), g_tir[n].que, sizeof g_tir[n].que);
@@ -985,9 +986,9 @@ static void tirones(FILE *f, double tps)
             strftime(ts, sizeof(ts), "%H:%M:%S", tm);
         }
         fprintf(f, "  %s %4.0f ms · el juego avanzó %.0f ms · %u dibujos · push buffer %.0f ms (lo esperó %.0f) · hilo GPU %.0f ms (lo esperaron %.0f) · SD %.0f ms · "
-                   "traducir %.0f ms · la hora %llu veces · texturas %.1f MB · %u dibujos sin pipeline · %u partes · %u ISR en un DPC\n",
+                   "traducir %.0f ms · la hora %llu veces · texturas %.1f MB · %u dibujos sin pipeline · %u partes · %u ISR en un DPC · reloj adelantado %.0f ms\n",
                 ts, d->t / 1e6, d->game / 1e6, d->draws, d->pb / 1e6, d->pbw / 1e6, d->gpu / 1e6, d->qw / 1e6, d->sd / 1e6, (double)d->dec / tps * 1e3,
-                (unsigned long long)d->kf, d->ups / 1048576.0, d->cpuv, d->splits, d->dpc);
+                (unsigned long long)d->kf, d->ups / 1048576.0, d->cpuv, d->splits, d->dpc, d->carga / 1e6);
         if (g_tir[i].que[0]) {
             fprintf(f, "      %s\n", g_tir[i].que);
         }
@@ -1104,6 +1105,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
     uint64_t rch = RDELTA(rc_hit, p_rch), rcm = RDELTA(rc_miss, p_rcm);
     p_rch = rc_hit, p_rcm = rc_miss;
     double tps = js.ticks_per_s ? (double)js.ticks_per_s : 1e9;
+    static char parche[160]; /* v0.20.27 */
     FILE *f = fopen(SUM_FILE, started ? "a" : "w");
     if (f) {
         if (!started) {
@@ -1119,6 +1121,10 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             fprintf(f, "Pantalla directa: %s\n", gpu_direct_live() ? "sí" : gpu_direct_ready() ? "lista, todavía no" : "no");
         }
         started = true;
+        if (strcmp(parche, parches_nota())) {
+            snprintf(parche, sizeof(parche), "%s", parches_nota());
+            fprintf(f, "%s\n", parche[0] ? parche : "(sin cambios en el código del juego)");
+        }
         struct tm *tm = localtime(&now);
         char ts[16] = "?";
         if (tm) {
@@ -1204,12 +1210,15 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             }
             fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
             { /* v0.20.26 */
-                static unsigned p_fh, p_fp, p_fc, p_vib, p_ced;
+                static unsigned p_fh, p_fp, p_fc, p_vib, p_ced, p_vm, p_vsk;
                 unsigned fp, fc, fh = sw_fijos(&fp, &fc), vib = nc_pad_rumble_n(), ced = s->run && s->run->k ? s->run->k->cedidos : 0;
+                unsigned vm = nc_pad_rumble_msgs();
                 uint16_t vg = 0, vc = 0;
                 nc_pad_rumble(0, &vg, &vc);
-                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u · vibración: %u cambios (ahora %u y %u)\n",
-                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(vib, p_vib), vg, vc);
+                fprintf(f, "Modelos que no cambian: %u dibujos sin convertirlos, %u guardados, %u cambiados · turnos cedidos mientras esperaba a la GPU: %u · vibración: %u avisos del juego, %u cambios (ahora %u y %u) · %u dibujos dejados para cuando su efecto esté listo\n",
+                        RDELTA(fh, p_fh), RDELTA(fp, p_fp), RDELTA(fc, p_fc), RDELTA(ced, p_ced), RDELTA(vm, p_vm), RDELTA(vib, p_vib), vg, vc,
+                        RDELTA(gs->vs_skip, p_vsk));
+                p_vm = vm, p_vsk = gs->vs_skip;
                 p_fh = fh, p_fp = fp, p_fc = fc, p_vib = vib, p_ced = ced;
             }
             static unsigned p_vsd, p_vsw, p_vdr;

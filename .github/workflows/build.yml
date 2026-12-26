@@ -51,6 +51,7 @@ jobs:
           APU_HILO=1 ./build-test/kernel_test build-test/t.iso
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/net_test tests/net_test.c source/vm.c -lm -lpthread && timeout 120 ./build-test/net_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/vibra_test tests/vibra_test.c source/vibra.c source/usb/xid.c && ASAN_OPTIONS=detect_leaks=0 ./build-test/vibra_test
+          gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/parches_test tests/parches_test.c source/parches.c source/vm.c && ASAN_OPTIONS=detect_leaks=0 ./build-test/parches_test
           sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev zlib1g-dev
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/act_test tests/actualizar_test.c source/actualizar.c -lcurl -lpthread && ./build-test/act_test
           mkdir -p build-test/registros build-test/github

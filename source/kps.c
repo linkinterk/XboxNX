@@ -686,6 +686,34 @@ static void irq_start(Kernel *k, uint32_t lines, uint8_t irql)
 #define CARGA_DIBUJOS 3000u
 static bool cargando(const Kernel *k) { return k->carga_prueba || hw_draws_since_flip() > CARGA_DIBUJOS; }
 
+/* v0.20.27: mientras carga, el tiempo del juego no va más lento que el de verdad.
+ * Cada instrucción cuenta 1 ns y tarda más de dos: con el procesador ocupado, un
+ * segundo del juego son más de dos. Jugando eso es lo que se quiere (el juego va
+ * más despacio en vez de saltar cuadros), pero hay cargas que avanzan por reloj:
+ * la de Conker, un paso cada 16 ms del juego, más de 200 pasos. En la consola son
+ * 3.4 s; aquí, de 7 a 9. Lo que falte se suma en cada vuelta, con un tope (la
+ * consola suspendida no cuenta). */
+#define CARGA_TOPE_NS 20000000u
+void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
+{
+    if (!cargando(k)) {
+        k->carga_real = 0;
+        return;
+    }
+    uint64_t t = ahora();
+    if (k->carga_real && t > k->carga_real && k->now_ns >= k->carga_juego) {
+        uint64_t real = t - k->carga_real, juego = k->now_ns - k->carga_juego;
+        if (real > juego) {
+            uint64_t falta = real - juego;
+            falta = falta < CARGA_TOPE_NS ? falta : CARGA_TOPE_NS;
+            k->now_ns += falta;
+            k->carga_ns += falta;
+        }
+    }
+    k->carga_real = t;
+    k->carga_juego = k->now_ns;
+}
+
 static bool otro_listo(const Kernel *k)
 {
     for (int i = 0; i < K_MAX_THREADS; i++) {

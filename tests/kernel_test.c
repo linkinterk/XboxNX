@@ -1616,6 +1616,8 @@ static void dpc_espera_tests(void)
 /* v0.20.26: un hilo que no para (Conker, pintando la barra de carga) y otro de
  * menos prioridad con trabajo: cargando, la mitad del tiempo es suyo; y cuando
  * el primero solo espera a la GPU, todo. */
+static uint64_t g_reloj;
+static uint64_t reloj_falso(void) { return g_reloj; }
 static void carga_tests(void)
 {
     double ms[3];
@@ -1653,10 +1655,10 @@ static void carga_tests(void)
                 k.threads[i].priority = k.threads[k.cur].priority - 1;
             }
         }
-        uint64_t t0 = k.now_ns;
+        uint64_t t0 = k.now_ns, c0 = k.carga_ns; /* sin lo que se le suma por el reloj de verdad */
         int uno = k.cur;
         bool quieto = false;
-        while (st == RUN_ACTIVE && k.now_ns - t0 < 200000000u) {
+        while (st == RUN_ACTIVE && k.now_ns - k.carga_ns - (t0 - c0) < 200000000u) {
             st = runner_slice(&g_run, 50000);
             if (modo == 2 && k.cur == uno && st == RUN_ACTIVE && hw_pfifo_on()) { /* como si diera vueltas esperando a la GPU */
                 g_run.cpu.idle = true;
@@ -1676,9 +1678,36 @@ static void carga_tests(void)
             hw_pfifo_hold(false);
         }
         CHECK(st == RUN_SYSTEM_STOP);
-        ms[modo] = (double)(k.now_ns - t0) / 1e6;
+        ms[modo] = (double)(k.now_ns - k.carga_ns - (t0 - c0)) / 1e6;
+        CHECK(modo == 1 || k.carga_ns == c0);
     }
-    k.carga_prueba = false;
+    /* v0.20.27: cargando, el reloj del juego no va más lento que el de verdad */
+    {
+        uint64_t g0 = k.now_ns, s0 = k.carga_ns;
+        g_reloj = 1000000000u;
+        k.carga_prueba = false;
+        kps_carga_reloj(&k, reloj_falso);
+        g_reloj += 5000000u;
+        kps_carga_reloj(&k, reloj_falso);
+        CHECK(k.now_ns == g0); /* jugando no se toca */
+        k.carga_prueba = true;
+        kps_carga_reloj(&k, reloj_falso); /* la primera vez solo mira */
+        CHECK(k.now_ns == g0);
+        for (int i = 0; i < 1000; i++) { /* 1 ms del juego en 2.2 de verdad */
+            k.now_ns += 1000000u, g_reloj += 2200000u;
+            kps_carga_reloj(&k, reloj_falso);
+        }
+        CHECK(k.now_ns - g0 == 2200000000u && k.carga_ns - s0 == 1200000000u);
+        k.now_ns += 3000000u, g_reloj += 1000000u; /* el juego más rápido: así se queda */
+        kps_carga_reloj(&k, reloj_falso);
+        CHECK(k.now_ns - g0 == 2203000000u);
+        g_reloj += 60000000000u; /* la consola suspendida */
+        kps_carga_reloj(&k, reloj_falso);
+        CHECK(k.now_ns - g0 == 2223000000u);
+        k.carga_prueba = false;
+        kps_carga_reloj(&k, reloj_falso);
+        CHECK(!k.carga_real);
+    }
     printf("3g un hilo que carga detrás de uno que no para: jugando %.0f ms, cargando %.0f ms, si el otro espera a la GPU %.0f ms\n", ms[0], ms[1], ms[2]);
     CHECK(ms[0] > 40 && ms[1] < 20 && ms[1] * 3 < ms[0]);
     CHECK(!hw_pfifo_on() || ms[2] * 2 < ms[0]);

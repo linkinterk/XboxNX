@@ -2,6 +2,15 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.27
+
+- **Halo 2, la niebla que tapaba todo** (con Vulkan). En algunas zonas el juego pone la niebla al final, leyendo la profundidad de la escena como si fuera una imagen. Halo 2 guarda la distancia tal cual, y XboxNX la guarda en la gráfica de otra forma, más precisa de cerca: se la daba al juego sin convertirla, y todo parecía estar lejísimos. Ahora la convierte. Venía de la 0.20.21.
+- **Conker, las cargas de 7 a 9 segundos.** Los cambios de la 0.20.25 y la 0.20.26 no las acortaron, y la explicación de la 0.20.26 estaba mal: Conker no tiene un segundo hilo que cargue. La función que carga el nivel avanza un paso cada 16 ms del reloj del juego, y son más de 200 pasos. En la consola dan 3.4 segundos; aquí, cargando, ese reloj iba a menos de la mitad. Dos cambios:
+  - Mientras un juego carga (miles de dibujos sin mostrar un cuadro), su reloj no va más lento que el de verdad.
+  - Conker da un paso cada 2 ms en vez de cada 16. Es un número cambiado en la memoria, al abrirlo; la ISO no se toca. Jugando no cambia nada. Se apaga con `sin_parches.txt`.
+- **La primera vez que se entra a una parte nueva**, los cuadros de casi un segundo mientras se compilan los efectos: ahora los compilan dos hilos, y lo que todavía no tiene su efecto listo aparece un momento después en vez de frenar todo. Las veces siguientes ya están guardados.
+- `resumen.txt` cuenta todos los avisos de vibración del juego, y cuánto se adelantó el reloj en cada carga.
+
 ## 0.20.26
 
 - **Vibración del control.** Los dos motores del control del Xbox van a las dos bandas de los Joy-Con y del Pro. Se elige en el menú, pestaña Controles: No, Suave, Normal o Fuerte. En pausa y en el menú, el control queda quieto.

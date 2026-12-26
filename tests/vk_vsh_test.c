@@ -242,6 +242,27 @@ int main(int argc, char **argv)
                 else { malos++; if (malos < 12) printf("prog %d punto %d: CPU %08X GPU %08X (oD0 %g %g %g %g)\n", k, i, x, y, o[4], o[5], o[6], o[7]); }
             }
         }
+        /* v0.20.27: muchos modelos en un cuadro sin su pipeline: los que pasan
+         * del tope se dejan (y ninguno después de que está) */
+        if (k == 0 && argc < 3) {
+            unsigned q0 = st.vs_skip, w1 = st.vs_wait, g1 = st.vs_draws;
+            CHECK(q0 == 0);
+            setenv("RECOMP_VKR_PJ_MS", "300", 1); /* como en la consola */
+            for (int v = 0; v < 6 && st.vs_skip == q0; v++) {
+                d.blend = true, d.sfac = 0x302 + (unsigned)v % 3, d.dfac = 1 - (unsigned)v / 3, d.beq = 0x8006; /* otro pipeline */
+                gvk_clear_color(FA, W * 4, H, 0, 0, W, H, 0, 0xF);
+                for (int t = 0; t < 3000 && st.vs_skip < q0 + 3; t++) CHECK(gvk_draw(&d));
+                gvk_flush_surface_async(FA);
+                gvk_end_frame();
+            }
+            printf("tope por cuadro: %u en la CPU, %u dejados, %u en la GPU\n", st.vs_wait - w1 - (st.vs_skip - q0), st.vs_skip - q0, st.vs_draws - g1);
+            CHECK(st.vs_skip >= q0 + 3 && st.vs_wait - w1 > st.vs_skip - q0);
+            usleep(1200000);
+            unsetenv("RECOMP_VKR_PJ_MS");
+            unsigned q1 = st.vs_skip, g2 = st.vs_draws;
+            for (int t = 0; t < 20; t++) CHECK(gvk_draw(&d));
+            CHECK(st.vs_skip == q1 && st.vs_draws == g2 + 20);
+        }
         nv2a_vsh_program_destroy(&prog);
     }
     printf("%d programas, %d puntos: %d distintos, %d con NaN/infinito distintos; %u dibujos en la GPU, %u mientras compilaba\n",

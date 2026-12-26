@@ -122,7 +122,7 @@ Todo queda en `sd:/switch/XboxNX/`:
 
 Para probar sin alguna parte, crea un archivo vacío con ese nombre: `jit_simple.txt`,
 `sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`, `sin_perfil_gpu.txt`,
-`sin_guardar_modelos.txt`.
+`sin_guardar_modelos.txt`, `sin_parches.txt`.
 
 ### Mandar los registros solos a tu GitHub
 

@@ -189,6 +189,7 @@ typedef struct GpuStats {
     uint64_t zp_ns;       /* cuánto tardó cada uno desde que se pidió */
     unsigned vk_reused; /* v0.22.0: dibujos cuyos vértices ya estaban en la memoria de la GPU */
     unsigned vs_wait; /* v0.21.0, Vulkan: dibujos con los vértices en la CPU mientras su pipeline se compila */
+    unsigned vs_skip; /* v0.20.27: de esos, los que no se dibujaron: ya se había ido mucho tiempo del cuadro en otros */
     unsigned vs_deferred; /* dibujos que esperaron un cuadro a que su programa se compile (los hizo la CPU) */
     bool sso;             /* programas por etapa: el fragment shader se compila una sola vez */
     uint64_t ns_link;     /* tiempo compilando programas */

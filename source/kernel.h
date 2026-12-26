@@ -253,6 +253,9 @@ typedef struct Kernel {
     bool cede;                   /* el hilo actual solo espera a la GPU: el turno, para otro */
     bool turno_corto;            /* y ese turno es corto (runner.c) */
     bool carga_prueba;           /* pruebas: como si estuviera cargando */
+    /* v0.20.27: cargando, el reloj del juego sigue al de verdad (kps_carga_reloj) */
+    uint64_t carga_real, carga_juego; /* la última vez que se miró: el de verdad y el del juego */
+    uint64_t carga_ns;           /* lo que se le sumó en total */
     unsigned cedidos;            /* cuántas veces */
 } Kernel;
 
@@ -350,6 +353,8 @@ void kps_idle_skip(Kernel *k, bool own); /* own: el bucle solo mira variables de
 /* Avanza el tiempo, dispara temporizadores, despierta esperas y elige el
  * siguiente hilo (o un DPC). Devuelve false si no hay nada que correr. */
 bool kps_schedule(Kernel *k, struct Cpu *c, bool preempt);
+/* v0.20.27: en cada vuelta de runner_slice, con la hora de verdad */
+void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void));
 /* El hilo actual terminó con este estado. */
 void kps_exit(Kernel *k, uint32_t status);
 /* Vuelve de un DPC (stub 0x3FE). */

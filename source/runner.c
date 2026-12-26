@@ -513,6 +513,7 @@ RunState runner_slice(Runner *r, uint64_t max)
         if (k->cur >= 0 && !k->in_dpc) {
             k->threads[k->cur].instructions += done;
         }
+        kps_carga_reloj(k, prof_now_ns); /* v0.20.27 */
         /* v0.18.70: el hilo del sonido sigue al tiempo del juego en cada
          * vuelta (antes solo al replanificar: un hilo que calculaba o
          * esperaba sin llamar al kernel lo dejaba parado hasta 16 ms) */

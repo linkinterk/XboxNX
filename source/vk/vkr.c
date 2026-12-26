@@ -329,6 +329,8 @@ struct VkrContext {
     pthread_cond_t pj_cond;
     struct PipeEntry *pj_head, *pj_tail;
     int pj_started, pj_quit, pj_done;
+    pthread_t pj_th2;           /* XboxNX v0.20.27: a second compile thread (pipe_worker2) */
+    int pj_two;
     pthread_t pj_th, warm_th;   /* XboxNX: joined in vkr_destroy (see there) */
     int warm_join;
     /* The driver's pipeline cache (Switch: on the SD card, see pcache_load):
@@ -429,6 +431,7 @@ struct VkrContext {
         /* XboxNX: read as a texture (vkr_zeta_tex): its guest size, whether the
          * image can be sampled, what has been drawn into it, and the copy */
         uint32_t gw, gh, gen, copied;
+        float wk, wk_near;              /* v0.20.27: W-buffered draws in it: their K (1 - K/w), and near_draw's; 0: Z */
         int samp;
         VkImageView zview, sview;       /* its depth and its stencil */
         VkImage ci;
@@ -522,6 +525,7 @@ struct VkrContext {
     double prof_thr, ts_period;
     unsigned prof_said, prof_slow;
     uint32_t pipe_cache_hits;           /* pipelines made at once from the cache (pipe_entry) */
+    int pipe_pend;                      /* XboxNX: get_pipeline's last compiled program is still compiling */
     uint32_t pipe_kind;                 /* get_pipeline's last: 0 specialized, 1 interpreter fallback */
     uint32_t n_draw_spec, n_draw_interp; /* draws per kind, for the stats line */
     uint32_t n_draw_waits;               /* h2nx: of the last, left out (light_waits) */
@@ -2112,6 +2116,57 @@ int vkr_warm_progress(VkrContext *c, uint32_t *done, uint32_t *total)
 
 /* Compiles specialized pipelines in the background: one took ~90 ms on
  * Honeykrisp (once; Mesa's disk cache has it after that). */
+/* RECOMP_VKR_PJ_MS (tests): what each compile takes, at least. */
+static void pj_slow(void)
+{
+    const char *e = getenv("RECOMP_VKR_PJ_MS");
+    if (e && atoi(e) > 0) {
+        struct timespec ts = {atoi(e) / 1000, (long)(atoi(e) % 1000) * 1000000L};
+        nanosleep(&ts, NULL);
+    }
+}
+
+/* XboxNX v0.20.27: the second compile thread. A new part of a game brings 20
+ * or more pipelines at once, 100 to 500 ms each: four seconds in one thread.
+ * It only takes work; the cache file is pipe_worker's. */
+static void *pipe_worker2(void *arg)
+{
+    VkrContext *c = (VkrContext *)arg;
+    vkr_thread_place(2, 0);
+#if defined(__SWITCH__)
+    extern void xbox_nx_thread_name(const char *name);
+    extern void xbox_nx_game_first(int on);
+    xbox_nx_thread_name("VKCOMPILE2");
+#endif
+    pthread_mutex_lock(&c->pj_lock);
+    for (;;) {
+        struct PipeEntry *e;
+        VkPipeline p;
+        while (!c->pj_head && !c->pj_quit)
+            pthread_cond_wait(&c->pj_cond, &c->pj_lock);
+        if (c->pj_quit)
+            break;
+        e = c->pj_head;
+        c->pj_head = e->next_job;
+        if (!c->pj_head)
+            c->pj_tail = NULL;
+        pthread_mutex_unlock(&c->pj_lock);
+        pj_slow();
+#if defined(__SWITCH__)
+        xbox_nx_game_first(1);
+#endif
+        p = create_pipeline(c, e->key);
+#if defined(__SWITCH__)
+        xbox_nx_game_first(0);
+#endif
+        pthread_mutex_lock(&c->pj_lock);
+        e->built = p;
+        e->next_job = e;                /* done, even if it failed */
+    }
+    pthread_mutex_unlock(&c->pj_lock);
+    return NULL;
+}
+
 static void *pipe_worker(void *arg)
 {
     VkrContext *c = (VkrContext *)arg;
@@ -2161,6 +2216,7 @@ static void *pipe_worker(void *arg)
         if (!c->pj_head)
             c->pj_tail = NULL;
         pthread_mutex_unlock(&c->pj_lock);
+        pj_slow();
 #if defined(__SWITCH__)
         extern void xbox_nx_game_first(int on);              /* fb_present_nx.c */
         if (yield)
@@ -2195,6 +2251,7 @@ static int pj_start(VkrContext *c)
     if (pthread_create(&c->pj_th, NULL, pipe_worker, c) != 0)
         return 0;
     c->pj_started = 1;
+    c->pj_two = !getenv("RECOMP_VKR_PJ_ONE") && pthread_create(&c->pj_th2, NULL, pipe_worker2, c) == 0;
     return 1;
 }
 
@@ -2411,6 +2468,7 @@ add:
  * vkr_draw_vsh con nins 0 y prog_hash = índice; -1: no hay lugar, o el módulo
  * no se pudo hacer. */
 uint32_t vkr_vsh_kept(VkrContext *c) { return c->vs_kept_hits; }
+int vkr_vsh_pending(VkrContext *c) { return c->pipe_pend; }
 
 int vkr_vsh_register(VkrContext *c, uint32_t hash, const uint32_t *spv, size_t bytes, uint32_t consts)
 {
@@ -2523,6 +2581,17 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
         if (mode >= 2)
             memset(key + 8, 0, VKR_SPEC_WORDS * sizeof key[0]);   /* the combiners too */
     }
+    if (st->no_spec && key[5] < 2) {    /* XboxNX: made on the spot once, nothing queued for the compile thread */
+        memset(key + 8, 0, VKR_SPEC_WORDS * sizeof key[0]);
+        key[7] &= ~(64u | KEY_VOL | KEY_EYE);
+        c->pipe_kind = 1;
+        c->n_draw_interp++;
+        g_vkr_perf.interp++;
+        e = pipe_entry(c, key);
+        return e ? e->pipe : VK_NULL_HANDLE;
+    }
+    if (key[5] >= 2)
+        c->pipe_pend = 0;
     if (!(e = pipe_entry(c, key)))
         return VK_NULL_HANDLE;
     if (e->pending) {
@@ -2547,6 +2616,7 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
     if (key[5] >= 2) {
         /* XboxNX: ni el intérprete ni esperar: el que llama lo dibuja con los
          * vértices de la CPU mientras el hilo compila (gpu_vk.c) */
+        c->pipe_pend = e->pending;
         return VK_NULL_HANDLE;
     }
     if (0) {
@@ -3570,6 +3640,8 @@ void vkr_destroy(VkrContext *c)
             pthread_cond_wait(&c->pj_cond, &c->pj_lock);
         pthread_mutex_unlock(&c->pj_lock);
         pthread_join(c->pj_th, NULL);
+        if (c->pj_two)
+            pthread_join(c->pj_th2, NULL);
     }
     pcache_save(c, 1);
     if (s_pcache_ctx == c)
@@ -4545,6 +4617,7 @@ static int zeta_pipe(VkrContext *c)
     VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     VkPipelineRenderingCreateInfo ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     VkGraphicsPipelineCreateInfo pi = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 2 * sizeof(float)};
     VkShaderModule vs, fs;
     VkResult r;
 
@@ -4555,6 +4628,7 @@ static int zeta_pipe(VkrContext *c)
         di.bindingCount = 2; di.pBindings = b;
         CK(vkCreateDescriptorSetLayout(c->dev, &di, NULL, &c->zt_dsl));
         li.setLayoutCount = 1; li.pSetLayouts = &c->zt_dsl;
+        li.pushConstantRangeCount = 1; li.pPushConstantRanges = &pcr;
         CK(vkCreatePipelineLayout(c->dev, &li, NULL, &c->zt_layout));
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         CK(vkCreateSampler(c->dev, &si, NULL, &c->zt_near));
@@ -4674,6 +4748,10 @@ VkrTex *vkr_zeta_tex(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, int or
             wd[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; wd[i].pImageInfo = &di[i];
         }
         vkCmdPushDescriptorSet(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->zt_layout, 0, 2, wd);
+        {
+            const float k[2] = {z->wk, z->wk_near};
+            vkCmdPushConstants(c->cmd, c->zt_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof k, k);
+        }
         vkCmdDraw(c->cmd, 3, 1, 0, 0);
         vkCmdEndRendering(c->cmd);
         barrier(c, z->ci, VK_IMAGE_ASPECT_COLOR_BIT, CA, SR, CO, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, FS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -4730,8 +4808,11 @@ void vkr_clear(VkrContext *c, const float rgba[4], int clear_depth, float depth)
     memcpy(ca[0].clearValue.color.float32, rgba, 16);
     if (c->tags)
         ca[0].clearValue.color.float32[3] = 0.0f;   /* the rider tag: none */
-    if (clear_depth && c->zeta_cur >= 0)
+    if (clear_depth && c->zeta_cur >= 0) {
         c->zeta[c->zeta_cur].gen++;
+        if (!c->sc.offset.x && !c->sc.offset.y && c->sc.extent.width >= c->sw && c->sc.extent.height >= c->sh)
+            c->zeta[c->zeta_cur].wk = c->zeta[c->zeta_cur].wk_near = 0.0f;
+    }
     if (clear_depth) {
         ca[1].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT; ca[1].colorAttachment = 0;
         ca[1].clearValue.depthStencil.depth = depth; ca[1].clearValue.depthStencil.stencil = 0;
@@ -4754,8 +4835,11 @@ void vkr_clear_ds(VkrContext *c, int clear_depth, float depth, int clear_stencil
     ca.clearValue.depthStencil.depth = depth;
     ca.clearValue.depthStencil.stencil = stencil;
     vkCmdClearAttachments(c->cmd, 1, &ca, 1, &cr);
-    if (c->zeta_cur >= 0)
+    if (c->zeta_cur >= 0) {
         c->zeta[c->zeta_cur].gen++;
+        if (clear_depth && !c->sc.offset.x && !c->sc.offset.y && c->sc.extent.width >= c->sw && c->sc.extent.height >= c->sh)
+            c->zeta[c->zeta_cur].wk = c->zeta[c->zeta_cur].wk_near = 0.0f;
+    }
 }
 
 /* ---- offscreen targets ---------------------------------------------------
@@ -5823,8 +5907,15 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
     const VkrTex *none = vol ? c->white_vol : c->white_cube;
 
     c->work++;
-    if (c->zeta_cur >= 0 && ((st->depth_test && st->depth_write) || (st->stencil_test && st->stencil_write_mask)))
+    if (c->zeta_cur >= 0 && ((st->depth_test && st->depth_write) || (st->stencil_test && st->stencil_write_mask))) {
         c->zeta[c->zeta_cur].gen++;
+        if (st->w_buffer && st->depth_test && st->depth_write && !wbuf_in_frag()) {
+            /* XboxNX v0.20.27: as pcv[2] below */
+            if (near_draw(st))
+                c->zeta[c->zeta_cur].wk_near = st->wclip_min * 0.99f;
+            c->zeta[c->zeta_cur].wk = wbuf_near();
+        }
+    }
     if (!vkr_dedup(c) || !b->valid) {
         memset(b, 0, sizeof *b);
         b->valid = 1;

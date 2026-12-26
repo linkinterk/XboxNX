@@ -41,6 +41,7 @@ static const char *const k_strings[] = {"hakuX", "Microsoft Xbox Controller", "1
 
 static NcPadState g_pad[XID_PLAYERS];
 static uint16_t g_rumble[XID_PLAYERS][2];
+static unsigned g_rumble_msgs;
 static unsigned g_rumble_n; /* v0.20.26: cuántas veces lo cambió el juego */
 unsigned g_polls; /* para las estadísticas de ohci.c */
 
@@ -64,6 +65,7 @@ static void take_rumble(unsigned player, const uint8_t *r, int len)
         return;
     }
     uint16_t a = nc_rd16(r + 2), b = nc_rd16(r + 4);
+    g_rumble_msgs++;
     g_rumble_n += a != g_rumble[player][0] || b != g_rumble[player][1];
     g_rumble[player][0] = a;
     g_rumble[player][1] = b;
@@ -184,3 +186,4 @@ void nc_pad_rumble(unsigned player, uint16_t *left, uint16_t *right)
 }
 
 unsigned nc_pad_rumble_n(void) { return g_rumble_n; }
+unsigned nc_pad_rumble_msgs(void) { return g_rumble_msgs; }

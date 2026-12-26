@@ -46,6 +46,7 @@ typedef struct {
     int      clip_mode;
     float    clip_min, clip_max;
     uint64_t vs_id;                 /* XboxNX: not 0: the same number, the same vertices (vkr_draw_vsh) */
+    int no_spec;                    /* XboxNX v0.20.27: its own pipeline is being compiled: the interpreting one, and do not compile another */
     int vs_keep;                    /* XboxNX v0.20.26: in later frames too: worth keeping (vc_by_id) */
     int      vs_flags;              /* XboxNX: xnx_vsh.vert: 1 no specular colour, 2 its alpha is 1 */
     int      near_open;             /* h2nx: ZCLAMP: nothing is cut at the near plane (vertex programs) */
@@ -189,6 +190,7 @@ int vkr_draw(VkrContext *c, const VkrVertex *v, uint32_t nverts,
  * consts the 192 constants (float[192][4]). */
 /* XboxNX v0.21.0: ver vkr.c. Con el índice que da, vkr_draw_vsh(..., prog NULL,
  * nins 0, prog_hash = índice, ...); da 0 mientras su pipeline se compila. */
+int vkr_vsh_pending(VkrContext *c);        /* XboxNX v0.20.27: vkr_draw_vsh's last 0 was a pipeline still compiling (and not one that failed) */
 uint32_t vkr_vsh_kept(VkrContext *c);      /* draws that found their vertices uploaded (vs_id) */
 int vkr_vsh_register(VkrContext *c, uint32_t hash, const uint32_t *spv, size_t bytes, uint32_t consts);
 int vkr_draw_vsh(VkrContext *c, const float *in, uint32_t nverts, uint32_t nin,

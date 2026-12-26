@@ -473,6 +473,45 @@ static void profundidad(void)
     CHECK(!mal && gpu_stats()->ztex - van >= 10);
 }
 
+/* v0.20.27: con W-buffer (Halo 2) la RAM del Xbox lleva w; la gráfica, 1 - k/w. La
+ * niebla de Halo 2 lee esos bytes: leídos como estaban, todo quedaba lejísimos. */
+static void profundidad_w(void)
+{
+    const uint32_t ZT = 0x03A00000u, *pant = (uint32_t *)(void *)(ram + FA);
+    float w[160];
+    unsigned mal = 0, cerca = 0;
+    double peor = 0;
+    for (unsigned k = 0; k < 4; k++) {
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        gpu_clear_zeta(ZT, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 3);
+        for (int i = 0; i < 160; i++) { /* de 40 (el arma) a 16 millones (el cielo) */
+            w[i] = i < 20 ? 40.0f + (float)i * 9 : 256.0f * powf(1.0725f, (float)(i - 20));
+            g_w = w[i], g_clip = i < 20 ? 38.4f : 256.0f;
+            quad(FA, 0, i * 4, 0, i * 4 + 4, 400, ZT, false);
+        }
+        g_w = g_clip = 0;
+        g_fmt = 0x12;
+        quad(FA, ZT, 0, 0, W, H, 0, false); /* rojo, verde y azul: los bytes 2, 1 y 0 de los de arriba */
+        g_fmt = 0x41;
+        quad(FA, ZT, 0, 200, W, H, 0, false); /* y los tres de w */
+        g_fmt = 0;
+        gpu_flush_surface(FA), gpu_end_frame();
+        for (int x = 0; k && x < W; x++) {
+            uint32_t v = pant[300 * W + x] & 0xFFFFFF, alto = pant[100 * W + x] >> 8 & 0xFFFF;
+            double e = fabs((double)v - w[x / 4]) / w[x / 4], tope = w[x / 4] < 256 ? 0.02 : w[x / 4] < 1e5 ? 0.004 : w[x / 4] * 2.5e-7 + 0.004;
+            peor = w[x / 4] >= 256 && w[x / 4] < 1e5 && e > peor ? e : peor;
+            if (e > tope) {
+                if (mal++ < 4) printf("w %.0f salió %u\n", w[x / 4], v);
+            }
+            cerca += w[x / 4] < 256 && v < 256;
+            mal += pant[450 * W + x] != 0xFFFFFFFFu && (pant[450 * W + x] & 0xFFFFFF) != 0xFFFFFF; /* donde no se dibujó: lo más lejos */
+            (void)alto;
+        }
+    }
+    printf("profundidad con W-buffer: %u píxeles mal, %u de lo que está pegado a la cámara, error %.3f %%\n", mal, cerca, peor * 100);
+    CHECK(!mal && cerca >= 3 * 70);
+}
+
 int main(int argc, char **argv)
 {
     static uint32_t a[W * H], b[W * H];
@@ -674,6 +713,7 @@ int main(int argc, char **argv)
         gpu_perf_text(t, sizeof(t));
         se_lee();
     profundidad();
+    profundidad_w();
         gpu_perf_text(t, sizeof(t));
         printf("%s\n", t);
         CHECK(!strncmp(t, "La gráfica: ", 12) || !t[0]);
