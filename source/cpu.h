@@ -151,6 +151,8 @@ typedef struct CpuJitStats {
     bool on;
     uint64_t compiled;
     size_t used, size;
+    uint64_t corre, aparte; /* v0.20.40: bytes de lo que corre y del resto (desde el principio) */
+    bool grandes;           /* v0.20.40: el búfer, en múltiplos de 2 MB (páginas grandes) */
     uint32_t flushes;
     uint64_t decodes;  /* bloques decodificados (con o sin JIT) */
     uint64_t dec_ticks, dec_max; /* v0.18.68: su tiempo (todas) y la más lenta, en ticks */

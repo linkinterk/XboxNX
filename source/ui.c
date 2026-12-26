@@ -1131,7 +1131,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             strftime(ts, sizeof(ts), "%H:%M:%S", tm);
         }
         fprintf(f, "%s · %.1f FPS (mín %.1f) · juego %.0f%% · hilo del juego: CPU %u%% kernel %u%% audio %u%% GPU %u%% · "
-                   "buscar bloque %.1f%% (decodificar %.1f%%) · JIT vaciado %u · bloques %llu (%llu compartiendo) · "
+                   "buscar bloque %.1f%% (decodificar %.1f%%) · JIT vaciado %u, código %.0f + %.0f MB%s · bloques %llu (%llu compartiendo) · "
                    "hilo GPU %.0f%% · leídas al momento %llu (%.0f ms; textura %llu software %llu todo %llu tamaño %llu sin lugar %llu) · "
                    "esperando a la GPU %.1f%% · lecturas %llu (%.1f ms c/u) · hora rápida %.0f/s · C desde el JIT %.0fk/s · rehechos %u (memoria), %u (x87), %u (flags) · prioridad rápida %llu · "
                    "pantalla %u ms · decodificados %llu (%.1f us c/u) · sonido: %.0f cuadros/s, ocupado %.0f%%, atrasado %.0f ms, "
@@ -1143,7 +1143,8 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 ts, n ? fps_sum / n : 0.0, fps_min < 1e8 ? fps_min : 0.0, n ? 100.0 * spd_sum / n : 0.0,
                 (s->prof[PROF_CPU] + 5) / 10, (s->prof[PROF_KERNEL] + 5) / 10, (s->prof[PROF_APU] + 5) / 10,
                 (s->prof[PROF_GPU] + 5) / 10, all ? 100.0 * (double)get / (double)all : 0.0,
-                all ? 100.0 * (double)dec / (double)all : 0.0, fl, (unsigned long long)js.blocks,
+                all ? 100.0 * (double)dec / (double)all : 0.0, fl, js.corre / 1048576.0, js.aparte / 1048576.0,
+                js.grandes ? " en páginas grandes" : "", (unsigned long long)js.blocks,
                 (unsigned long long)js.chained, 100.0 * (double)busy / (dt * 1e9), (unsigned long long)sfl, sflns / 1e6,
                 (unsigned long long)why[0], (unsigned long long)why[1], (unsigned long long)why[2],
                 (unsigned long long)why[3], (unsigned long long)why[4], 100.0 * (double)wait / (dt * 1e9), (unsigned long long)rd,
@@ -1184,7 +1185,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                     }
                     static unsigned pwz;
                     unsigned wz = rr->k ? rr->k->waits_zero : 0;
-                    fprintf(f, " · esperas de plazo 0 sin cumplir %u\n", wz - pwz);
+                    fprintf(f, " · esperas de plazo 0 sin cumplir %u · esperas a la GPU preguntando: %u\n", wz - pwz, rr->k ? rr->k->sondeos : 0);
                     pwz = wz;
                 }
                 if (rr->k) { /* v0.20.35: en qué hilo se va el tiempo, y dónde esperan */

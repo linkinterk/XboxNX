@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.40
+
+- **Need for Speed: Underground, los tirones de medio segundo.** Para esperar a la gráfica, el juego le pregunta una y otra vez si ya terminó, sin parar. Esa pregunta es veinte veces más lenta en XboxNX que en la consola: esperar un cuadro, 17 milésimas, tardaba 330, y a veces 700. Ahora XboxNX se da cuenta de que solo está esperando, y salta directo al momento en que la gráfica termina. Vale para cualquier juego que espere así.
+- **Menos trabajo por cada dibujo** (con Vulkan), en todos los juegos. El hilo que prepara los dibujos comparaba y copiaba unos 8 KB en cada uno; ahora, alrededor de 2. En las capturas de prueba tarda entre un 15 y un 55 % menos por cuadro. Se nota en los juegos que mandan miles por cuadro, como Need for Speed y Conker.
+- **Halo 2 y los demás: el código del juego, mejor acomodado en la memoria.** Halo 2 se queda corto por el procesador, no por la gráfica. El código traducido de cada trozo del juego iba mezclado con sus datos y con caminos que casi nunca se usan: de cada seis páginas de memoria, corría una. Ahora lo que corre va junto, y la memoria se pide en páginas grandes, para que el procesador pierda menos tiempo buscando. La mejora depende de la consola: `resumen.txt` lo dice para poder compararla.
+
 ## 0.20.39
 
 - **Mortal Kombat: Shaolin Monks, de 12 FPS a su velocidad normal** (con Vulkan). El resplandor de la imagen sale de tres dibujos en superficies de 16 bits, y esos los hacía el procesador: 75 de los 82 ms de cada cuadro. Ahora los hace la gráfica. También se van las **manchas verdes**, que salían de ahí mismo. Vale para cualquier juego que dibuje en superficies de 16 bits más angostas que la pantalla.

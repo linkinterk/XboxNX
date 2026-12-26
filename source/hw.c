@@ -1348,6 +1348,35 @@ static void pb_run_(Kernel *k)
     g_hw.st.pb_stall = (unsigned)g_hw.stall;
 }
 
+/* v0.20.40: esperar a la GPU preguntando. D3DDevice_IsBusy compara PUT y GET del
+ * push buffer, y hay juegos que la llaman en un bucle hasta que diga que no
+ * (Need for Speed: Underground, en cada pantalla de carga y a media carrera).
+ * Cada vuelta son 16 instrucciones, 16 ns de su tiempo, pero leer los registros
+ * tarda aquí veinte veces más: esperar un vblank, 17 ms, tardaba 330. Si pregunta
+ * lo mismo SONDEOS veces seguidas sin hacer nada más, es una espera como las
+ * otras (kps_idle_skip): se espera al hilo de la GPU o se salta al vblank. */
+#define SONDEOS 64u
+#define SONDEO_NS 20000u /* más que eso entre una y otra: algo hizo */
+static void sondeo(Kernel *k, uint32_t get)
+{
+    static uint32_t visto;
+    static unsigned n;
+    static uint64_t antes;
+    if (get == nv_ld(NV_PFIFO_CACHE1_DMA_PUT) || get != visto) {
+        visto = get;
+        n = 0;
+        return;
+    }
+    uint64_t t = prof_now_ns();
+    n = t - antes < SONDEO_NS ? n + 1 : 0;
+    antes = t;
+    if (n >= SONDEOS) {
+        n = 0;
+        k->sondea = true;
+        __atomic_store_n(&k->irq_kick, 1, __ATOMIC_RELEASE); /* que la CPU vuelva ya */
+    }
+}
+
 static uint32_t nv_read(Kernel *k, uint32_t off, int size)
 {
     uint32_t word = off & ~3u, v;
@@ -1364,6 +1393,13 @@ static uint32_t nv_read(Kernel *k, uint32_t off, int size)
     case NV_USER_DMA_GET:
     case NV_USER_REF:
         v = nv_ld(word - NV_USER_DMA_PUT + NV_PFIFO_CACHE1_DMA_PUT);
+        if (word == NV_USER_DMA_GET) {
+            sondeo(k, v);
+        }
+        break;
+    case NV_PFIFO_CACHE1_DMA_GET:
+        v = nv_ld(word);
+        sondeo(k, v);
         break;
     case NV_PFB_WBC: v = 0; break;
     case NV_PTIMER_TIME_0: v = (uint32_t)k->now_ns & ~0x1Fu; break;

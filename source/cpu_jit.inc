@@ -49,11 +49,26 @@ static void jit_table_clear(void)
     memset(g_jtab, 0, sizeof(g_jtab));
 }
 
+#ifndef JIT_SIZE_MAX
 #define JIT_SIZE_MAX (128u << 20) /* con 32 MB, Halo 2 lo vaciaba decenas de veces */
+#endif
+
+/* v0.20.40: el código que corre, junto; lo demás (las Insn, los caminos lentos,
+ * los trocitos que unen bloques), aparte. Antes cada bloque iba entero, uno tras
+ * otro: de cada 1100 bytes corrían menos de 200, y el procesador, para seguir al
+ * juego, tenía que recorrer (y recordar) seis veces más páginas. El búfer va por
+ * trozos de 32 KB, primero lo que corre y luego lo demás: de lo uno a lo otro
+ * alcanza el salto más corto (tbnz, 32 KB). */
+#define JIT_TROZO 32768u
+#ifndef JIT_CORRE
+#define JIT_CORRE 8192u /* lo que se guarda para lo que corre */
+#endif
 
 static struct {
     uint8_t *rw, *rx;
-    size_t size, used;
+    size_t size, used; /* used: hasta dónde llegan los trozos empezados */
+    size_t hot, hot_end, cold, cold_end; /* v0.20.40: el trozo de ahora */
+    uint64_t nhot, ncold; /* bytes de lo uno y de lo otro (pruebas) */
     uint64_t compiled; /* bloques traducidos (para la pantalla) */
     uint32_t epoch; /* sube al vaciar el búfer: los bloques de antes ya no valen */
     bool tried, ok;
@@ -68,6 +83,10 @@ static struct {
 #endif
 } g_jit;
 
+#ifdef __SWITCH__
+bool vm_jit_crear(Jit *j, size_t size); /* v0.20.40: en páginas de 2 MB (vm_flat.inc) */
+#endif
+
 static bool jit_init(void)
 {
     if (g_jit.tried) {
@@ -78,7 +97,7 @@ static bool jit_init(void)
 #ifdef __SWITCH__
     /* 32 MB (el código de Halo 2 traducido no cabía en 8 y se vaciaba
      * seguido); si no hay memoria, menos */
-    for (g_jit.size = JIT_SIZE_MAX; R_FAILED(jitCreate(&g_jit.j, g_jit.size)); g_jit.size /= 2) {
+    for (g_jit.size = JIT_SIZE_MAX; !vm_jit_crear(&g_jit.j, g_jit.size); g_jit.size /= 2) {
         if (g_jit.size <= (4u << 20)) {
             return false;
         }
@@ -117,6 +136,29 @@ static void jit_begin_write(void)
         jitTransitionToWritable(&g_jit.j);
     }
 #endif
+}
+
+/* Vacía el búfer (todo menos las rutinas comunes). */
+static void jit_flush(void)
+{
+    g_jit.used = (g_jit.base + JIT_TROZO - 1) & ~(size_t)(JIT_TROZO - 1);
+    g_jit.hot = g_jit.hot_end = g_jit.cold = g_jit.cold_end = 0;
+    g_jit.epoch++;
+    jit_table_clear();
+    memset(g_jcnt, 0, sizeof(g_jcnt));
+    g_jcnt_next = 1;
+}
+
+/* Otro trozo; si no queda, vacía todo. */
+static void jit_trozo(void)
+{
+    if (g_jit.used + JIT_TROZO > g_jit.size) {
+        jit_flush();
+    }
+    g_jit.hot = g_jit.used;
+    g_jit.cold = g_jit.hot_end = g_jit.hot + JIT_CORRE;
+    g_jit.used += JIT_TROZO;
+    g_jit.cold_end = g_jit.used;
 }
 
 /* El código nuevo [off, off + len) ya escrito: visible para ejecutar. */
@@ -549,6 +591,9 @@ static void patch(Em *e, uint32_t *at)
     if ((*at & 0xFC000000u) == 0x14000000u) {
         *at |= (uint32_t)d & 0x3FFFFFFu;
     } else if ((*at & 0x7E000000u) == 0x36000000u) { /* tbz / tbnz */
+        if (d >= 8192 || d < -8192) {
+            e->full = true; /* no alcanza (JIT_TROZO lo evita) */
+        }
         *at |= ((uint32_t)d & 0x3FFFu) << 5;
     } else {
         *at |= ((uint32_t)d & 0x7FFFFu) << 5;
@@ -3376,7 +3421,7 @@ static void emit_link(Em *e, uint32_t target)
 }
 
 /* Al final del bloque: los trocitos que buscan (pone el EIP y va al
- * resolvedor común con x14 = la casilla) y las casillas. */
+ * resolvedor común con x14 = el "b" que hay que apuntar). */
 static void emit_links(Em *e)
 {
     for (unsigned k = 0; k < e->nlink; k++) {
@@ -3389,8 +3434,15 @@ static void emit_links(Em *e)
         intptr_t d = ((intptr_t)(same ? g_jit.same_rx : g_jit.resolve_rx) - (intptr_t)em_rx(e)) >> 2;
         E(e, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu));
     }
-    if (((uintptr_t)e->p & 7u) != 0) {
-        E(e, 0xD503201Fu); /* nop: las casillas alineadas a 8 */
+    e->nlink = 0;
+}
+
+/* La caché del último EIP variable: datos que se leen en cada ret, junto al
+ * código que corre (v0.20.40). */
+static void emit_ic(Em *e)
+{
+    if (e->ic_ldr_eip && ((uintptr_t)e->p & 7u) != 0) {
+        E(e, 0xD503201Fu); /* nop: alineada a 8 */
     }
     if (e->ic_ldr_eip && !e->full) { /* la caché: EIP (8 bytes con relleno) y su entrada */
         uint32_t *ic = e->p;
@@ -3410,7 +3462,6 @@ static void emit_links(Em *e)
         }
         e->ic_ldr_eip = NULL;
     }
-    e->nlink = 0;
 }
 
 /* Traduce el bloque; false si no hay JIT o no cupo. */
@@ -3520,11 +3571,7 @@ static void jit_flush_all(void)
     if (!g_jit.rw) {
         return;
     }
-    g_jit.used = g_jit.base;
-    g_jit.epoch++;
-    jit_table_clear();
-    memset(g_jcnt, 0, sizeof(g_jcnt));
-    g_jcnt_next = 1;
+    jit_flush();
 }
 
 #ifdef CPU_TEST_API
@@ -3660,7 +3707,7 @@ static bool jit_compile(Cpu *c, Block *b)
         jit_publish(0, len);
         jit_begin_write();
         g_jit.base = (len + 63) & ~(size_t)63;
-        g_jit.used = g_jit.base;
+        g_jit.used = (g_jit.base + JIT_TROZO - 1) & ~(size_t)(JIT_TROZO - 1);
     }
     bool xc_off = false;
     if (g_jit_lento < 0) {
@@ -3690,20 +3737,17 @@ static bool jit_compile(Cpu *c, Block *b)
         memset(&e, 0, sizeof(e)); /* v0.18.73: nada sin inicializar */
         /* primero las Insn (las funciones de C las reciben) y luego el código */
         size_t ibytes = sizeof(JHdr) + (((size_t)b->n * sizeof(Insn) + 15) & ~(size_t)15);
-        if (g_jit.used + ibytes + 4096 > g_jit.size) {
-            g_jit.used = g_jit.base;
-            g_jit.epoch++;
-            jit_table_clear();
-            memset(g_jcnt, 0, sizeof(g_jcnt));
-            g_jcnt_next = 1;
+        if (g_jit.hot + 256 > g_jit.hot_end || g_jit.cold + ibytes + 512 > g_jit.cold_end) {
+            jit_trozo();
         }
-        size_t data_off = g_jit.used;
+        const bool nuevo = g_jit.hot + JIT_CORRE == g_jit.hot_end; /* el trozo, sin nada todavía */
+        size_t data_off = g_jit.cold;
         JHdr hdr = {b->ppage, b->gen, b->eip, b->n};
         memcpy(g_jit.rw + data_off, &hdr, sizeof(hdr));
         memcpy(g_jit.rw + data_off + sizeof(JHdr), b->in, (size_t)b->n * sizeof(Insn));
         e.insn_rx = (const Insn *)(g_jit.rx + data_off + sizeof(JHdr));
-        e.p = (uint32_t *)(g_jit.rw + data_off + ibytes);
-        e.end = (uint32_t *)(g_jit.rw + g_jit.size);
+        e.p = (uint32_t *)(g_jit.rw + g_jit.hot);
+        e.end = (uint32_t *)(g_jit.rw + g_jit.hot_end);
         e.nexits = 0;
         e.full = false;
         e.fallback = false;
@@ -4000,6 +4044,11 @@ static bool jit_compile(Cpu *c, Block *b)
                 E(&e, 0x14000000u | ((uint32_t)(look - e.p) & 0x3FFFFFFu)); /* b look */
             }
         }
+        emit_ic(&e);
+        /* v0.20.40: hasta aquí lo que corre; lo demás, a la otra parte del trozo */
+        uint32_t *hot_stop = e.p;
+        e.p = (uint32_t *)(g_jit.rw + data_off + ibytes);
+        e.end = (uint32_t *)(g_jit.rw + g_jit.cold_end);
         /* v0.18.86: sin presupuesto o con una interrupción al salir: el
          * bloque está hecho, al despachador con su EIP */
         uint32_t *xf_done[BLK_MAX + 4];
@@ -4036,23 +4085,34 @@ static bool jit_compile(Cpu *c, Block *b)
             E(&e, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo común */
         }
         emit_colds(&e, b, c->vm); /* los caminos lentos, fuera de la línea */
-        emit_links(&e);           /* los trocitos de las salidas fijas y sus casillas */
+        emit_links(&e);           /* los trocitos de las salidas fijas */
         if (e.full) {
-            /* sin espacio: se vacía todo y se intenta otra vez */
-            g_jit.used = g_jit.base;
-            g_jit.epoch++;
-            jit_table_clear();
-            memset(g_jcnt, 0, sizeof(g_jcnt));
-            g_jcnt_next = 1;
+            /* no cupo en lo que queda del trozo: en otro. En uno entero ya no
+             * cabe nunca (o no alcanzó una de las tablas): sin traducir */
+            if (nuevo) {
+                break;
+            }
+            jit_trozo();
             continue;
         }
         for (unsigned k = 0; k < e.nexits; k++) {
             uintptr_t at = (uintptr_t)g_jit.rx + (uintptr_t)((uint8_t *)e.exits[k] - g_jit.rw);
             *e.exits[k] |= (uint32_t)(((intptr_t)g_jit.epi_rx - (intptr_t)at) >> 2) & 0x3FFFFFFu;
         }
-        size_t off = (size_t)((uint8_t *)start - g_jit.rw), len = (size_t)((uint8_t *)e.p - (uint8_t *)start);
-        jit_publish(data_off, off + len - data_off);
-        g_jit.used = (off + len + 15) & ~(size_t)15;
+        size_t off = (size_t)((uint8_t *)start - g_jit.rw), len = (size_t)((uint8_t *)hot_stop - (uint8_t *)start);
+        size_t clen = (size_t)((uint8_t *)e.p - (g_jit.rw + data_off));
+#ifdef __SWITCH__
+        if (g_jit.j.type == JitType_CodeMemory) { /* con la otra, todo el búfer de una vez */
+            jit_publish(data_off, clen);
+        }
+#else
+        jit_publish(data_off, clen);
+#endif
+        jit_publish(off, len);
+        g_jit.hot = (off + len + 15) & ~(size_t)15;
+        g_jit.cold = (data_off + clen + 15) & ~(size_t)15;
+        g_jit.nhot += len;
+        g_jit.ncold += clen;
         b->jit = (void *)(g_jit.rx + off);
         b->jit_chain = (void *)(g_jit.rx + off + (size_t)((uint8_t *)chain - (uint8_t *)start));
         b->jit_fast = (void *)(g_jit.rx + off + (size_t)((uint8_t *)fast - (uint8_t *)start));

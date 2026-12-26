@@ -2767,6 +2767,9 @@ void cpu_jit_stats(CpuJitStats *s)
     s->compiled = g_jit.compiled;
     s->used = g_jit.used;
     s->size = g_jit.size;
+    s->corre = g_jit.nhot;
+    s->aparte = g_jit.ncold;
+    s->grandes = g_jit.rx && !((uintptr_t)g_jit.rx & 0x1FFFFFu);
     s->flushes = g_jit.epoch ? g_jit.epoch - 1 : 0;
 #endif
     s->decodes = g_decodes;
@@ -2908,6 +2911,8 @@ void cpu_profile_name(uint32_t key, char *out, size_t n)
 #if defined(CPU_TEST_API) && defined(HAVE_JIT)
 /* Pruebas (tests/jit_size.c): traduce el bloque de eip y dice cuánto ocupa. */
 static const void *g_test_code;
+static size_t g_test_cold;
+size_t cpu_test_jit_cold(void) { return g_test_cold; }
 const void *cpu_test_jit_code(void) { return g_test_code; }
 size_t cpu_test_jit(Cpu *c, uint32_t eip, unsigned *ninsn, size_t *code_bytes)
 {
@@ -2915,12 +2920,16 @@ size_t cpu_test_jit(Cpu *c, uint32_t eip, unsigned *ninsn, size_t *code_bytes)
     if (!b || !b->n) {
         return 0;
     }
-    size_t before = g_jit.used;
-    if (!jit_compile(c, b) || g_jit.used < before) {
+    uint64_t h0 = g_jit.nhot, c0 = g_jit.ncold;
+    uint32_t ep = g_jit.epoch;
+    if (!jit_compile(c, b) || (ep && g_jit.epoch != ep)) {
         return 0;
     }
     *ninsn = b->n;
-    *code_bytes = (g_jit.used - before) - sizeof(JHdr) - (((size_t)b->n * sizeof(Insn) + 15) & ~(size_t)15);
+    /* v0.20.40: lo que corre y, aparte, el resto (sin las Insn) */
+    size_t cold = (size_t)(g_jit.ncold - c0) - sizeof(JHdr) - (((size_t)b->n * sizeof(Insn) + 15) & ~(size_t)15);
+    *code_bytes = (size_t)(g_jit.nhot - h0);
+    g_test_cold = cold;
     g_test_code = b->jit;
     const char *dump = getenv("JIT_DUMP");
     if (dump) {
@@ -2930,7 +2939,7 @@ size_t cpu_test_jit(Cpu *c, uint32_t eip, unsigned *ninsn, size_t *code_bytes)
             fclose(f);
         }
     }
-    return g_jit.used - before;
+    return (size_t)(g_jit.nhot - h0 + g_jit.ncold - c0);
 }
 
 uint32_t cpu_test_block_end(Cpu *c, uint32_t eip)

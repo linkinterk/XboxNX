@@ -1769,6 +1769,71 @@ static void espera_pasada_tests(void)
     printf("3h la espera de D3D que la GPU ya pasó: sigue\n");
 }
 
+/* v0.20.40: esperar a que la GPU termine preguntando sin parar (D3DDevice_IsBusy
+ * en un bucle): el push buffer está en un FLIP_STALL, y hasta el vblank no sigue */
+static void sondeo_tests(void)
+{
+    const uint32_t NVA = 0xFD000000u, PBA = 0x380000u, SI = SCRATCH + 0x564;
+    for (int modo = 0; modo < 2; modo++) { /* bloques (y JIT en ARM64), y de a una */
+        g_pc = 0;
+        uint32_t main_va = here();
+        uint32_t l = here();
+        b1(0xA1); d4(NVA + 0x3240);                        /* mov eax, [PUT] */
+        b1(0x8B); b1(0x0D); d4(NVA + 0x3244);              /* mov ecx, [GET] */
+        b1(0x3B); b1(0xC1);                                /* cmp eax, ecx */
+        b1(0x75); b1((uint8_t)(l - (here() + 1)));         /* jne l */
+        mov_mem_imm(SI, 1);
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        g_run.cpu.use_blocks = modo == 0;
+        g_run.cpu.jit_hot = modo == 0 ? 1 : 0;
+        wr(SI, 0);
+        const uint32_t H = 0x6; /* un Kelvin en la RAMHT (0x10000 de PRAMIN) */
+        uint32_t v = 0x100;
+        hw_mmio(&k, NVA + 0x2210u, 4, true, &v);
+        v = H;
+        hw_mmio(&k, NVA + 0x700000u + 0x10000 + 8 * H, 4, true, &v);
+        v = 0x80000000u | (0x2000 >> 4);
+        hw_mmio(&k, NVA + 0x700000u + 0x10000 + 8 * H + 4, 4, true, &v);
+        v = 0x97;
+        hw_mmio(&k, NVA + 0x700000u + 0x2000, 4, true, &v);
+        static const uint32_t pb[] = {(1u << 18) | 0x0000, 0x6, /* SET_OBJECT */
+                                      (1u << 18) | 0x0128, 2, (1u << 18) | 0x0120, 0, (1u << 18) | 0x0124, 1,
+                                      (1u << 18) | 0x012C, 0, (1u << 18) | 0x0130, 0};
+        memcpy(vm.ram + PBA, pb, sizeof(pb));
+        v = 1;
+        hw_mmio(&k, NVA + 0x400720u, 4, true, &v);
+        v = PBA;
+        hw_mmio(&k, NVA + 0x800044u, 4, true, &v);
+        v = PBA + (uint32_t)sizeof(pb);
+        hw_mmio(&k, NVA + 0x800040u, 4, true, &v);
+        k.irq_obj[HW_IRQ_NV2A] = SCRATCH + 0x700; /* como si el juego atendiera el vblank (sin encenderlo) */
+        uint64_t t0 = k.now_ns, i0 = g_run.cpu.icount;
+        RunState st = RUN_ACTIVE;
+        uint32_t get = 0, put = 1;
+        hw_mmio(&k, NVA + 0x3244u, 4, false, &get), hw_mmio(&k, NVA + 0x3240u, 4, false, &put);
+        CHECK(get != put); /* detenido en el flip */
+        for (int i = 0; i < 4000 && st == RUN_ACTIVE && (k.now_ns - t0 < 100000000u || k.sondeos <= 3); i++) {
+            st = runner_slice(&g_run, 100000);
+        }
+        CHECK(st == RUN_ACTIVE && !rd(SI) && k.sondeos > 3);
+        CHECK(k.now_ns - t0 >= 100000000u && g_run.cpu.icount - i0 < 30000000u); /* 100 ms con poca CPU, no 100 millones (holgado: con ASan y la PC ocupada tarda en darse cuenta) */
+        if (g_run.cpu.icount - i0 >= 1000000u) {
+            printf("  %llu instrucciones en %llu us, %u esperas\n", (unsigned long long)(g_run.cpu.icount - i0),
+                   (unsigned long long)(k.now_ns - t0) / 1000, k.sondeos);
+        }
+        v = 2;
+        hw_mmio(&k, NVA + 0x40071Cu, 4, true, &v); /* el flip */
+        for (int i = 0; i < 50 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 100000);
+        }
+        CHECK(st == RUN_SYSTEM_STOP && rd(SI) == 1);
+        k.irq_obj[HW_IRQ_NV2A] = 0;
+    }
+    printf("3j esperar a la GPU preguntando: se salta\n");
+}
+
 /* v0.20.37: lanzar y atrapar (tests/excepciones_prueba.s) */
 #include "excepciones_prueba.h"
 static void excepciones_tests(void)
@@ -2546,6 +2611,7 @@ int main(int argc, char **argv)
     dpc_espera_tests();
     carga_tests();
     espera_pasada_tests();
+    sondeo_tests();
     excepciones_tests();
     sombras_tests();
     hw_tests();

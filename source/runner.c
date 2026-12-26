@@ -543,6 +543,15 @@ RunState runner_slice(Runner *r, uint64_t max)
                     r->cpu.stop = CPU_RUNNING;
                 }
             }
+            if (k->sondea) { /* v0.20.40: solo pregunta si la GPU terminó */
+                k->sondea = false;
+                if (!k->in_isr) {
+                    k->sondeos++;
+                    kps_idle_skip(k, false);
+                    r->quantum_left = 0;
+                    r->idle_skips++;
+                }
+            }
             if (k->lower_now) {
                 k->lower_now = false;
                 if (!k->in_isr && !k->in_dpc && *vm_host(r->cpu.vm, K_KPCR_VA + 0x24) < 2) {

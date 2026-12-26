@@ -211,6 +211,8 @@ typedef struct Kernel {
     unsigned ndpc;
     bool in_dpc;
     volatile uint8_t irq_kick;   /* el hardware levantó una interrupción: que la CPU vuelva pronto */
+    bool sondea;                 /* v0.20.40: el juego solo pregunta si la GPU terminó, una y otra vez (hw.c) */
+    unsigned sondeos;            /* cuántas esperas de esas se acortaron */
     /* v0.20.7: held: el turno venció con el IRQL alto (no se podía cambiar de
      * hilo); lower_now: ya bajó y hay algo pendiente (un DPC o ese turno) */
     bool held, lower_now;

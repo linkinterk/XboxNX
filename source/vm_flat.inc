@@ -133,6 +133,52 @@ static void plat_unmap(Vm *vm, uint32_t va, uint32_t pa, uint32_t len)
     svcUnmapProcessMemory(vm->flat + va, pl->self, (u64)(pl->code + pa), len);
 }
 
+/* v0.20.40: como jitCreate, pero con las tres direcciones en múltiplos de 2 MB:
+ * así el sistema mapea todo en páginas de 2 MB. jitCreate las pone en cualquier
+ * parte, de a 4 KB, y el procesador recuerda pocas páginas: el código de un
+ * cuadro de Halo 2 está en miles. Con cualquier problema, jitCreate. */
+bool vm_jit_crear(Jit *j, size_t size);
+bool vm_jit_crear(Jit *j, size_t size)
+{
+    const size_t two = 2u << 20;
+    if (envIsSyscallHinted(0x4B) && envIsSyscallHinted(0x4C) && !(size & (two - 1))) {
+        void *src = memalign(two, size);
+        Handle h = INVALID_HANDLE;
+        if (src && R_SUCCEEDED(svcCreateCodeMemory(&h, src, size))) {
+            void *v[2] = {NULL, NULL};
+            int k = 0;
+            for (; k < 2; k++) { /* 0: la de escribir; 1: la de correr */
+                virtmemLock();
+                uint8_t *at = virtmemFindCodeMemory(size + two, 0x1000);
+                at = at ? (uint8_t *)(((uintptr_t)at + two - 1) & ~(uintptr_t)(two - 1)) : NULL;
+                Result rc = at ? svcControlCodeMemory(h, k ? CodeMapOperation_MapSlave : CodeMapOperation_MapOwner, at, size,
+                                                      k ? Perm_Rx : Perm_Rw)
+                               : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+                virtmemUnlock();
+                if (R_FAILED(rc)) {
+                    break;
+                }
+                v[k] = at;
+            }
+            if (k == 2) {
+                memset(j, 0, sizeof(*j));
+                j->type = JitType_CodeMemory;
+                j->size = size;
+                j->src_addr = src;
+                j->rw_addr = v[0];
+                j->rx_addr = v[1];
+                j->handle = h;
+                return true;
+            }
+            if (v[0]) {
+                svcControlCodeMemory(h, CodeMapOperation_UnmapOwner, v[0], size, 0);
+            }
+            svcCloseHandle(h);
+        }
+        free(src);
+    }
+    return R_SUCCEEDED(jitCreate(j, size));
+}
 #elif defined(__linux__)
 typedef struct {
     int fd;

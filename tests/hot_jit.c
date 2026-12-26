@@ -12,6 +12,7 @@
 
 size_t cpu_test_jit(Cpu *c, uint32_t eip, unsigned *ninsn, size_t *code_bytes);
 const void *cpu_test_jit_code(void);
+size_t cpu_test_jit_cold(void);
 
 static uint8_t g_ram[64u << 20];
 
@@ -77,7 +78,8 @@ int main(int argc, char **argv)
     }
     uint32_t want = getenv("HOT_EIP") ? (uint32_t)strtoul(getenv("HOT_EIP"), 0, 16) : 0;
     char *dump = getenv("JIT_DUMP");
-    double wi = 0, wa = 0, tw = 0;
+    double wi = 0, wa = 0, tw = 0, wc = 0;
+    size_t th = 0, tc = 0, ti = 0;
     int verbose = getenv("HOT_V") != NULL;
     for (unsigned i = 0; i < nh; i++) {
         Cpu c;
@@ -101,6 +103,8 @@ int main(int argc, char **argv)
         double arm = cb / 4.0;
         wi += hot[i].w * ni;
         wa += hot[i].w * arm;
+        wc += hot[i].w * (double)cpu_test_jit_cold() / 4.0;
+        th += (cb + 15) & ~(size_t)15, tc += (cpu_test_jit_cold() + 16 + ((ni * 40u + 15) & ~15u) + 15) & ~(size_t)15, ti += ni;
         tw += hot[i].w;
         if (getenv("HOT_DIR")) { /* el código de cada bloque, para tools: camino rápido */
             char fn[512];
@@ -115,6 +119,7 @@ int main(int argc, char **argv)
             printf("%08X %6.2f%%  x86 %3u  ARM %5.0f  %.2f\n", hot[i].eip, hot[i].w, ni, arm, arm / ni);
         }
     }
-    printf("bloques %u (%.1f%% del tiempo) · ARM por x86 (pesado por tiempo) %.3f\n", nh, tw, wa / wi);
+    printf("bloques %u (%.1f%% del tiempo) · ARM por x86 (pesado por tiempo) %.3f, y %.3f aparte\n", nh, tw, wa / wi, wc / wi);
+    printf("en total: lo que corre %zu bytes, lo demás %zu (%.2f veces), %zu instrucciones\n", th, tc, (double)tc / (double)th, ti);
     return 0;
 }

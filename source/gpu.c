@@ -4088,8 +4088,10 @@ static struct {
     bool on;          /* el hilo corre */
     bool quit;
     uint8_t *buf;
-    uint64_t head;    /* lo que ya ejecutó el hilo (bytes, crece siempre) */
-    uint64_t tail;    /* lo que dejó el principal */
+    /* v0.20.40: cada una en su línea: las escribe un núcleo y las lee otro */
+    uint64_t head __attribute__((aligned(64)));    /* lo que ya ejecutó el hilo (bytes, crece siempre) */
+    uint64_t tail __attribute__((aligned(64)));    /* lo que dejó el principal */
+    uint64_t visto __attribute__((aligned(64)));   /* el principal: head la última vez que lo miró */
     uint64_t wpos;    /* el principal: dónde va la orden que está escribiendo */
     uint64_t done;    /* la última orden C_CALL terminada */
     uint64_t next_id;
@@ -4139,7 +4141,10 @@ static uint8_t *q_reserve(uint32_t len)
     uint64_t t = Q.tail;
     uint32_t off = (uint32_t)(t & (Q_SIZE - 1)), room = Q_SIZE - off;
     uint64_t need = len + (room < len ? room : 0);
-    if (t + need - __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE) > Q_SIZE) {
+    if (t + need - Q.visto > Q_SIZE) {
+        Q.visto = __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE);
+    }
+    if (t + need - Q.visto > Q_SIZE) {
         uint64_t t0 = now_ns();
         q_wake_consumer(); /* v0.20.24: puede que duerma con una tanda a medias */
         qm_lock(&Q.m);
@@ -4150,6 +4155,7 @@ static uint8_t *q_reserve(uint32_t len)
         __atomic_store_n(&Q.prod_wait, 0, __ATOMIC_SEQ_CST);
         qm_unlock(&Q.m);
         G.st.ns_qwait += now_ns() - t0;
+        Q.visto = __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE);
     }
     if (room < len) { /* no cabe hasta el final: relleno y desde el principio */
         QHdr *p = (QHdr *)(void *)(Q.buf + off);
@@ -4178,12 +4184,12 @@ static void q_commit(uint32_t len, bool draw)
      * "dibujos perdidos" y el cierre en vs_upload con una dirección basura). */
     uint64_t nt = Q.wpos + len;
     __atomic_store_n(&Q.tail, nt, __ATOMIC_RELEASE);
+    if (draw && g_batch && ++g_batch_n < 12 && nt - g_batch_at < (128u << 10)) {
+        return;
+    }
     uint64_t used = nt - __atomic_load_n(&Q.head, __ATOMIC_RELAXED);
     if (used > G.st.q_max) {
         G.st.q_max = used;
-    }
-    if (draw && g_batch && ++g_batch_n < 12 && nt - g_batch_at < (128u << 10)) {
-        return;
     }
     g_batch_n = 0;
     g_batch_at = nt;
@@ -4359,6 +4365,9 @@ static const float *cd_ptr(const QHdr *h, uint32_t off) { return off ? (const fl
  * (0: no había con quién juntarla; se hace sola como siempre). */
 static uint64_t q_try_merge(uint64_t h, uint64_t t)
 {
+    if (!g_merge_on) {
+        return 0;
+    }
     const QHdr *h0 = (const QHdr *)(const void *)(Q.buf + (h & (Q_SIZE - 1)));
     CDraw c0;
     memcpy(&c0, (const uint8_t *)h0 + sizeof(QHdr), sizeof(c0));
@@ -4473,8 +4482,9 @@ static void q_exec(const QHdr *h)
     const uint8_t *body = (const uint8_t *)h + sizeof(QHdr);
     switch (h->type) {
     case C_DRAW: {
-        CDraw c;
-        memcpy(&c, body, sizeof(c));
+        /* v0.20.40: ahí mismo (es de este hilo hasta que la suelta) */
+        CDraw *cq = (CDraw *)(void *)(uintptr_t)body;
+#define c (*cq)
         const uint8_t *b = (const uint8_t *)h;
         GpuDraw *d = &c.d;
         {
@@ -4524,6 +4534,7 @@ static void q_exec(const QHdr *h)
         if (!impl_draw(d)) {
             G.st.mt_lost++;
         }
+#undef c
         break;
     }
     case C_CLEAR_C: {
@@ -4750,7 +4761,7 @@ bool gpu_thread_start(void)
     qc_init(&Q.more);
     qc_init(&Q.space);
     qc_init(&Q.synced);
-    Q.head = Q.tail = Q.wpos = 0;
+    Q.head = Q.tail = Q.visto = Q.wpos = 0;
     Q.quit = Q.ready = Q.failed = false;
     Q.last_c_ok = false;
     eglMakeCurrent(G.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); /* el contexto, al otro hilo */
@@ -4868,16 +4879,14 @@ bool gpu_draw(const GpuDraw *d)
             cnew = true, c_first = 0, c_last = 191;
         } else {
             const uint64_t *a = (const uint64_t *)(const void *)Q.last_c, *bb = (const uint64_t *)(const void *)d->vs_consts;
-            int f = -1, l = -1;
-            for (int i = 0; i < 192 * 2; i++) {
-                if (a[i] != bb[i]) {
-                    if (f < 0) {
-                        f = i;
-                    }
-                    l = i;
-                }
+            int f = d->c_tramo ? d->c_lo * 2 : 0, l = d->c_tramo ? d->c_hi * 2 + 1 : 191 * 2 + 1;
+            while (f <= l && a[f] == bb[f]) {
+                f++;
             }
-            if (f >= 0) {
+            while (l > f && a[l] == bb[l]) {
+                l--;
+            }
+            if (f <= l) {
                 cnew = true, c_first = (unsigned)f / 2, c_last = (unsigned)l / 2;
             }
         }
@@ -4908,14 +4917,27 @@ bool gpu_draw(const GpuDraw *d)
     QHdr *h = (QHdr *)(void *)p;
     h->type = C_DRAW;
     h->len = len;
-    CDraw c;
-    c.d = *d;
+    /* v0.20.40: directo en la cola, y de las texturas solo las encendidas (antes
+     * pasaba tres veces por la pila: 5 KB por dibujo) */
+    CDraw *cq = (CDraw *)(void *)(p + sizeof(QHdr));
+#define c (*cq)
+    memcpy(&c.d, d, offsetof(GpuDraw, tex));
+    for (int i = 0; i < 4; i++) {
+        if (d->tex[i].on) {
+            memcpy(&c.d.tex[i], &d->tex[i], sizeof(GpuTex));
+        } else {
+            memset(&c.d.tex[i], 0, offsetof(GpuTex, ctx));
+        }
+    }
+    memcpy((uint8_t *)&c.d + offsetof(GpuDraw, other_input), (const uint8_t *)d + offsetof(GpuDraw, other_input),
+           sizeof(GpuDraw) - offsetof(GpuDraw, other_input));
     c.o_verts = (uint32_t)o_verts, c.o_in = (uint32_t)o_in, c.o_pk = (uint32_t)o_pk;
     c.o_idx = (uint32_t)o_idx, c.o_src = (uint32_t)o_src;
     c.consts_new = cnew;
     c.c_first = (uint16_t)c_first;
     c.c_n = (uint16_t)(cnew ? c_last - c_first + 1 : 0);
-    {
+    c.merge = false;
+    if (g_merge_on) { /* (con Vulkan no) */
         /* v0.18.90: dibujos seguidos con el mismo estado (destino, estado,
          * texturas, programa y constantes) se pueden juntar en el hilo en
          * una sola llamada a GL (Halo 2 manda ~1000 por cuadro, la mitad o
@@ -4942,7 +4964,7 @@ bool gpu_draw(const GpuDraw *d)
         c.c_hash = dbg && d->vs_consts ? fnv(1469598103934665603ull, d->vs_consts, sizeof(Q.cur_c)) | 1 : 0;
     }
 #endif
-    memcpy(p + sizeof(QHdr), &c, sizeof(c));
+#undef c
     uint8_t *q = p + sizeof(QHdr) + q_al(sizeof(CDraw));
     if (cnew) {
         memcpy(q, d->vs_consts + (size_t)c_first * 4, n_c);

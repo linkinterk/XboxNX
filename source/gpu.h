@@ -100,6 +100,10 @@ typedef struct GpuDraw {
     const float *vs_in;
     uint16_t vs_mask;
     const float *vs_consts;
+    /* v0.20.40: si c_tramo, desde el dibujo anterior con programa solo pudieron
+     * cambiar de la c_lo a la c_hi (c_lo > c_hi: ninguna) */
+    bool c_tramo;
+    uint8_t c_lo, c_hi;
     uint64_t vs_key;
     const char *vs_src;
     /* etapa 5: o en vez de vs_in, los vértices ya empaquetados (solo los

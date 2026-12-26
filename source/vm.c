@@ -245,6 +245,39 @@ uint32_t vm_alloc_phys_high(Vm *vm, uint32_t size)
     return VM_NO_PHYS;
 }
 
+/* v0.20.40: lo mismo, con el resto de dividir entre 64 KB igual al de va: así la
+ * ventana plana queda mapeada en páginas de 64 KB (el sistema las usa si las dos
+ * direcciones coinciden), y el procesador, que recuerda pocas páginas, alcanza
+ * dieciséis veces más memoria con las mismas. */
+#define GRANDE 16u /* páginas de 4 KB */
+static uint32_t alloc_high_igual(Vm *vm, uint32_t size, uint32_t va)
+{
+    int64_t n = (size + VM_PAGE - 1) / VM_PAGE, r = va / VM_PAGE % GRANDE;
+    if (n < (int64_t)GRANDE || n >= (int64_t)PPAGES) {
+        return VM_NO_PHYS;
+    }
+    int64_t p = (int64_t)PPAGES - n;
+    while (p >= 1) {
+        p -= (p - r) & (GRANDE - 1);
+        if (p < 1) {
+            break;
+        }
+        int64_t busy = -1;
+        for (int64_t k = n - 1; k >= 0; k--) {
+            if (vm->used[p + k]) {
+                busy = p + k;
+                break;
+            }
+        }
+        if (busy < 0) {
+            mark(vm, (uint32_t)p, (uint32_t)n);
+            return (uint32_t)p * VM_PAGE;
+        }
+        p = busy - n;
+    }
+    return VM_NO_PHYS;
+}
+
 void vm_free_phys(Vm *vm, uint32_t pa, uint32_t size)
 {
     uint32_t first = pa / VM_PAGE, n = (size + VM_PAGE - 1) / VM_PAGE;
@@ -314,7 +347,10 @@ bool vm_alloc_at(Vm *vm, uint32_t va, uint32_t len)
         while (v < v1 && !vm->pt[v]) {
             v++;
         }
-        uint32_t pa = vm_alloc_phys_high(vm, (v - s) * VM_PAGE);
+        uint32_t pa = alloc_high_igual(vm, (v - s) * VM_PAGE, s * VM_PAGE);
+        if (pa == VM_NO_PHYS) {
+            pa = vm_alloc_phys_high(vm, (v - s) * VM_PAGE);
+        }
         for (uint32_t k = s; k < v; k++) {
             uint32_t p = pa != VM_NO_PHYS ? pa / VM_PAGE + (k - s) : take_page(vm);
             if (p == VM_NO_PHYS) {

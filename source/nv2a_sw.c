@@ -113,6 +113,15 @@ void sw_materials_track(bool on)
 const uint32_t *sw_tex_modes(void) { return g_mode_n; }
 const uint32_t *sw_tex_formats(void) { return g_fmt_n; }
 
+/* v0.20.40: las constantes que el juego tocó desde el último dibujo que llegó a
+ * la cola. Compararlas todas (3 KB) en cada dibujo era de lo que más tardaba. */
+static uint8_t g_c_lo = 0, g_c_hi = 191;
+static inline void c_toca(unsigned a, unsigned b)
+{
+    if (a < g_c_lo) g_c_lo = (uint8_t)a;
+    if (b > g_c_hi) g_c_hi = (uint8_t)b;
+}
+
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
 {
     if (S.pok) {
@@ -121,6 +130,7 @@ void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
     free(S.in);
     free(S.inl);
     memset(&S, 0, sizeof(S));
+    g_c_lo = 0, g_c_hi = 191;
     S.ram = ram;
     S.ram_size = ram_size;
     workers_init();
@@ -157,6 +167,7 @@ void sw_state_set(const void *in)
         nv2a_vsh_program_destroy(&S.prog);
     }
     memcpy(&S, in, sizeof(S));
+    g_c_lo = 0, g_c_hi = 191;
     S.ram = ram, S.ram_size = ram_size, S.dma = dma;
     S.in = vin, S.cap = cap, S.inl = inl, S.inl_cap = inl_cap;
     S.nin = S.ninl = 0;
@@ -2739,8 +2750,11 @@ static unsigned comb_tex(void)
 static bool gpu_try(const Target *t, const OutVert *ov)
 {
     _Static_assert(sizeof(OutVert) == GPU_VERT_FLOATS * sizeof(float), "OutVert para la GPU");
-    GpuDraw d;
-    memset(&d, 0, sizeof(d));
+    /* v0.20.40: queda de un dibujo al otro (1.5 KB, casi todo texturas apagadas):
+     * se limpia solo lo que se usa */
+    static GpuDraw d;
+    memset(&d, 0, offsetof(GpuDraw, tex));
+    memset((uint8_t *)&d + offsetof(GpuDraw, other_input), 0, sizeof(d) - offsetof(GpuDraw, other_input));
     d.prim = S.prim;
     d.nverts = S.nin;
     d.verts = (const float *)ov;
@@ -2759,6 +2773,7 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         }
         d.vs_mask = g_vs_mask;
         d.vs_consts = S.consts;
+        d.c_tramo = true, d.c_lo = g_c_lo, d.c_hi = g_c_hi;
         d.vs_key = g_vs_key;
         d.vs_src = g_src_key == g_vs_key ? g_vs_src : NULL; /* el GPU ya lo tiene compilado */
     }
@@ -2845,8 +2860,12 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     for (int s = 0; s < 4; s++) {
         GpuTex *g = &d.tex[s];
         if (!g_tex_on[s]) {
+            if (g->on) {
+                memset(g, 0, sizeof(*g));
+            }
             continue;
         }
+        memset(g, 0, offsetof(GpuTex, ctx));
         g->on = true;
         g->mode = g_tex_mode[s];
         if (!tex_fetches(g->mode)) {
@@ -2886,7 +2905,11 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         _Static_assert(sizeof(Tex) <= sizeof(g->ctx), "Tex en GpuTex.ctx");
         memcpy(g->ctx, x, sizeof(Tex));
     }
-    return gpu_draw(&d);
+    bool ok = gpu_draw(&d);
+    if (ok && d.vs_consts) {
+        g_c_lo = 255, g_c_hi = 0; /* ya las tiene */
+    }
+    return ok;
 }
 
 static OutVert *g_xf_out;
@@ -3240,6 +3263,7 @@ void sw_method_run(uint32_t m, const uint32_t *w, unsigned n)
         unsigned k = (n - i) / 4;
         if (k && S.cload + k <= 192) {
             memcpy(&S.consts[S.cload * 4], w + i, (size_t)k * 16);
+            c_toca(S.cload, S.cload + k - 1);
             S.cload += k;
             i += k * 4;
         }
@@ -3393,8 +3417,8 @@ static void sw_method_(uint32_t m, uint32_t v)
     if (m >= 0x0AC0 && m < 0x0AE0) { S.c_icw[(m - 0x0AC0) / 4] = v; return; }
     if (m >= 0x1E40 && m < 0x1E60) { S.c_ocw[(m - 0x1E40) / 4] = v; return; }
     if (ff_method(&S.ff, m, v)) { return; }
-    if (m >= 0x0A20 && m < 0x0A30) { S.consts[59 * 4 + (m - 0x0A20) / 4] = f32(v); return; }
-    if (m >= 0x0AF0 && m < 0x0B00) { S.consts[58 * 4 + (m - 0x0AF0) / 4] = f32(v); return; }
+    if (m >= 0x0A20 && m < 0x0A30) { S.consts[59 * 4 + (m - 0x0A20) / 4] = f32(v), c_toca(59, 59); return; }
+    if (m >= 0x0AF0 && m < 0x0B00) { S.consts[58 * 4 + (m - 0x0AF0) / 4] = f32(v), c_toca(58, 58); return; }
     if (m >= 0x0B00 && m < 0x0B80) { /* SET_TRANSFORM_PROGRAM */
         if (S.pload < PROG_SLOTS) {
             S.pmem[S.pload * 4 + S.pword] = v;
@@ -3409,6 +3433,7 @@ static void sw_method_(uint32_t m, uint32_t v)
     if (m >= 0x0B80 && m < 0x0C00) { /* SET_TRANSFORM_CONSTANT */
         if (S.cload < 192) {
             S.consts[S.cload * 4 + S.cword] = f32(v);
+            c_toca(S.cload, S.cload);
         }
         if (++S.cword == 4) {
             S.cword = 0;
