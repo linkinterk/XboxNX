@@ -1529,6 +1529,90 @@ static void flat_tests(void)
     }
 }
 
+/* v0.20.24: un DPC que espera en un bucle, preguntando la hora, el aviso de una
+ * interrupción (DirectSound en Conker, al apagar una voz): el ISR tiene que
+ * entrar igual. Antes no entraba, y la espera duraba su límite: medio segundo
+ * del juego, y varios de verdad con el reloj en 1 ns. */
+static void dpc_espera_tests(void)
+{
+    const uint32_t EV = SCRATCH + 0x600, DPC = SCRATCH + 0x620, KI = SCRATCH + 0x640, T = SCRATCH + 0x560, DPC2 = SCRATCH + 0x6C0;
+    for (unsigned ns = 1; ns <= 8; ns += 7) {
+        g_pc = 0;
+        uint32_t isr = here();
+        mov_mem_imm(0xFD600100u, 1);                 /* PCRTC_INTR_0: atendido */
+        b1(0xFF); b1(0x05); d4(SCRATCH + 0x500);     /* inc dword [contador] */
+        push(0); push(0); push(DPC2);
+        kcall("KeInsertQueueDpc");                   /* otro DPC: después de este, no en medio */
+        b1(0xB8); d4(1);
+        b1(0xC2); b1(0x08); b1(0x00);                /* ret 8 */
+        uint32_t dpc2 = here();
+        b1(0xA1); d4(SCRATCH + 0x540);               /* mov eax, [ya terminó el primero] */
+        store_eax(SCRATCH + 0x544);
+        b1(0xC2); b1(0x10); b1(0x00);
+        uint32_t dpc = here();
+        b1(0xBB); d4(0x12345678);                    /* mov ebx: los registros vuelven como estaban */
+        b1(0xBE); d4(0x0BADF00D);                    /* mov esi */
+        b1(0xD9); b1(0xE8);                          /* fld1 */
+        uint32_t lazo = here();
+        push(T);
+        kcall("KeQuerySystemTime");
+        b1(0xA1); d4(T);                             /* mov eax, [hora] */
+        b1(0x3B); b1(0x05); d4(SCRATCH + 0x530);     /* cmp eax, [límite] */
+        b1(0x73); b1(0x0A);                          /* jae afuera */
+        b1(0x83); b1(0x3D); d4(SCRATCH + 0x500); b1(0x02); /* cmp dword [contador], 2 */
+        b1(0x72); b1((uint8_t)(lazo - (here() + 1))); /* jb lazo */
+        b1(0x90);
+        b1(0x89); b1(0x1D); d4(SCRATCH + 0x534);     /* mov [..], ebx */
+        b1(0x89); b1(0x35); d4(SCRATCH + 0x538);     /* mov [..], esi */
+        b1(0xD9); b1(0x1D); d4(SCRATCH + 0x53C);     /* fstp dword [..] */
+        mov_mem_imm(SCRATCH + 0x540, 1);
+        push(0); push(0); push(EV);
+        kcall("KeSetEvent");
+        b1(0xC2); b1(0x10); b1(0x00);
+        uint32_t main_va = here();
+        push(0); push(1); push(EV);
+        kcall("KeInitializeEvent");
+        push(0); push(dpc); push(DPC);
+        kcall("KeInitializeDpc");
+        push(0); push(dpc2); push(DPC2);
+        kcall("KeInitializeDpc");
+        push(0); push(0); push(23); push(0x33); push(0x77); push(isr); push(KI);
+        kcall("KeInitializeInterrupt");
+        push(KI);
+        kcall("KeConnectInterrupt");
+        mov_mem_imm(0xFD000140u, 1);                 /* PMC_INTR_EN_0 */
+        mov_mem_imm(0xFD600140u, 1);                 /* PCRTC_INTR_EN_0: el vblank */
+        push(T);
+        kcall("KeQuerySystemTime");
+        b1(0xA1); d4(T);
+        store_eax(SCRATCH + 0x52C);
+        b1(0x05); d4(5000000);                       /* add eax, medio segundo */
+        store_eax(SCRATCH + 0x530);
+        push(0); push(0); push(DPC);
+        kcall("KeInsertQueueDpc");
+        push(0); push(0); push(0); push(0); push(EV);
+        kcall("KeWaitForSingleObject");
+        push(0x11);
+        kcall("KeStallExecutionProcessor");
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        wr(SCRATCH + 0x500, 0), wr(SCRATCH + 0x540, 0), wr(SCRATCH + 0x544, 0);
+        k.ns_per_instr = ns;
+        RunState st = runner_slice(&g_run, 900000000);
+        CHECK(st == RUN_SYSTEM_STOP);
+        uint32_t ms = (rd(T) - rd(SCRATCH + 0x52C)) / 10000;
+        printf("3f un DPC que espera un ISR (reloj %u ns): %u ms del juego, %llu instrucciones, %u ISR dentro de un DPC\n", ns, ms,
+               (unsigned long long)g_run.cpu.icount, k.isrs_dpc);
+        CHECK(ms <= 34 && rd(SCRATCH + 0x500) >= 2 && k.isrs_dpc >= 2);
+        CHECK(rd(SCRATCH + 0x534) == 0x12345678 && rd(SCRATCH + 0x538) == 0x0BADF00D && rd(SCRATCH + 0x53C) == 0x3F800000u);
+        CHECK(rd(SCRATCH + 0x544) == 1); /* el DPC del ISR corrió después */
+        CHECK(!k.in_dpc && !k.in_isr && !k.dpc_int);
+        CHECK(g_run.cpu.icount < 200000);
+        k.ns_per_instr = 1;
+    }
+}
+
 static void hw_tests(void)
 {
     const uint32_t EV = SCRATCH + 0x600, DPC = SCRATCH + 0x620, KI = SCRATCH + 0x640;
@@ -2163,6 +2247,7 @@ int main(int argc, char **argv)
     thread_tests();
     extra_tests();
     flat_tests();
+    dpc_espera_tests();
     hw_tests();
     if (argc > 1) {
         io_tests(argv[1]);

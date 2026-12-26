@@ -242,6 +242,9 @@ void gpu_exit(void);
 bool gpu_thread_start(void);
 /* Para el muestreo: qué hace el hilo de la GPU (-2 no hay hilo, -1 espera órdenes, si no la zona de prof.h). */
 int gpu_thread_zone(void);
+/* v0.20.24: true: los dibujos que siguen vienen en tanda (el hilo de la GPU se
+ * despierta cada tantos); false: se acabó, que haga lo que haya. */
+void gpu_batch(bool on);
 /* v0.20.22: el hilo (Thread de libnx), para mirar su pila; NULL: no hay. */
 void *gpu_thread_ptr(void);
 /* v0.20.22: dónde se va el cuadro en la gráfica desde la llamada anterior (para resumen.txt); "" sin Vulkan. */

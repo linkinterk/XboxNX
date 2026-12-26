@@ -599,6 +599,7 @@ void kps_dpc_return(Kernel *k, Cpu *c)
 
 /* Si hay una línea activa con su ISR conectado y el IRQL lo permite, el
  * hilo de las interrupciones (prioridad 2000) pasa a correrlo. */
+static void irq_start(Kernel *k, uint32_t lines, uint8_t irql);
 static void irq_dispatch(Kernel *k, Cpu *c)
 {
     if (k->in_isr || k->in_dpc) {
@@ -623,6 +624,11 @@ static void irq_dispatch(Kernel *k, Cpu *c)
     if (!(flags & F_IF)) {
         return;
     }
+    irq_start(k, lines, irql);
+}
+
+static void irq_start(Kernel *k, uint32_t lines, uint8_t irql)
+{
     /* la línea pendiente de más IRQL (como el PIC: no la de número menor) */
     int best = -1;
     uint8_t best_irql = 0;
@@ -673,7 +679,19 @@ static void irq_dispatch(Kernel *k, Cpu *c)
 
 void kps_idle_skip(Kernel *k, bool own)
 {
-    if (k->in_isr || k->in_dpc) {
+    if (k->in_isr) {
+        return;
+    }
+    if (k->in_dpc) {
+        /* v0.20.24: un DPC que espera (DirectSound, el aviso de una voz que
+         * apaga): nadie más corre mientras tanto, solo el hardware */
+        uint64_t nx;
+        if (kps_next_deadline(k, &nx) && nx > k->now_ns) {
+            uint64_t cap = k->now_ns + 1000000u, b = k->now_ns;
+            k->now_ns = nx < cap ? nx : cap;
+            k->idle_ns_skipped += k->now_ns - b;
+            k->spin_dpc++;
+        }
         return;
     }
     int prio = k->cur >= 0 ? k->threads[k->cur].priority : -1000;
@@ -727,8 +745,62 @@ void kps_idle_skip(Kernel *k, bool own)
  * hay una, el hilo de los ISR la corre y luego se vuelve a este hilo. Sin
  * esto, un hilo que espera al GPU a DISPATCH_LEVEL (D3D) nunca dejaba correr
  * el ISR que libera la trampa del GPU. */
+static bool interrupt_dpc(Kernel *k, Cpu *c)
+{
+    static const uint32_t f[4] = {PCR_EXCEPTION_LIST, PCR_STACK_BASE, PCR_STACK_LIMIT, PCR_CURRENT_THREAD};
+    hw_tick(k);
+    uint32_t lines = hw_irq_lines(k);
+    uint8_t irql = rd8(k, K_KPCR_VA + PCR_IRQL);
+    if (!lines || !(c->flags & F_IF)) {
+        return false;
+    }
+    /* el DPC no es de ningún hilo: se guarda aparte, y mientras dura el ISR no
+     * cuenta como DPC (lo que el ISR encole corre cuando este termine) */
+    k->in_dpc = false;
+    irq_start(k, lines, irql);
+    if (!k->in_isr) {
+        k->in_dpc = true;
+        return false;
+    }
+    KCtx *x = &k->dpc_ctx;
+    memcpy(x->r, c->r, sizeof(x->r));
+    x->eip = c->eip, x->flags = c->flags, x->fpu_cw = c->fpu_cw, x->fpu_sw = c->fpu_sw, x->mxcsr = c->mxcsr, x->fp = c->fp;
+    x->irql = irql;
+    for (int i = 0; i < 4; i++) {
+        k->dpc_pcr[i] = rd(k, K_KPCR_VA + f[i]);
+    }
+    k->dpc_cur = k->cur;
+    k->dpc_int = true;
+    k->isrs_dpc++;
+    k->cur = k->isr_thread;
+    k->threads[k->cur].state = KT_RUNNING;
+    k->switches++;
+    kps_load(k, c);
+    return true;
+}
+
+/* el ISR terminó: el DPC sigue donde estaba */
+static void resume_dpc(Kernel *k, Cpu *c)
+{
+    static const uint32_t f[4] = {PCR_EXCEPTION_LIST, PCR_STACK_BASE, PCR_STACK_LIMIT, PCR_CURRENT_THREAD};
+    const KCtx *x = &k->dpc_ctx;
+    memcpy(c->r, x->r, sizeof(c->r));
+    c->eip = x->eip, c->flags = x->flags, c->fpu_cw = x->fpu_cw, c->fpu_sw = x->fpu_sw, c->mxcsr = x->mxcsr, c->fp = x->fp;
+    wr8(k, K_KPCR_VA + PCR_IRQL, x->irql);
+    for (int i = 0; i < 4; i++) {
+        wr(k, K_KPCR_VA + f[i], k->dpc_pcr[i]);
+    }
+    k->current_thread = k->dpc_pcr[3];
+    k->cur = k->dpc_cur;
+    k->dpc_int = false;
+    k->in_dpc = true;
+}
+
 bool kps_interrupt(Kernel *k, Cpu *c)
 {
+    if (k->in_dpc && !k->in_isr) {
+        return interrupt_dpc(k, c);
+    }
     KThread *t = cur(k);
     if (!t || t->state != KT_RUNNING || k->in_isr || k->in_dpc || k->cur == k->isr_thread) {
         return false;
@@ -748,7 +820,7 @@ bool kps_interrupt(Kernel *k, Cpu *c)
     return true;
 }
 
-void kps_isr_return(Kernel *k)
+bool kps_isr_return(Kernel *k, Cpu *c)
 {
     if (k->isr_thread >= 0) {
         KThread *it = &k->threads[k->isr_thread];
@@ -761,6 +833,14 @@ void kps_isr_return(Kernel *k)
     }
     k->in_isr = false;
     k->isrs_run++;
+    if (!k->dpc_int) {
+        return false;
+    }
+    resume_dpc(k, c);
+    if (hw_irq_lines(k)) {
+        interrupt_dpc(k, c); /* las otras interrupciones pendientes, antes */
+    }
+    return true;
 }
 
 /* HalGetInterruptVector(BusInterruptLevel, *Irql) -> vector */

@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.24
+
+- **Conker, las pausas de dos o tres segundos.** Al cortar un sonido, Conker espera a que el chip de sonido conteste, y esa respuesta llega con una interrupción. En la consola de verdad la interrupción entra aunque el juego esté esperando; en XboxNX quedaba en la fila, y el juego se rendía al medio segundo suyo, que con el reloj en 1 ns eran más de dos de verdad. Ahora entra. En las pruebas, esa espera bajó de 500 ms a 32.
+- El hilo que prepara los dibujos frena menos: mira si tiene que parar sin esperar a la memoria, y despierta al de la gráfica cada tantos dibujos en vez de en cada uno.
+- `resumen.txt` anota **cada tirón** (más de 70 ms entre dos cuadros) con la hora y qué se hacía en ese momento: leer la SD, compilar efectos, texturas, sonido.
+
 ## 0.20.23
 
 - **Conker, mucho menos tirones** (con Vulkan). Los registros de la 0.20.22 mostraron la causa: la gráfica tardaba 6 ms por cuadro, pero el hilo que le prepara los dibujos, 89. De esos, 80 se iban en leer las texturas enteras una y otra vez para ver si habían cambiado: la tabla que recuerda las ya revisadas usaba solo unas pocas casillas, y las texturas se borraban entre sí. Ahora cada una se lee una vez por cuadro.

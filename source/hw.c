@@ -144,12 +144,17 @@ typedef struct Hw {
     HwStats st;
 } Hw;
 
+void (*hw_flip_hook)(void);
 static Hw g_hw;
 static uint32_t dma_of_handle(uint32_t handle);
 
 /* v0.18.79: los registros los usan dos hilos (el juego y el del push buffer):
  * con acquire/release, para que lo escrito antes (la RAM, otros registros)
  * se vea antes que el registro */
+/* v0.20.24: sin orden con lo demás, para mirar en cada palabra del push buffer si
+ * hay que parar. Con acquire (ldar), el A57 espera a que termine todo lo que
+ * venía antes: una de cada cinco muestras de ese hilo estaba ahí. */
+static uint32_t nv_rx(uint32_t off) { return __atomic_load_n((uint32_t *)(void *)(g_hw.nv + off), __ATOMIC_RELAXED); }
 static uint32_t nv_ld(uint32_t off) { return __atomic_load_n((uint32_t *)(void *)(g_hw.nv + off), __ATOMIC_ACQUIRE); }
 static void nv_st(uint32_t off, uint32_t v) { __atomic_store_n((uint32_t *)(void *)(g_hw.nv + off), v, __ATOMIC_RELEASE); }
 static void nv_or(uint32_t off, uint32_t v) { __atomic_fetch_or((uint32_t *)(void *)(g_hw.nv + off), v, __ATOMIC_ACQ_REL); }
@@ -271,7 +276,9 @@ static void pf_loop(void)
         __atomic_exchange_n(&PF.kick, 0, __ATOMIC_SEQ_CST);
         pf_unlock(&PF.m);
         uint64_t t0 = pf_now();
+        gpu_batch(true); /* v0.20.24: despertar al hilo de la GPU cada tantos dibujos, no en cada uno */
         pb_run_(k);
+        gpu_batch(false);
         PF.ns_busy += pf_now() - t0;
         PF.runs++;
         pf_lock(&PF.m);
@@ -1035,6 +1042,9 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
     case NV097_FLIP_INCREMENT_WRITE: {
         surf_inc(SURF_WRITE, SURF_MODULO);
         g_hw.st.flips++;
+        if (hw_flip_hook) {
+            hw_flip_hook();
+        }
         cap_flip(k);
         /* saltar cuadros: dibujar solo 1 de cada g_frameskip (no al capturar) */
         g_frame_no++;
@@ -1177,7 +1187,7 @@ static void pb_run_(Kernel *k)
             nv_st(NV_PFIFO_CACHE1_DMA_GET, get); /* v0.18.79: que el juego vea el avance (el hilo) */
             put = nv_ld(NV_PFIFO_CACHE1_DMA_PUT);
         }
-        if (!(nv_ld(NV_PGRAPH_FIFO) & 1) || (nv_ld(NV_PGRAPH_INTR) & (1u << 20))) {
+        if (!(nv_rx(NV_PGRAPH_FIFO) & 1) || (nv_rx(NV_PGRAPH_INTR) & (1u << 20))) {
             g_hw.stall = (nv_ld(NV_PGRAPH_INTR) & (1u << 20)) ? PB_TRAP : PB_FIFO;
             break;
         }

@@ -109,7 +109,7 @@ Todo queda en `sd:/switch/XboxNX/`:
 |---|---|
 | `ajustes.txt` | tus ajustes |
 | `hdd/`, `hdd_live/` | el disco duro del Xbox, y el de Insignia |
-| `resumen.txt` | cada 30 s: FPS y en qué se va el tiempo; al salir, por qué terminó |
+| `resumen.txt` | cada 30 s: FPS, en qué se va el tiempo y cada tirón con lo que se hacía en ese momento; al salir, por qué terminó |
 | `perfil.txt` | qué partes del juego gastan más |
 | `perfil_gpu.txt` | en qué se va el tiempo del hilo que dibuja |
 | `red.txt` | qué pasó con la red |

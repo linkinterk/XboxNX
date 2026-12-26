@@ -210,7 +210,14 @@ typedef struct Kernel {
     uint64_t reads_wait;         /* v0.20.10: lecturas en las que solo esperó el hilo que las pidió */
     char sigs[900];              /* v0.20.8: las firmas que se comprobaron (sin las claves), para el informe */
     bool cpu_not_thread; /* la CPU tiene lo de un DPC que ya volvió: no guardarlo en el hilo */
-    KCtx dpc_saved;              /* contexto interrumpido por el DPC */
+    /* v0.20.24: una interrupción en medio de un DPC (en el Xbox entran: tienen
+     * más IRQL): el DPC a medias, hasta que el ISR vuelva */
+    KCtx dpc_ctx;
+    uint32_t dpc_pcr[4];         /* sus campos del KPCR */
+    int dpc_cur;
+    bool dpc_int;
+    unsigned isrs_dpc;           /* cuántas hubo */
+    unsigned spin_dpc;           /* esperas por la hora dentro de un DPC que se acortaron */
     uint32_t dpc_stack_top;
     unsigned dpcs_run, switches;
     /* archivos (kio.c) */
@@ -343,7 +350,7 @@ void kps_exit(Kernel *k, uint32_t status);
 /* Vuelve de un DPC (stub 0x3FE). */
 void kps_dpc_return(Kernel *k, struct Cpu *c);
 /* Un ISR volvió (stub 0x3FD). */
-void kps_isr_return(Kernel *k);
+bool kps_isr_return(Kernel *k, struct Cpu *c); /* true: se sigue con lo interrumpido (un DPC) */
 unsigned kps_alive(const Kernel *k);
 /* Siguiente plazo (de espera o temporizador); false si no hay. */
 bool kps_next_deadline(const Kernel *k, uint64_t *ns);

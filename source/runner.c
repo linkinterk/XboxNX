@@ -263,7 +263,7 @@ static bool kernel_fast(Cpu *c, unsigned ord)
         if (from == r->spin_back && ic - r->spin_ic < 160) {
             if (++r->spin_n >= 12) {
                 r->spin_n = 0;
-                if (!k->in_isr && !k->in_dpc && !apu_busy()) {
+                if (!k->in_isr && !apu_busy()) { /* v0.20.24: en un DPC también */
                     c->idle = true;
                     c->idle_own = false;
                     k->irq_kick = 1; /* cpu_run vuelve en el próximo bloque */
@@ -365,7 +365,10 @@ static void kernel_call(Runner *r)
         return;
     }
     if (ord == K_ORD_ISR_RETURN) {
-        kps_isr_return(k);
+        if (kps_isr_return(k, c)) {
+            c->stop = CPU_RUNNING; /* v0.20.24: había interrumpido un DPC */
+            return;
+        }
         reschedule(r, false);
         return;
     }
@@ -516,7 +519,9 @@ RunState runner_slice(Runner *r, uint64_t max)
                 /* una interrupción del hardware (la trampa del GPU): su ISR ya,
                  * sin esperar al final del turno; luego sus DPC y el mismo hilo */
                 k->irq_kick = 0;
-                if (r->quantum_left && kps_interrupt(k, &r->cpu)) {
+                /* en medio de un DPC no: entra si el DPC espera (más abajo) o si
+                 * se le va el turno */
+                if (r->quantum_left && !k->in_dpc && kps_interrupt(k, &r->cpu)) {
                     r->cpu.stop = CPU_RUNNING;
                 }
             }

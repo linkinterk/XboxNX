@@ -4141,6 +4141,7 @@ static uint8_t *q_reserve(uint32_t len)
     uint64_t need = len + (room < len ? room : 0);
     if (t + need - __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE) > Q_SIZE) {
         uint64_t t0 = now_ns();
+        q_wake_consumer(); /* v0.20.24: puede que duerma con una tanda a medias */
         qm_lock(&Q.m);
         __atomic_store_n(&Q.prod_wait, 1, __ATOMIC_SEQ_CST);
         while (t + need - __atomic_load_n(&Q.head, __ATOMIC_SEQ_CST) > Q_SIZE) {
@@ -4161,7 +4162,14 @@ static uint8_t *q_reserve(uint32_t len)
     return Q.buf + off;
 }
 
-static void q_commit(uint32_t len)
+/* v0.20.24: mientras el push buffer manda dibujos en tanda, el hilo de la GPU se
+ * despierta cada 12 (o cada 128 KB) y no en cada uno: dormirlo y despertarlo
+ * eran dos llamadas al sistema de cada lado por dibujo. */
+static bool g_batch;
+static unsigned g_batch_n;
+static uint64_t g_batch_at;
+
+static void q_commit(uint32_t len, bool draw)
 {
     /* v0.18.78: solo la escritura con RELEASE. Antes había además una
      * escritura normal de Q.tail justo antes: en el ARM de la Switch esa
@@ -4174,7 +4182,22 @@ static void q_commit(uint32_t len)
     if (used > G.st.q_max) {
         G.st.q_max = used;
     }
+    if (draw && g_batch && ++g_batch_n < 12 && nt - g_batch_at < (128u << 10)) {
+        return;
+    }
+    g_batch_n = 0;
+    g_batch_at = nt;
     q_wake_consumer();
+}
+
+void gpu_batch(bool on)
+{
+    g_batch = on;
+    if (!on && g_batch_n && Q.on) {
+        g_batch_n = 0;
+        g_batch_at = Q.tail;
+        q_wake_consumer();
+    }
 }
 
 static inline uint32_t q_al(size_t n) { return (uint32_t)((n + 15) & ~(size_t)15); }
@@ -4191,7 +4214,7 @@ static void q_simple(uint32_t type, const void *body, uint32_t n)
     if (n) {
         memcpy(p + sizeof(QHdr), body, n);
     }
-    q_commit(len);
+    q_commit(len, false);
 }
 
 /* Ejecutar fn(arg) en el hilo de la GPU y esperar a que termine. */
@@ -4931,7 +4954,7 @@ bool gpu_draw(const GpuDraw *d)
     if (n_pk) memcpy(p + o_pk, d->vs_pk, n_pk);
     if (n_idx) memcpy(p + o_idx, d->vs_idx, n_idx);
     if (n_src) memcpy(p + o_src, d->vs_src, n_src);
-    q_commit(len);
+    q_commit(len, true);
     G.st.ns_enq += now_ns() - t0;
     G.st.mt_draws++;
     g_zone = zone_enq;
@@ -5075,7 +5098,7 @@ bool gpu_vs_prepare(uint64_t key, const char *src)
         h->len = len;
         memcpy(p + sizeof(QHdr), &key, 8);
         memcpy(p + sizeof(QHdr) + 8, src, l);
-        q_commit(len);
+        q_commit(len, false);
     }
     return false;
 }
@@ -5262,6 +5285,7 @@ void gpu_set_link_budget(uint64_t ns) { (void)ns; }
 void gpu_exit(void) {}
 bool gpu_thread_start(void) { return false; }
 int gpu_thread_zone(void) { return -2; }
+void gpu_batch(bool on) { (void)on; }
 void *gpu_thread_ptr(void) { return NULL; }
 void gpu_perf_text(char *out, size_t n) { if (n) out[0] = 0; }
 

@@ -926,8 +926,71 @@ static void diag_end(const UiState *s)
 /* v0.18.74: un contador que volvió a empezar (juego reiniciado) da su valor, no un número enorme. */
 #define RDELTA(cur, prev) ((cur) >= (prev) ? (cur) - (prev) : (cur))
 
+/* v0.20.24: cada tirón (más de 70 ms entre dos cuadros), y qué se hizo mientras */
+typedef struct {
+    uint64_t t, game, kf, sd, dec, pb, gpu, qw, ups;
+    unsigned cpuv, splits, draws, dpc;
+} Foto;
+static const Runner *g_tir_run;
+static struct {
+    time_t at;
+    Foto d;
+} g_tir[24];
+static volatile unsigned g_tir_n, g_tir_mas;
+
+static void tiron_flip(void)
+{
+    static Foto p;
+    const Runner *r = g_tir_run;
+    const GpuStats *gs = gpu_stats();
+    if (!r || !r->k) {
+        p.t = 0;
+        return;
+    }
+    uint64_t runs, waits, waited;
+    Foto f = {.t = prof_now_ns(), .game = r->k->now_ns, .kf = r->kfast, .sd = r->kns[219], .dec = r->cpu.st_t_dec, .gpu = gs->ns_busy,
+              .qw = gs->ns_qwait, .ups = gs->upload_bytes, .cpuv = gs->vs_wait, .splits = gs->splits, .draws = gs->draws,
+              .dpc = r->k->isrs_dpc};
+    hw_pfifo_stats(&runs, &f.pb, &waits, &waited);
+    if (p.t && f.t - p.t > 70000000u && f.t - p.t < 60000000000ull && f.game >= p.game) {
+        unsigned n = g_tir_n;
+        if (n < sizeof(g_tir) / sizeof(g_tir[0])) {
+            g_tir[n].at = time(NULL);
+            g_tir[n].d = (Foto){f.t - p.t, f.game - p.game, f.kf - p.kf, f.sd - p.sd, f.dec - p.dec, f.pb - p.pb, f.gpu - p.gpu, f.qw - p.qw,
+                                f.ups - p.ups, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
+            g_tir_n = n + 1;
+        } else {
+            g_tir_mas++;
+        }
+    }
+    p = f;
+}
+
+static void tirones(FILE *f, double tps)
+{
+    unsigned n = g_tir_n, mas = g_tir_mas;
+    if (n) {
+        fprintf(f, "Tirones (más de 70 ms entre cuadros): %u\n", n + mas);
+    }
+    for (unsigned i = 0; i < n; i++) {
+        const Foto *d = &g_tir[i].d;
+        struct tm *tm = localtime(&g_tir[i].at);
+        char ts[16] = "?";
+        if (tm) {
+            strftime(ts, sizeof(ts), "%H:%M:%S", tm);
+        }
+        fprintf(f, "  %s %4.0f ms · el juego avanzó %.0f ms · %u dibujos · push buffer %.0f ms · hilo GPU %.0f ms (lo esperaron %.0f) · SD %.0f ms · "
+                   "traducir %.0f ms · la hora %llu veces · texturas %.1f MB · %u dibujos sin pipeline · %u partes · %u ISR en un DPC\n",
+                ts, d->t / 1e6, d->game / 1e6, d->draws, d->pb / 1e6, d->gpu / 1e6, d->qw / 1e6, d->sd / 1e6, (double)d->dec / tps * 1e3,
+                (unsigned long long)d->kf, d->ups / 1048576.0, d->cpuv, d->splits, d->dpc);
+    }
+    g_tir_n = g_tir_mas = 0;
+}
+
 static void resumen_tick(const UiState *s, double fps, double spd)
 {
+    g_tir_run = s->run;
+    hw_flip_hook = tiron_flip;
     static time_t last;
     static bool started;
     static uint64_t p_get, p_dec, p_all, p_kfast, p_rd, p_rdns, p_busy, p_sfl, p_sflns, p_why[5], p_cc, p_wait;
@@ -1117,6 +1180,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             unsigned ru = RDELTA(sw_pk_reused(), p_ru), rk = RDELTA(gs->vk_reused, p_rk);
             p_ru = sw_pk_reused(), p_rk = gs->vk_reused;
             fprintf(f, "Relojes: %s\n", clocks_info()); /* v0.22.9 */
+            tirones(f, tps);
             char gp[512]; /* v0.20.22 */
             gpu_perf_text(gp, sizeof(gp));
             if (gp[0]) {
