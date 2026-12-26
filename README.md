@@ -38,7 +38,7 @@ Hace falta una Switch con Atmosphère y el Homebrew Menu.
 
 ### Actualizar o volver a otra versión
 
-En la biblioteca pulsa **−** (o toca el botón de arriba): salen las versiones publicadas aquí, y si hay una nueva el botón se pone verde. Elige una, **A** y otra vez **A** para confirmar; después sal con **+** y vuelve a abrir XboxNX. Hace falta Internet en la consola. La versión que tenías queda al lado, con `.anterior` al final del nombre. Las de antes de la 0.20.16 no traen esta pantalla: para volver desde una de esas, copia el `.nro` a mano.
+En la biblioteca pulsa **−** (o toca **Versiones**, abajo): salen las versiones publicadas aquí, y si hay una nueva el botón se pone verde. Elige una, **A** y otra vez **A** para confirmar; al terminar, XboxNX **se vuelve a abrir solo** con la versión nueva. Hace falta Internet en la consola. La versión que tenías queda al lado, con `.anterior` al final del nombre. Las de antes de la 0.20.16 no traen esta pantalla: para volver desde una de esas, copia el `.nro` a mano.
 
 ## Controles
 
@@ -56,16 +56,19 @@ En la biblioteca pulsa **−** (o toca el botón de arriba): salen las versiones
 | L3 y R3 juntos | registro del emulador |
 | − y L3 | capturar un cuadro para depurar |
 
-En la biblioteca: **R** idioma, **L** región, **ZR** formato 4:3 o 16:9, **X** pruebas de hardware.
+En la biblioteca: **A** abrir, **Y** buscar juegos, **−** versiones, **+ y − juntos** configuración, **+** salir. En todas las
+pantallas, los botones de la barra de abajo también se tocan.
 
 ## El menú
 
-- **General:** seguir, velocidad del reloj, traductor, ver el registro, detener el juego.
+Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
+
+- **General:** en la biblioteca, idioma, región, formato 4:3 o 16:9, velocidad del reloj, actualizar y pruebas de la consola; en el juego, seguir, velocidad del reloj, traductor, ver el registro y detener.
 - **Controles:** qué botón es cuál. Cambiarlos y la vibración están pendientes.
 - **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
 - **Red:** apagada, System Link o Insignia, y cómo va la conexión.
-- **Sistema:** idioma, región, EEPROM, versión, enviar los registros a tu GitHub.
+- **Sistema:** idioma, región, EEPROM, vértices en la gráfica, versión, enviar los registros a tu GitHub.
 
 ## Red
 
@@ -108,6 +111,7 @@ Todo queda en `sd:/switch/XboxNX/`:
 | `hdd/`, `hdd_live/` | el disco duro del Xbox, y el de Insignia |
 | `resumen.txt` | cada 30 s: FPS y en qué se va el tiempo; al salir, por qué terminó |
 | `perfil.txt` | qué partes del juego gastan más |
+| `perfil_gpu.txt` | en qué se va el tiempo del hilo que dibuja |
 | `red.txt` | qué pasó con la red |
 | `cierre.txt`, `caja_negra.txt` | qué hacía si se cerró |
 | `salida.txt` | al salir con +: si la memoria quedó limpia para volver al menú homebrew |
@@ -117,7 +121,7 @@ Todo queda en `sd:/switch/XboxNX/`:
 | `diagnostico.txt` | con cualquier juego menos Halo 2: qué pide que falte, y en qué estaba si se detiene o no muestra imagen |
 
 Para probar sin alguna parte, crea un archivo vacío con ese nombre: `jit_simple.txt`,
-`sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`.
+`sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`, `sin_perfil_gpu.txt`.
 
 ### Mandar los registros solos a tu GitHub
 

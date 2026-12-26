@@ -100,7 +100,7 @@ int main(int argc, char **argv)
     }
 
     UiState s = {0};
-    s.version = "0.18.96";
+    s.version = "0.20.22";
     snprintf(s.console, sizeof(s.console), "Idioma: Español · Región: la del juego · 16:9");
     s.cards = cards;
 
@@ -128,6 +128,25 @@ int main(int argc, char **argv)
     s.sel = 0;
     ui_draw(&s);
     save(argv[3], "2_biblioteca");
+    { /* v0.20.22: la configuración (+ y −), y dónde se toca la barra de abajo */
+        static const char *const m[][2] = {{"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
+                                           {"Velocidad del reloj", "8 ns por instrucción"}, {"Actualizar XboxNX", "tienes la 0.20.22"},
+                                           {"Pruebas de la consola", "pulsa A"}};
+        bool d;
+        for (int x = 0; x < UI_W; x += 40) {
+            const char *b = ui_hint_at(x, 680, &d);
+            printf("%s%s", b ? b : ".", x + 40 < UI_W ? " " : "\n");
+        }
+        s.menu = true, s.menu_tab = 0, s.menu_n = 6, s.menu_row = 1;
+        for (int i = 0; i < 6; i++) {
+            snprintf(s.menu_rows[i].label, sizeof(s.menu_rows[i].label), "%s", m[i][0]);
+            snprintf(s.menu_rows[i].value, sizeof(s.menu_rows[i].value), "%s", m[i][1]);
+            s.menu_rows[i].on = true, s.menu_rows[i].action = i > 3;
+        }
+        ui_draw(&s);
+        save(argv[3], "2d_configuracion");
+        s.menu = false, s.menu_row = 0;
+    }
 
     if (getenv("REGISTROS")) { /* v0.20.19: una carpeta con github_token.txt */
         env_init(getenv("REGISTROS"), "0.20.19");

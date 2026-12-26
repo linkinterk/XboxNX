@@ -30,6 +30,7 @@ uint32_t gvk_query_collect(void);
 void gvk_query_reset(void);
 /* v0.22.7: los informes que la gráfica ya terminó, a la RAM (sin esperar) */
 void gvk_query_poll(void);
+void gvk_perf_text(char *out, size_t n);
 bool gvk_query_report(uint32_t pa, uint64_t stamp);
 void gvk_reset(void);
 /* etapa 2: la pantalla directa (ver gpu_vk.c) */

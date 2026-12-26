@@ -543,7 +543,14 @@ int main(int argc, char **argv)
     relieves();
     mapas();
     en_uso();
-    profundidad();
+    { /* v0.20.22: la línea de resumen.txt */
+        char t[512];
+        gpu_perf_text(t, sizeof(t));
+        profundidad();
+        gpu_perf_text(t, sizeof(t));
+        printf("%s\n", t);
+        CHECK(!strncmp(t, "La gráfica: ", 12) || !t[0]);
+    }
     caida();
     carga();
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);

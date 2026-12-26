@@ -19,7 +19,9 @@
 
 #ifdef __SWITCH__
 #include <switch.h>
+#include <sys/stat.h>
 #define PERFIL_FILE "sdmc:/switch/XboxNX/perfil.txt"
+#define PILAS_FILE "sdmc:/switch/XboxNX/perfil_gpu.txt"
 #endif
 
 #define HSIZE 8192u
@@ -201,6 +203,111 @@ void sampler_mark_clean(const char *end)
     }
 }
 
+/* ---- v0.20.22: el hilo de la GPU por dentro ----
+ * Una de cada 16 miradas, si está ocupado: se lo para un instante (el núcleo
+ * es el mismo, así que casi siempre ya estaba parado), se leen su pc y las
+ * direcciones de retorno que cuelgan de fp, y sigue. Las pilas iguales se
+ * cuentan juntas; van como distancia al principio del programa, para buscarlas
+ * en XboxNX_vulkan.elf (addr2line). */
+#define PILA_N 10
+#define PILAS 1024u
+static struct {
+    uint32_t h, n, a[PILA_N];
+} g_pi[PILAS];
+static uint32_t g_pi_n, g_pi_lost;
+static u64 g_base, g_text;
+
+static void pila_mira(Thread *t)
+{
+    static ThreadContext x;
+    uint32_t a[PILA_N] = {0}, h = 2166136261u;
+    unsigned n = 0;
+    if (!g_base) {
+        MemoryInfo mi;
+        u32 pi;
+        if (R_FAILED(svcQueryMemory(&mi, &pi, (u64)(uintptr_t)&pila_mira))) {
+            return;
+        }
+        g_base = mi.addr, g_text = mi.size;
+    }
+    if (R_FAILED(svcSetThreadActivity(t->handle, ThreadActivity_Paused))) {
+        return;
+    }
+    bool ok = R_SUCCEEDED(svcGetThreadContext3(&x, t->handle));
+    if (ok) {
+#define PILA_ADD(v) do { u64 v_ = (v) - g_base; if (n < PILA_N && v_ < g_text && (!n || a[n - 1] != (uint32_t)v_)) a[n++] = (uint32_t)v_; } while (0)
+        u64 lo = (u64)(uintptr_t)t->stack_mirror, hi = lo + t->stack_sz, fp = x.fp;
+        PILA_ADD(x.pc.x);
+        PILA_ADD(x.lr);
+        for (int i = 0; i < 16 && n < PILA_N && fp >= lo && fp + 16 <= hi && !(fp & 7); i++) {
+            const u64 *f = (const u64 *)(uintptr_t)fp;
+            PILA_ADD(f[1]);
+            if (f[0] <= fp) {
+                break;
+            }
+            fp = f[0];
+        }
+#undef PILA_ADD
+    }
+    svcSetThreadActivity(t->handle, ThreadActivity_Runnable);
+    if (!n) {
+        return;
+    }
+    for (unsigned i = 0; i < PILA_N; i++) {
+        h = (h ^ a[i]) * 16777619u;
+    }
+    h |= !h;
+    g_pi_n++;
+    for (unsigned i = 0; i < 32; i++) {
+        unsigned k = (h + i) & (PILAS - 1);
+        if (!g_pi[k].h) {
+            g_pi[k].h = h;
+            memcpy(g_pi[k].a, a, sizeof(a));
+        }
+        if (g_pi[k].h == h) {
+            g_pi[k].n++;
+            return;
+        }
+    }
+    g_pi_lost++;
+}
+
+/* las 70 pilas más vistas de estos 30 s */
+static void pila_report(unsigned secs)
+{
+    static bool begun;
+    FILE *f = fopen(PILAS_FILE, begun ? "a" : "w");
+    if (f && !begun) {
+        fprintf(f, "XboxNX v%s · el hilo de la GPU por dentro (cada ~30 s; veces que se lo vio ahí, y de adentro hacia afuera)\n",
+                g_version ? g_version : "?");
+        begun = true;
+    }
+    if (f && g_pi_n > 100) {
+        fprintf(f, "\n=== %u s · ocupado %.0f%% · %u miradas (%u sin lugar) ===\n", secs, g_gn ? 100.0 * (g_gn - g_gz[Z_N]) / g_gn : 0.0,
+                (unsigned)g_pi_n, (unsigned)g_pi_lost);
+        for (int k = 0; k < 70; k++) {
+            unsigned b = 0;
+            for (unsigned i = 1; i < PILAS; i++) {
+                b = g_pi[i].n > g_pi[b].n ? i : b;
+            }
+            if (!g_pi[b].n) {
+                break;
+            }
+            fprintf(f, "%u", (unsigned)g_pi[b].n);
+            for (int j = 0; j < PILA_N && g_pi[b].a[j]; j++) {
+                fprintf(f, " %X", (unsigned)g_pi[b].a[j]);
+            }
+            fprintf(f, "\n");
+            g_pi[b].n = 0;
+        }
+    }
+    if (f) {
+        fclose(f);
+    }
+    memset(g_pi, 0, sizeof(g_pi));
+    g_pi_n = g_pi_lost = 0;
+}
+
 static void report(FILE *f, unsigned secs)
 {
     fprintf(f, "\n=== %u s · %u muestras ===\n", secs, (unsigned)g_total);
@@ -281,6 +388,9 @@ static void thr(void *arg)
     }
     unsigned secs = 0;
     uint64_t t0 = armGetSystemTick(), t_cn = t0;
+    struct stat sp; /* para no mirar: crear sin_perfil_gpu.txt */
+    const bool pilas = envIsSyscallHinted(0x32) && envIsSyscallHinted(0x33) && stat("sdmc:/switch/XboxNX/sin_perfil_gpu.txt", &sp) != 0;
+    remove(PILAS_FILE);
     while (g_on) {
         svcSleepThread(250000);
         const uint32_t *cur = *g_cur; /* v0.22.14: en la cabecera del bloque traducido */
@@ -310,6 +420,13 @@ static void thr(void *arg)
         if (gz >= -1) {
             g_gz[gz >= 0 && gz < Z_N ? gz : Z_N]++;
             g_gn++;
+            static unsigned mira;
+            if (gz >= 0 && !(++mira & 15) && pilas) {
+                Thread *gt = gpu_thread_ptr();
+                if (gt) {
+                    pila_mira(gt);
+                }
+            }
         }
         uint64_t now = armGetSystemTick();
         if (armTicksToNs(now - t_cn) >= 1000000000ull) {
@@ -323,6 +440,9 @@ static void thr(void *arg)
             if (f) {
                 report(f, secs);
                 fclose(f);
+            }
+            if (pilas) {
+                pila_report(secs);
             }
             memset(g_h, 0, sizeof(g_h));
             memset(g_out, 0, sizeof(g_out));

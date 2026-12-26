@@ -66,33 +66,63 @@ static void app_logo(int x, int y, int s)
     gfx_text_center(x, s, y + (s - fs) / 2 - s / 30, fs, HEX(0xFFFFFF), "NX");
 }
 
-/* Botón del control: círculo claro con la letra. */
-static int button_hint(int x, int y, const char *btn, const char *label)
-{
-    int r = 15;
-    gfx_circle(x + r, y + r, r, C_ON);
-    gfx_text_center(x, 2 * r, y + 4, 21, C_BG, btn);
-    int w = gfx_text(x + 2 * r + 10, y + 3, 22, C_ON, label);
-    return 2 * r + 10 + w + 34;
-}
-
 typedef struct Hint {
-    const char *btn, *label;
+    const char *btn, *label; /* btn: el botón, o dos juntos ("+ −") */
 } Hint;
 
-static void bottom_bar(const Hint *h, int n)
+/* v0.20.22: los botones de la barra de abajo también se tocan: dónde quedó
+ * cada uno la última vez que se dibujó. */
+#define HINT_MAX 8
+#define HINT_H 48
+static struct {
+    int x, w;
+    const char *btn;
+} g_hit[HINT_MAX];
+static int g_nhit;
+
+static int icon_w(const char *btn) { return btn[0] && btn[1] == ' ' ? 54 : 30; }
+static int hint_w(const Hint *h) { return 9 + icon_w(h->btn) + 9 + gfx_text_width(21, h->label) + 18; }
+
+/* El botón del control (círculo claro con la letra) y lo que hace, sobre una pastilla. */
+static void button_hint(int x, int y, int w, const Hint *h, bool hot)
+{
+    int iw = icon_w(h->btn);
+    gfx_rrect(x, y, w, HINT_H, HINT_H / 2, hot ? C_GREEN : C_SURF_HI);
+    gfx_rrect(x + 9, y + 9, iw, 30, 15, hot ? C_ON_GREEN : C_ON);
+    gfx_text_center(x + 9, iw, y + 13, 21, hot ? C_GREEN : C_BG, h->btn);
+    gfx_text(x + 9 + iw + 9, y + 12, 21, hot ? C_ON_GREEN : C_ON, h->label);
+}
+
+/* hot: el botón resaltado (-1: ninguno) */
+static void bottom_bar_hot(const Hint *h, int n, int hot)
 {
     gfx_rect(0, BOTBAR_Y, UI_W, 1, C_OUTLINE);
-    /* de derecha a izquierda, como en la Switch */
-    int widths[8], total = 0;
+    int total = 0, gap = 12;
+    n = n > HINT_MAX ? HINT_MAX : n;
     for (int i = 0; i < n; i++) {
-        widths[i] = 30 + 10 + gfx_text_width(22, h[i].label) + 34;
-        total += widths[i];
+        total += hint_w(&h[i]);
     }
-    int x = UI_W - 40 - total + 34;
+    int x = UI_W - 40 - total - gap * (n - 1); /* pegados a la derecha, como en la Switch */
     for (int i = 0; i < n; i++) {
-        x += button_hint(x, BOTBAR_Y + 18, h[i].btn, h[i].label);
+        int w = hint_w(&h[i]);
+        button_hint(x, BOTBAR_Y + 8, w, &h[i], i == hot);
+        g_hit[i].x = x, g_hit[i].w = w, g_hit[i].btn = h[i].btn;
+        x += w + gap;
     }
+    g_nhit = n;
+}
+
+static void bottom_bar(const Hint *h, int n) { bottom_bar_hot(h, n, -1); }
+
+const char *ui_hint_at(int x, int y, bool *right)
+{
+    for (int i = 0; y >= BOTBAR_Y && i < g_nhit; i++) {
+        if (x >= g_hit[i].x - 6 && x < g_hit[i].x + g_hit[i].w + 6) {
+            *right = x >= g_hit[i].x + g_hit[i].w / 2;
+            return g_hit[i].btn;
+        }
+    }
+    return NULL;
 }
 
 static void top_bar(const UiState *s, const char *subtitle)
@@ -100,12 +130,12 @@ static void top_bar(const UiState *s, const char *subtitle)
     gfx_vgradient(0, 0, UI_W, TOPBAR_H, HEX(0x1A1A1A), C_BG);
     app_logo(40, 18, 48);
     gfx_text(104, 16, 30, C_ON, "XboxNX");
-    if (subtitle) {
-        gfx_text(104, 52, 18, C_ON_VAR, subtitle);
-    }
     char chip[48];
     snprintf(chip, sizeof(chip), "Etapa 5  ·  v%s", s->version);
     int w = gfx_text_width(18, chip) + 32;
+    if (subtitle) {
+        gfx_text_fit(104, 52, 18, UI_W - 40 - w - 24 - 104, C_ON_VAR, subtitle);
+    }
     gfx_rrect(UI_W - 40 - w, 26, w, 34, 17, C_GREEN_BG);
     gfx_text(UI_W - 40 - w + 16, 33, 18, C_GREEN, chip);
 }
@@ -263,24 +293,15 @@ static void draw_card(const UiCard *c, int x, int y, bool sel)
     chip(cx, y + CARD_H - 44, sz, C_VARIANT, C_ON_VAR);
 }
 
-/* v0.20.16: el botón de arriba: versiones, y si hay una nueva */
-#define UPD_W 300
-#define UPD_X (UI_W - 40 - 250 - UPD_W)
-#define UPD_Y 22
-#define UPD_H 42
-
-bool ui_update_at(const UiState *s, int x, int y)
+/* v0.20.22: abrir, buscar, versiones (o la nueva, resaltada), el menú y salir */
+static void library_bar(bool games)
 {
-    return s->screen == UI_LIBRARY && x >= UPD_X && x < UPD_X + UPD_W && y >= UPD_Y - 10 && y < UPD_Y + UPD_H + 10;
-}
-
-static void draw_update_button(void)
-{
-    const char *n = act_nueva(), *p = act_instalada();
-    char t[64];
-    snprintf(t, sizeof(t), n ? "Actualizar a la %s  (−)" : p ? "Reabre: quedó la %s" : "Versiones  (−)", n ? n : p);
-    gfx_rrect(UPD_X, UPD_Y, UPD_W, UPD_H, 21, n ? C_GREEN : C_VARIANT);
-    gfx_text_center(UPD_X, UPD_W, UPD_Y + 10, 19, n ? C_ON_GREEN : C_ON_VAR, t);
+    const char *nv = act_nueva();
+    char t[48];
+    snprintf(t, sizeof(t), nv ? "Actualizar a la %s" : "Versiones", nv);
+    Hint h[] = {{"A", "Abrir"}, {"Y", "Buscar"}, {"−", t}, {"+ −", "Configuración"}, {"+", "Salir"}};
+    int skip = games ? 0 : 1;
+    bottom_bar_hot(h + skip, 5 - skip, nv ? 2 - skip : -1);
 }
 
 static void draw_library(const UiState *s)
@@ -289,7 +310,6 @@ static void draw_library(const UiState *s)
     snprintf(sub, sizeof(sub), "%d %s en sd:/xbox/  ·  %s", s->ncards, s->ncards == 1 ? "juego" : "juegos",
              s->console);
     top_bar(s, s->ncards ? sub : "Emulador de Xbox original para Nintendo Switch");
-    draw_update_button();
 
     if (s->ncards == 0) {
         int px = (UI_W - 760) / 2, py = 170;
@@ -300,8 +320,7 @@ static void draw_library(const UiState *s)
         gfx_text_center(px, 760, py + 210, 21, C_ON_VAR, "Copia tu ISO (.iso o .xiso, de un disco tuyo) a");
         gfx_text_center(px, 760, py + 240, 21, C_GREEN, "sd:/xbox/");
         gfx_text_center(px, 760, py + 290, 18, C_ON_VAR, "Si pesa más de 4 GB, la tarjeta SD tiene que estar en exFAT.");
-        Hint h[] = {{"Y", "Buscar"}, {"R", "Idioma"}, {"L", "Región"}, {"ZR", "Pantalla"}, {"-", "Versiones"}, {"+", "Salir"}};
-        bottom_bar(h, 6);
+        library_bar(false);
         return;
     }
 
@@ -318,8 +337,7 @@ static void draw_library(const UiState *s)
         gfx_rrect(UI_W - 18, GRID_Y, 6, th, 3, C_SURF_HI);
         gfx_rrect(UI_W - 18, by, 6, bh, 3, C_GREEN);
     }
-    Hint h[] = {{"A", "Abrir"}, {"Y", "Buscar"}, {"R", "Idioma"}, {"L", "Región"}, {"ZR", "Pantalla"}, {"-", "Versiones"}, {"+", "Salir"}};
-    bottom_bar(h, 7);
+    library_bar(true);
 }
 
 /* ---- detalle ---- */
@@ -1099,6 +1117,11 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             unsigned ru = RDELTA(sw_pk_reused(), p_ru), rk = RDELTA(gs->vk_reused, p_rk);
             p_ru = sw_pk_reused(), p_rk = gs->vk_reused;
             fprintf(f, "Relojes: %s\n", clocks_info()); /* v0.22.9 */
+            char gp[512]; /* v0.20.22 */
+            gpu_perf_text(gp, sizeof(gp));
+            if (gp[0]) {
+                fprintf(f, "%s\n", gp);
+            }
             fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);
@@ -1300,14 +1323,25 @@ bool ui_menu_at(const UiState *s, int x, int y, int *tab, int *row)
     return true;
 }
 
+/* la parte izquierda del valor de la fila elegida: "<" */
+bool ui_menu_less(const UiState *s, int x)
+{
+    const UiMenuRow *r = &s->menu_rows[s->menu_row];
+    char v[96];
+    snprintf(v, sizeof(v), "<  %s  >", r->value);
+    int w = gfx_text_width(18, v), right = MENU_X + MENU_W - 24 - 18;
+    return r->on && !r->action && r->value[0] && x >= right - w - 24 && x < right - w / 2;
+}
+
 static void draw_menu(const UiState *s)
 {
+    bool jugando = s->screen == UI_RUN && s->run && s->run->state == RUN_ACTIVE;
     gfx_rect(0, 0, UI_W, UI_H, WITH_ALPHA(HEX(0x000000), 150));
     gfx_rrect(MENU_X, MENU_Y, MENU_W, MENU_H, 24, C_BG);
     gfx_rrect_outline(MENU_X, MENU_Y, MENU_W, MENU_H, 24, 2, C_OUTLINE);
     app_logo(MENU_X + 24, MENU_Y + 20, 44);
-    gfx_text(MENU_X + 82, MENU_Y + 18, 26, C_ON, "Menú");
-    gfx_text_fit(MENU_X + 82, MENU_Y + 48, 16, 700, C_ON_VAR, "El juego está en pausa");
+    gfx_text(MENU_X + 82, MENU_Y + 18, 26, C_ON, jugando ? "Menú" : "Configuración");
+    gfx_text_fit(MENU_X + 82, MENU_Y + 48, 16, 700, C_ON_VAR, jugando ? "El juego está en pausa" : "Se guarda sola, y vale para todos los juegos");
     for (int t = 0; t < UI_MENU_TABS; t++) {
         int y = MENU_Y + 84 + t * 56;
         if (t == s->menu_tab) {
@@ -1337,7 +1371,8 @@ static void draw_menu(const UiState *s)
         gfx_text_fit(x + 18, MENU_Y + MENU_H - 56, 14, w - 36, C_ON_VAR, s->menu_note);
     }
     gfx_text_fit(MENU_X + 38, MENU_Y + MENU_H - 32, 16, MENU_W - 76, C_ON_VAR,
-                 "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: seguir jugando");
+                 jugando ? "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: seguir jugando"
+                         : "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: cerrar   ·   también se toca");
 }
 
 static void draw_xbox_screen(const UiState *s)
@@ -1921,7 +1956,7 @@ static void draw_run(const UiState *s)
         char fs[24];
         snprintf(fs, sizeof(fs), "%s 1/%u", gpu_enabled() ? "GPU" : "CPU", hw_frameskip());
         Hint h[] = {{"Y", clk}, {"<>", fs}, {"A", sound_on() ? "Sonido" : "Sin sonido"}, {"X", "Pantalla"},
-                    {"-", "Volcado"}, {"B", "Detener"}, {"+", "Salir"}};
+                    {"−", "Volcado"}, {"B", "Detener"}, {"+", "Salir"}};
         bottom_bar(h, 7);
     } else {
         Hint h[] = {{"X", "Pantalla"}, {"A", "Otra vez"}, {"B", "Volver"}, {"+", "Salir"}};
@@ -2015,7 +2050,7 @@ static void draw_versions(const UiState *s)
         snprintf(t, sizeof(t), "%s", act_error());
         bg = C_ERROR_BG, fg = C_ERROR;
     } else if (act_instalada()) {
-        snprintf(t, sizeof(t), "Lista la %s. Pulsa + para salir y vuelve a abrir XboxNX.", act_instalada());
+        snprintf(t, sizeof(t), "Lista la %s. XboxNX se vuelve a abrir solo...", act_instalada());
         bg = C_GREEN_BG, fg = C_GREEN;
     } else if (s->ver_ask && v) {
         bool vieja = act_comparar(v->version, "0.20.16") < 0;
@@ -2144,6 +2179,7 @@ static void draw_stages(const UiState *s)
 
 void ui_draw(const UiState *s)
 {
+    g_nhit = 0;
     if (!(s->screen == UI_RUN && s->run_screen)) {
         gfx_clear(C_BG); /* la pantalla del Xbox se borra sola (en negro) */
     }
@@ -2171,6 +2207,9 @@ void ui_draw(const UiState *s)
     case UI_RUN: draw_run(s); break;
     case UI_STAGES: draw_stages(s); break;
     case UI_VERSIONS: draw_versions(s); break;
+    }
+    if (s->menu && !(s->screen == UI_RUN && s->run_screen)) {
+        draw_menu(s); /* v0.20.22: el mismo menú, de configuración (en el juego lo dibuja draw_run) */
     }
 }
 

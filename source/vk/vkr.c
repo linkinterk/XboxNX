@@ -1374,12 +1374,24 @@ static void up_full(VkrContext *c, uint32_t want)
  * report as device lost) otherwise leaves the flip thread and the executor
  * waiting silently while the game spins on the NV2A going idle -- the second
  * console run's freeze in the tutorial. */
+VkrPerf g_vkr_perf;                         /* XboxNX, see vkr.h */
+static uint64_t perf_ns(void) { return (uint64_t)(vkr_now_ms() * 1e6); }
+static VkResult perf_submit(VkQueue q, const VkSubmitInfo *si, VkFence f)
+{
+    uint64_t t0 = perf_ns();
+    VkResult r = vkQueueSubmit(q, 1, si, f);
+    g_vkr_perf.submit_ns += perf_ns() - t0;
+    return r;
+}
+
 static VkResult wait_fence_logged(VkrContext *c, VkFence f, const char *what, int slot)
 {
     unsigned waited = 0;
+    uint64_t t0 = perf_ns();
     for (;;) {
         VkResult r = vkWaitForFences(c->dev, 1, &f, VK_TRUE, 2000000000ull);
         if (r != VK_TIMEOUT) {
+            g_vkr_perf.wait_ns += perf_ns() - t0;
             if (waited)
                 vk_say("[VKR] GPU: %s (slot %d) done after %u s\n", what, slot, waited);
             return r;
@@ -1532,6 +1544,7 @@ static void barrier(VkrContext *c, VkImage img, VkImageAspectFlags aspect,
 {
     VkImageMemoryBarrier2 b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     VkDependencyInfo d = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    g_vkr_perf.barriers++;
     b.srcStageMask = ss; b.srcAccessMask = sa; b.dstStageMask = ds; b.dstAccessMask = da;
     b.oldLayout = from; b.newLayout = to;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -2518,6 +2531,7 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
     }
     c->pipe_kind = 1;
     c->n_draw_interp++;
+    g_vkr_perf.interp++;
     /* Not built yet (the worker compiles it): meanwhile the interpreted
      * program with the same fragment specialization if that one is built,
      * else the pipeline that interprets both, made on the spot. */
@@ -3749,7 +3763,7 @@ int vkr_split(VkrContext *c)
     CK(vkEndCommandBuffer(c->cmd));
     c->recording = 0;
     si.commandBufferCount = submit_list(c, slot, c->cmd, list); si.pCommandBuffers = list;
-    CK(vkQueueSubmit(c->queue, 1, &si, c->fence));
+    CK(perf_submit(c->queue, &si, c->fence));
     c->fr[slot].split = 1;
     use_frame(c, (slot + 1) % VKR_FRAMES);
     c->fr[c->cur].qreset = 0;
@@ -3948,7 +3962,7 @@ static void prof_report(VkrContext *c, int slot)
     }
     /* the first 20 slow frames, then one in 30 (the start is all warm-up);
      * with RECOMP_VKR_GPUPROF_EVERY, every slow one timed, up to 400 */
-    if (total < c->prof_thr || c->prof_said >= (c->prof_every > 1 ? 400 : 200))
+    if (total < c->prof_thr || c->prof_said >= (c->prof_every > 1 ? 80 : 200))
         return;
     if (c->prof_every <= 1 && c->prof_said >= 20 && ++c->prof_slow % 30)
         return;
@@ -4201,6 +4215,7 @@ static int begin_cmd(VkrContext *c)
     unsigned long long sw0;
     if (c->recording) return 1;
     sw0 = g_rpz_on && c->fr[c->cur].busy ? rpz_now_h() : 0;
+    uint64_t p0 = c->fr[c->cur].busy ? perf_ns() : 0;
     if (c->fr[c->cur].split) {              /* XboxNX: only the GPU still has it */
         VkrFrame *fr = &c->fr[c->cur];
         CK(wait_fence_logged(c, fr->fence, "part of a frame", c->cur));
@@ -4237,6 +4252,7 @@ static int begin_cmd(VkrContext *c)
 #endif
     pthread_mutex_unlock(&c->lock);
     if (sw0) rpz_add_h(18, rpz_now_h() - sw0);         /* RPZ_USER1: slot_wait */
+    if (p0) g_vkr_perf.wait_ns += perf_ns() - p0;
     if (c->oq_on && c->zp_nrep)                 /* h2nx: reports from this slot's last use */
         zp_resolve(c, c->cur);
     CK(vkResetFences(c->dev, 1, &c->fence));
@@ -4264,6 +4280,9 @@ static int begin_cmd(VkrContext *c)
                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0]) {
             double ms = (double)(t[1] - t[0]) * (double)c->gt.period / 1e6;
             c->gt.sum += ms;
+            g_vkr_perf.gpu_ns += (uint64_t)(ms * 1e6);
+            g_vkr_perf.gpu_n++;
+            if (ms * 1e3 > g_vkr_perf.gpu_max_us) g_vkr_perf.gpu_max_us = (uint32_t)(ms * 1e3);
             if (ms > c->gt.worst) c->gt.worst = ms;
             c->gt.n++;
         }
@@ -4312,6 +4331,7 @@ static void begin_pass(VkrContext *c)
     VkRect2D sc = {{0, 0}, {c->sw, c->sh}};   /* render area: the whole target */
     if (c->in_pass) return;
     c->fr[c->cur].npass++;
+    g_vkr_perf.passes++;
     c->work += 4;
     if (c->cur_off < 0)
         c->main_gen++;
@@ -4947,6 +4967,7 @@ VkrTex *vkr_main_tex(VkrContext *c)
             VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     c->mcopy_gen = c->main_gen;
+    g_vkr_perf.copies++;
     c->mcopy_ok = 1;
     c->mcopy_n++;
     return c->mcopy_tex;
@@ -4999,6 +5020,7 @@ VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key)
     barrier(c, c->ocopy[i].img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, TR, VK_ACCESS_2_TRANSFER_WRITE_BIT, FS,
             VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    g_vkr_perf.copies++;
     return c->ocopy[i].tex;
 }
 
@@ -7546,7 +7568,9 @@ static int pr_acquire(VkrContext *c, int slot, uint32_t *ii)
             vkDeviceWaitIdle(c->dev);
             if (!pr_make_swap(c) || !pr_make_pipe(c)) { c->pr_stop = 1; return 0; }
         }
+        uint64_t p0 = perf_ns();
         r = vkAcquireNextImageKHR(c->dev, c->swap, 100000000ull, c->acq[slot], VK_NULL_HANDLE, ii);
+        g_vkr_perf.screen_ns += perf_ns() - p0;
         if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)
             return 1;
         if (r == VK_ERROR_OUT_OF_DATE_KHR) { c->pr_recreate = 1; continue; }
@@ -7801,7 +7825,7 @@ int vkr_flip_submit(VkrContext *c)
 #endif
     {
         double t0 = pace_on() ? vkr_now_ms() : 0;
-        CK_FRAME(vkQueueSubmit(c->queue, 1, &si, c->fence), return -1);
+        CK_FRAME(perf_submit(c->queue, &si, c->fence), return -1);
         if (s_pace > 0) {
             double t1 = vkr_now_ms();
             s_pc_sub += t1 - t0;
@@ -7814,7 +7838,7 @@ int vkr_flip_submit(VkrContext *c)
         ps.commandBufferCount = 1; ps.pCommandBuffers = &c->fr[slot].pcmd;
         ps.waitSemaphoreCount = 1; ps.pWaitSemaphores = &c->acq[slot]; ps.pWaitDstStageMask = &pr_ws;
         ps.signalSemaphoreCount = 1; ps.pSignalSemaphores = &c->swap_done[pr_ii];
-        CK_FRAME(vkQueueSubmit(c->queue, 1, &ps, c->fr[slot].pfence), return -1);
+        CK_FRAME(perf_submit(c->queue, &ps, c->fr[slot].pfence), return -1);
         c->fr[slot].pfence_used = 1;
     }
 #endif
@@ -7828,7 +7852,9 @@ int vkr_flip_submit(VkrContext *c)
         pi.swapchainCount = 1; pi.pSwapchains = &c->swap; pi.pImageIndices = &pr_ii;
         {
             double t0 = s_pace > 0 ? vkr_now_ms() : 0, d;
+            uint64_t p0 = perf_ns();
             r = vkQueuePresentKHR(c->queue, &pi);
+            g_vkr_perf.screen_ns += perf_ns() - p0;
             if (s_pace > 0) { d = vkr_now_ms() - t0; s_pc_pres += d; pace_max(&s_pc_pres_max, d); }
         }
         if (r == VK_SUCCESS) {

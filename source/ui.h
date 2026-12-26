@@ -103,7 +103,11 @@ int ui_memory_rows(void);
 /* v0.20.16: filas visibles de la lista de versiones, y la que se tocó (-1: ninguna). */
 int ui_versions_rows(void);
 int ui_version_at(const UiState *s, int x, int y);
-bool ui_update_at(const UiState *s, int x, int y); /* biblioteca: el botón de actualizar */
+/* v0.20.22: el botón de la barra de abajo que hay en (x, y), como se dibujó
+ * ("A", "+", "+ −"...), y si se tocó en la mitad derecha; NULL: ninguno. */
+const char *ui_hint_at(int x, int y, bool *right);
+/* La fila elegida del menú, tocada en x: ¿en el "<" de su valor? */
+bool ui_menu_less(const UiState *s, int x);
 /* Filas visibles del registro de llamadas de la etapa 2c. */
 int ui_run_rows(void);
 /* La tabla de etapas: cuántas hay y cuántas filas se ven. */

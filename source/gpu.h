@@ -234,6 +234,10 @@ void gpu_exit(void);
 bool gpu_thread_start(void);
 /* Para el muestreo: qué hace el hilo de la GPU (-2 no hay hilo, -1 espera órdenes, si no la zona de prof.h). */
 int gpu_thread_zone(void);
+/* v0.20.22: el hilo (Thread de libnx), para mirar su pila; NULL: no hay. */
+void *gpu_thread_ptr(void);
+/* v0.20.22: dónde se va el cuadro en la gráfica desde la llamada anterior (para resumen.txt); "" sin Vulkan. */
+void gpu_perf_text(char *out, size_t n);
 
 /* v0.20.0: con Vulkan (XboxNX_vulkan.nro, vulkan_render.txt y
  * vulkan_directo.txt), el juego directo en la ventana. ready: se puede;

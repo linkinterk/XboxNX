@@ -214,7 +214,10 @@ void userAppExit(void)
     }
     bool ok = !d.n && nt <= 1;
     if (ok && g_next[0] && envHasNextLoad()) {
-        envSetNextLoad(g_next, g_next);
+        /* el primer argumento es la ruta: entre comillas, por si tiene espacios */
+        char args[sizeof(g_next) + 2];
+        snprintf(args, sizeof(args), "\"%s\"", g_next);
+        envSetNextLoad(g_next, args);
         say("listo: se abre %s\n", g_next);
     } else {
         /* sin decir qué sigue, un acceso directo vuelve al menú HOME sin

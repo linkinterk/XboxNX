@@ -2,6 +2,16 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.22
+
+- **Al actualizar, XboxNX se vuelve a abrir solo** con la versión nueva (o la anterior que elijas).
+- **Un solo menú**: en la biblioteca, + y − juntos abren la configuración, como dentro del juego. Ahí están el idioma, la región, el formato de pantalla y las pruebas de la consola, que antes eran botones sueltos (R, L, ZR y X).
+- **La barra de abajo se toca**, en todas las pantallas, y el menú también. *Versiones* bajó a esa barra: arriba tapaba el texto. Si hay una versión nueva, se pone verde.
+- En la pestaña Pantalla, *Gamma* no se veía y cambiaba junto con *Saturación*. Ahora cabe.
+- Con + se sale al soltar el botón, no al apretarlo (para poder apretar los dos).
+- Quieto en la biblioteca gasta menos batería.
+- **Para encontrar los tirones de Conker**: `resumen.txt` dice cuánto tarda la gráfica por cuadro, `perfil_gpu.txt` en qué se va el tiempo de su hilo, y `vulkan.txt` los dibujos más caros de algún cuadro lento.
+
 ## 0.20.21
 
 - **Escenas borrosas o apagadas que de golpe se veían nítidas en Conker** (con Vulkan): el juego desenfoca lo que no está en foco leyendo la profundidad de la escena como si fuera una imagen. Esa profundidad está en la gráfica, y XboxNX leía lo que hubiera en la RAM: unas veces desenfocaba todo y otras nada. Ahora lee la de verdad, y queda borroso solo lo que el juego quiere.

@@ -559,6 +559,7 @@ ActEstado act_estado(void) { return (ActEstado)atomic_load(&A.estado); }
 int act_cuantas(void) { return atomic_load(&A.n_ok); }
 const ActVersion *act_version(int i) { return i >= 0 && i < act_cuantas() ? &A.v[i] : NULL; }
 const char *act_nueva(void) { return act_cuantas() && !A.put[0] && act_comparar(A.v[0].version, A.version) > 0 ? A.v[0].version : NULL; }
+const char *act_path(void) { return A.path; }
 const char *act_instalada(void) { return A.put[0] && act_estado() != ACT_BAJANDO ? A.put : NULL; }
 unsigned act_avance(void) { return atomic_load(&A.avance); }
 const char *act_error(void) { return A.err; }

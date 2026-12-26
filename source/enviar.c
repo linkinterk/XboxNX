@@ -28,7 +28,7 @@
 /* lo único que se manda */
 static const char *const k_files[] = {
     "cierre.txt",      "cierre.txt.ant",  "caja_negra_anterior.txt", "caja_negra.txt", "vulkan.txt", "vulkan_anterior.txt",
-    "diagnostico.txt", "parada.txt",      "resumen.txt",             "perfil.txt",     "salida.txt", "gpu.txt",
+    "diagnostico.txt", "parada.txt",      "resumen.txt",             "perfil.txt",     "perfil_gpu.txt", "salida.txt", "gpu.txt",
     "gpu_fallo.txt",   "pantalla.txt",    "reinicios.txt",           "red.txt",        "ajustes.txt",
     "cierre_atmosphere.txt",
 };

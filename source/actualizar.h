@@ -31,6 +31,7 @@ ActEstado act_estado(void);
 int act_cuantas(void);          /* con ACT_BUSCANDO o ACT_NADA: 0 */
 const ActVersion *act_version(int i);
 const char *act_nueva(void);    /* la más nueva, si es más nueva que la que corre; NULL si no */
+const char *act_path(void);     /* el .nro que se cambia */
 const char *act_instalada(void);/* la que quedó puesta en esta sesión, o NULL */
 unsigned act_avance(void);      /* por mil */
 const char *act_error(void);

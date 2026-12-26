@@ -242,6 +242,17 @@ int  vkr_warm_progress(VkrContext *c, uint32_t *done, uint32_t *total);   /* h2n
 int  vkr_pcache_write_whole(VkrContext *c);   /* h2nx: the shader cache tool, see vkr.c */
 void vkr_tube_shot(VkrContext *c, const char *path, uint32_t W, uint32_t H);
 double vkr_gpu_ms(VkrContext *c, double *worst, unsigned *frames);
+/* XboxNX v0.20.22: where the drawing thread and the GPU spend a frame, summed
+ * since the start (read from another thread without a lock: for the log). */
+typedef struct VkrPerf {
+    uint64_t wait_ns;               /* the thread, waiting for the GPU to finish a frame */
+    uint64_t submit_ns, screen_ns;  /* in vkQueueSubmit; getting and handing over a screen image */
+    uint64_t gpu_ns;                /* the GPU's own time (timestamps), of gpu_n frames */
+    uint32_t gpu_n, gpu_max_us;     /* the longest since the reader put it back to 0 */
+    uint32_t interp;                /* draws whose pipeline was not built yet */
+    uint32_t passes, barriers, copies; /* render passes, layout changes, copies of the screen to sample it */
+} VkrPerf;
+extern VkrPerf g_vkr_perf;
 /* Target shape, width / height (> 4:3 = widescreen); applies at the next
  * vkr_set_target. */
 void vkr_set_aspect(VkrContext *c, float aspect);

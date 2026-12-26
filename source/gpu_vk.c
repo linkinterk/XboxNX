@@ -235,6 +235,12 @@ bool gvk_init(GpuStats *st)
     /* v0.22.7: preguntar a la gráfica por las pruebas de visibilidad (a lo sumo
      * cada 2 ms y solo si hay pendientes), sin esperar a que se muestre el cuadro */
     setenv("RECOMP_ZP_POLL", "1", 0);
+#ifdef __SWITCH__
+    /* v0.20.22: un cuadro de cada 300, cuánto tarda la gráfica en cada dibujo; si
+     * pasó de 25 ms, los más caros a vulkan.txt */
+    setenv("RECOMP_VKR_GPUPROF", "25", 0);
+    setenv("RECOMP_VKR_GPUPROF_EVERY", "300", 0);
+#endif
     V = vkr_create();
     if (!V) {
         return false;
@@ -1391,6 +1397,28 @@ static void forget_all(void)
     memset(s_memo, 0, sizeof s_memo);
     memset(&s_self, 0, sizeof s_self);
     s_vsc_gen++;
+}
+
+/* v0.20.22: lo que tarda la gráfica misma y en qué se va el tiempo de su hilo
+ * (contadores de vkr.c, sin candado: es para mirar). */
+void gvk_perf_text(char *out, size_t n)
+{
+    static VkrPerf p;
+    static uint64_t p_t;
+    static unsigned p_frame, p_draws, p_splits;
+    VkrPerf a = g_vkr_perf;
+    g_vkr_perf.gpu_max_us = 0;
+    uint64_t t = ns_now();
+    unsigned f = s_frame - p_frame, d = g_st->draws - p_draws, s = g_st->splits - p_splits;
+    double dt = p_t ? (double)(t - p_t) : 0, fr = f ? f : 1;
+    if (dt > 0 && a.gpu_n != p.gpu_n) {
+        snprintf(out, n, "La gráfica: %.1f ms por cuadro (el peor %.1f) · su hilo: esperándola %.0f%%, mandándole %.0f%%, pantalla %.0f%% · "
+                         "por cuadro: %.0f dibujos, %.1f pases, %.1f cambios de uso, %.1f copias de lo dibujado · %u partes de más · %u dibujos con el pipeline sin hacer",
+                 (double)(a.gpu_ns - p.gpu_ns) / 1e6 / (a.gpu_n - p.gpu_n), a.gpu_max_us / 1e3, 100.0 * (double)(a.wait_ns - p.wait_ns) / dt,
+                 100.0 * (double)(a.submit_ns - p.submit_ns) / dt, 100.0 * (double)(a.screen_ns - p.screen_ns) / dt, d / fr,
+                 (a.passes - p.passes) / fr, (a.barriers - p.barriers) / fr, (a.copies - p.copies) / fr, s, a.interp - p.interp);
+    }
+    p = a, p_t = t, p_frame = s_frame, p_draws = g_st->draws, p_splits = g_st->splits;
 }
 
 void gvk_end_frame(void)

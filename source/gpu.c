@@ -4694,6 +4694,19 @@ static void *q_entry(void *p) { (void)p; q_loop(); return NULL; }
 #endif
 
 int gpu_thread_zone(void) { return Q.on ? g_zone_gpu : -2; }
+#ifdef __SWITCH__
+void *gpu_thread_ptr(void) { return Q.on ? &Q.thr : NULL; }
+#else
+void *gpu_thread_ptr(void) { return NULL; }
+#endif
+
+void gpu_perf_text(char *out, size_t n)
+{
+    out[0] = 0;
+    if (g_vk) {
+        gvk_perf_text(out, n);
+    }
+}
 
 bool gpu_thread_start(void)
 {
@@ -5245,5 +5258,7 @@ void gpu_set_link_budget(uint64_t ns) { (void)ns; }
 void gpu_exit(void) {}
 bool gpu_thread_start(void) { return false; }
 int gpu_thread_zone(void) { return -2; }
+void *gpu_thread_ptr(void) { return NULL; }
+void gpu_perf_text(char *out, size_t n) { if (n) out[0] = 0; }
 
 #endif

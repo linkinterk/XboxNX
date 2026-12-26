@@ -14,7 +14,7 @@
 #include <time.h>
 
 #define HEAD 6144      /* el arranque se guarda siempre */
-#define TAIL 26624     /* y lo último, en redondo */
+#define TAIL 122880    /* y lo último, en redondo (v0.20.22: con el tiempo de cada dibujo) */
 #define MAX_WRITES 60  /* de errores, en toda la sesión */
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;

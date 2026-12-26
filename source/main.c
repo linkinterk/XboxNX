@@ -41,7 +41,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.21"
+#define APP_VER   "0.20.22"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -128,6 +128,7 @@ static int g_ncards;
 static Game g_game;       /* el juego abierto en el detalle */
 static Game g_scan;       /* para leer cada juego al cargar */
 static ProbeResult g_probe;
+static bool g_reopen; /* v0.20.22: al salir, abrir otra vez este .nro (se actualizó) */
 static bool g_probe_done;
 static UiState g_ui;
 static Vm g_vm;
@@ -1071,6 +1072,38 @@ static UiMenuRow *menu_add(const char *label, bool on, bool action)
 
 static void menu_close(void) { g_ui.menu = false; }
 
+/* v0.20.22: las filas que salen en más de un lugar del menú. hit: se cambia, hacia d */
+static bool fila_idioma(UiMenuRow *r, bool hit, int d)
+{
+    if (hit) {
+        g_lang = d > 0 ? (g_lang >= 9 ? 1 : g_lang + 1) : (g_lang <= 1 ? 9 : g_lang - 1);
+    }
+    MENU_VAL(r, "%s", kernel_language_name(g_lang));
+    return hit;
+}
+
+static bool fila_region(UiMenuRow *r, bool hit, int d)
+{
+    if (hit) {
+        static const unsigned o[4] = {0, 1, 2, 4};
+        int i = 0;
+        while (i < 3 && o[i] != g_region) i++;
+        g_region = o[(i + 4 + d) & 3];
+    }
+    MENU_VAL(r, "%s", kernel_region_name(g_region));
+    return hit;
+}
+
+static void ver_versiones(void)
+{
+    g_ui.ver_sel = g_ui.ver_first = 0;
+    g_ui.ver_ask = false;
+    g_ui.screen = UI_VERSIONS;
+    if (!act_cuantas()) {
+        act_buscar();
+    }
+}
+
 static int menu_step(int v, int d, int step, int lo, int hi)
 {
     v += d * step;
@@ -1082,7 +1115,7 @@ static int menu_step(int v, int d, int step, int lo, int hi)
 static void menu_build(int act)
 {
     int sel = g_ui.menu_row, d = act == -1 ? -1 : 1;
-    bool save = false;
+    bool save = false, vivo = g_ui.screen == UI_RUN && g_run.state == RUN_ACTIVE; /* hay un juego corriendo */
     UiMenuRow *r;
 #define HIT (act && sel == g_ui.menu_n - 1)
 #define TOGGLE(var) do { if (HIT) { (var) = !(var); save = true; } } while (0)
@@ -1090,8 +1123,21 @@ static void menu_build(int act)
     g_ui.menu_note[0] = 0;
     switch (g_ui.menu_tab) {
     case 0: /* General */
-        menu_add("Seguir jugando", true, true);
-        if (HIT && act == 2) menu_close();
+        if (vivo) {
+            menu_add("Seguir jugando", true, true);
+            if (HIT && act == 2) {
+                menu_close();
+                g_ui.run_screen = true;
+            }
+        } else { /* v0.20.22: lo que cambiaban R, L y ZR en la biblioteca */
+            r = menu_add("Idioma del Xbox", true, false);
+            save |= fila_idioma(r, HIT, d);
+            r = menu_add("Región del Xbox", true, false);
+            save |= fila_region(r, HIT, d);
+            r = menu_add("Formato de pantalla", true, false);
+            TOGGLE(g_wide);
+            MENU_VAL(r, "%s", g_wide ? "16:9" : "4:3");
+        }
         r = menu_add("Velocidad del reloj", true, false);
         if (HIT) {
             g_nspi = d > 0 ? (g_nspi >= 8 ? 1 : g_nspi * 2) : (g_nspi <= 1 ? 8 : g_nspi / 2);
@@ -1099,6 +1145,27 @@ static void menu_build(int act)
             save = true;
         }
         MENU_VAL(r, "%u ns por instrucción", g_nspi);
+        if (!vivo) {
+            r = menu_add("Actualizar XboxNX", true, true);
+            MENU_VAL(r, act_nueva() ? "hay una nueva: %s" : "tienes la %s", act_nueva() ? act_nueva() : APP_VER);
+            if (HIT && act == 2) {
+                menu_close();
+                ver_versiones();
+            }
+            if (g_ui.screen == UI_LIBRARY) {
+                r = menu_add("Pruebas de la consola", true, true);
+                MENU_VAL(r, "pulsa A");
+                if (HIT && act == 2) {
+                    menu_close();
+                    if (!g_probe_done) {
+                        probe_run(&g_probe);
+                        g_probe_done = true;
+                    }
+                    g_ui.screen = UI_PROBE;
+                }
+            }
+            break;
+        }
         r = menu_add("Traductor (JIT)", true, false);
         if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
         MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
@@ -1140,12 +1207,6 @@ static void menu_build(int act)
         r = menu_add("Pantalla directa", fv, false);
         if (HIT && fv) opt_file_set("vulkan_directo.txt", fd = !fd);
         MENU_VAL(r, "%s%s", fd ? "sí" : "no", fd != dr && fv ? " (al reabrir XboxNX)" : "");
-        static int sv0 = -1; /* v0.21.0: como estaba al abrir (gpu_vk.c lo lee ahí) */
-        bool sv = opt_file("sin_vertices_gpu.txt");
-        if (sv0 < 0) sv0 = sv;
-        r = menu_add("Vértices en la gráfica", fv, false);
-        if (HIT && fv) opt_file_set("sin_vertices_gpu.txt", sv = !sv);
-        MENU_VAL(r, "%s%s", sv ? "no" : "sí", (int)sv != sv0 && fv ? " (al reabrir XboxNX)" : "");
 #else
         (void)vk;
         MENU_VAL(menu_add("Vulkan", false, false), "solo en XboxNX_vulkan.nro");
@@ -1196,27 +1257,33 @@ static void menu_build(int act)
                                         : "Vale al volver a abrir el juego.");
         break;
     default: /* Sistema */
-        r = menu_add("Idioma", true, false);
-        if (HIT) g_lang = d > 0 ? (g_lang >= 9 ? 1 : g_lang + 1) : (g_lang <= 1 ? 9 : g_lang - 1), save = true;
-        MENU_VAL(r, "%s", kernel_language_name(g_lang));
-        r = menu_add("Región", true, false);
-        if (HIT) {
-            static const unsigned o[4] = {0, 1, 2, 4};
-            int i = 0;
-            while (i < 3 && o[i] != g_region) i++;
-            g_region = o[(i + 4 + d) & 3];
-            save = true;
+        if (vivo) {
+            r = menu_add("Idioma", true, false);
+            save |= fila_idioma(r, HIT, d);
+            r = menu_add("Región", true, false);
+            save |= fila_region(r, HIT, d);
         }
-        MENU_VAL(r, "%s", kernel_region_name(g_region));
+#ifdef XBOXNX_VULKAN
+        { /* v0.20.22: estaba en Pantalla, y con ella la última fila (Gamma) no cabía */
+            bool fv = opt_file("vulkan_render.txt"), sv = opt_file("sin_vertices_gpu.txt");
+            static int sv0 = -1; /* v0.21.0: como estaba al abrir (gpu_vk.c lo lee ahí) */
+            if (sv0 < 0) sv0 = sv;
+            r = menu_add("Vértices en la gráfica", fv, false);
+            if (HIT && fv) opt_file_set("sin_vertices_gpu.txt", sv = !sv);
+            MENU_VAL(r, "%s%s", sv ? "no" : "sí", (int)sv != sv0 && fv ? " (al reabrir XboxNX)" : "");
+        }
+#endif
         MENU_VAL(menu_add("EEPROM", false, false), "%s", kernel_eeprom_info());
         MENU_VAL(menu_add("Gráficos", false, false), "%s", gpu_info());
         MENU_VAL(menu_add("Versión", false, false), act_nueva() ? "%s (hay %s: − en la biblioteca)" : "%s", APP_VER, act_nueva());
         { /* v0.22.0: el cuadro para repetirlo en la PC, sin el volcado entero */
             int cs = hw_capture_state();
             bool puede = g_run.state == RUN_ACTIVE && cs != 1 && cs != 2;
-            r = menu_add("Enviar los registros a tu GitHub", env_hay() && g_run.state == RUN_ACTIVE, true); /* v0.20.19 */
+            r = menu_add("Enviar los registros a tu GitHub", env_hay(), true); /* v0.20.19 */
             if (HIT && act == 2) {
-                diag_full(&g_run, "se pidió desde el menú");
+                if (vivo) {
+                    diag_full(&g_run, "se pidió desde el menú");
+                }
                 gpu_log_save(NULL);
                 env_enviar("se pidió desde el menú");
             }
@@ -1235,7 +1302,9 @@ static void menu_build(int act)
             MENU_VAL(r, "%s%s", cs == 1 ? "esperando un cuadro" : cs == 2 ? "capturando..." : cs == 3 ? "guardado: volcados" :
                      cs < 0 ? "no se pudo (¿SD llena?)" : "pulsa A", cs == 3 && nm ? nm : "");
         }
-        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "El idioma y la región los lee el juego al arrancar.");
+        if (vivo) {
+            snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "El idioma y la región los lee el juego al arrancar.");
+        }
         break;
     }
     if (g_ui.menu_row >= g_ui.menu_n) {
@@ -1244,6 +1313,9 @@ static void menu_build(int act)
     if (save) {
         imagen_aplicar();
         g_ui.wide = g_wide;
+        if (!vivo) {
+            console_apply();
+        }
         ajustes_guardar();
     }
 #undef HIT
@@ -1271,7 +1343,7 @@ static void menu_input(u64 k, int tx, int ty)
         }
         if (r >= 0) { /* el primer toque elige; el segundo la cambia */
             if (r == g_ui.menu_row) {
-                k |= HidNpadButton_A;
+                k |= ui_menu_less(&g_ui, tx) ? HidNpadButton_Left : HidNpadButton_A;
             }
             g_ui.menu_row = r;
         }
@@ -1290,6 +1362,26 @@ static void menu_input(u64 k, int tx, int ty)
         g_ui.menu_row--;
     }
     menu_build((k & HidNpadButton_A) ? 2 : (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0);
+}
+
+/* v0.20.22: lo que aprieta tocar un botón de la barra de abajo. */
+static u64 hint_button(const char *b, bool right)
+{
+    static const struct {
+        const char *b;
+        u64 k;
+    } t[] = {{"A", HidNpadButton_A}, {"B", HidNpadButton_B}, {"X", HidNpadButton_X}, {"Y", HidNpadButton_Y},
+             {"L", HidNpadButton_L}, {"R", HidNpadButton_R}, {"+", HidNpadButton_Plus}, {"−", HidNpadButton_Minus},
+             {"+ −", HidNpadButton_Plus | HidNpadButton_Minus}};
+    if (!strcmp(b, "<>")) {
+        return right ? HidNpadButton_Right : HidNpadButton_Left;
+    }
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        if (!strcmp(b, t[i].b)) {
+            return t[i].k;
+        }
+    }
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -1463,9 +1555,6 @@ int main(int argc, char **argv)
         padUpdate(&pad);
         u64 k = padGetButtonsDown(&pad);
         bool playing = g_ui.screen == UI_RUN && g_ui.run_screen;
-        if ((k & HidNpadButton_Plus) && !playing) {
-            break;
-        }
 
         /* toque: posición del dedo al apoyarlo */
         int tx = -1, ty = -1;
@@ -1478,6 +1567,54 @@ int main(int argc, char **argv)
             prev_touches = ts.count;
         }
 
+        /* v0.20.22: + sale y − es de cada pantalla, pero los dos juntos abren
+         * el menú (como en el juego): fuera de él valen al soltarlos */
+        {
+            const u64 pm = HidNpadButton_Plus | HidNpadButton_Minus;
+            static u64 armed;
+            if (playing || g_ui.menu) {
+                armed = 0;
+            } else {
+                u64 held = padGetButtons(&pad) & pm, down = k & pm;
+                bool right;
+                const char *b = tx >= 0 ? ui_hint_at(tx, ty, &right) : NULL;
+                armed |= down;
+                k = (k & ~pm) | (armed & ~held);
+                armed &= held;
+                if (armed == pm) {
+                    armed = 0;
+                    k |= pm;
+                }
+                if (b) {
+                    k |= hint_button(b, right);
+                    tx = ty = -1; /* ya se usó */
+                }
+                if ((k & pm) == pm) {
+                    g_ui.menu = true;
+                    g_ui.menu_row = 0;
+                    menu_build(0);
+                    dirty = true;
+                    k = 0;
+                    tx = ty = -1;
+                } else if (k & HidNpadButton_Plus) {
+                    break;
+                }
+            }
+        }
+
+        /* v0.20.22: puesta la versión nueva, XboxNX se vuelve a abrir solo
+         * (un momento después, para que se lea) */
+        if (act_instalada() && !playing) {
+            static u64 t_put;
+            if (!t_put) {
+                t_put = armGetSystemTick();
+                dirty = true;
+            } else if (armTicksToNs(armGetSystemTick() - t_put) > 1500000000ull) {
+                g_reopen = true;
+                break;
+            }
+        }
+
         static unsigned act_seen; /* v0.20.16: la búsqueda o la descarga avanzó */
         if (act_seen != act_cambios() && (g_ui.screen == UI_LIBRARY || g_ui.screen == UI_VERSIONS)) {
             act_seen = act_cambios();
@@ -1487,6 +1624,21 @@ int main(int argc, char **argv)
         if (env_seen != env_cambios() && g_ui.screen == UI_LIBRARY) {
             env_seen = env_cambios();
             dirty = true;
+        }
+
+        if (g_ui.menu && g_ui.screen != UI_RUN) { /* v0.20.22: configuración, sin un juego */
+            if (k || tx >= 0) {
+                menu_input(k, tx, ty);
+                dirty = true;
+            } else if (dirty) {
+                menu_build(0); /* la búsqueda de versiones o el envío avanzaron */
+            }
+            if (dirty) {
+                present();
+                dirty = false;
+            }
+            svcSleepThread(5000000ull);
+            continue;
         }
 
         switch (g_ui.screen) {
@@ -1522,35 +1674,8 @@ int main(int argc, char **argv)
             } else if (k & HidNpadButton_Y) {
                 scan_games();
                 dirty = true;
-            } else if (k & (HidNpadButton_R | HidNpadButton_L | HidNpadButton_ZR)) {
-                /* v0.18.84: R idioma, L región, ZR pantalla 4:3 / 16:9 (se recuerdan;
-                 * el juego los lee al arrancar) */
-                if (k & HidNpadButton_R) {
-                    g_lang = g_lang >= 9 ? 1 : g_lang + 1;
-                }
-                if (k & HidNpadButton_L) {
-                    g_region = g_region == 0 ? 1 : g_region == 1 ? 2 : g_region == 2 ? 4 : 0;
-                }
-                if (k & HidNpadButton_ZR) {
-                    g_wide = !g_wide;
-                }
-                console_apply();
-                ajustes_guardar();
-                dirty = true;
-            } else if ((k & HidNpadButton_Minus) || (tx >= 0 && ui_update_at(&g_ui, tx, ty))) { /* v0.20.16 */
-                g_ui.ver_sel = g_ui.ver_first = 0;
-                g_ui.ver_ask = false;
-                g_ui.screen = UI_VERSIONS;
-                if (!act_cuantas()) {
-                    act_buscar();
-                }
-                dirty = true;
-            } else if (k & HidNpadButton_X) {
-                if (!g_probe_done) {
-                    probe_run(&g_probe);
-                    g_probe_done = true;
-                }
-                g_ui.screen = UI_PROBE;
+            } else if (k & HidNpadButton_Minus) { /* v0.20.16 */
+                ver_versiones();
                 dirty = true;
             }
             break;
@@ -1924,6 +2049,8 @@ int main(int argc, char **argv)
         if (dirty) {
             present();
             dirty = false;
+        } else if (g_run.state != RUN_ACTIVE) {
+            svcSleepThread(5000000ull); /* v0.20.22: quieto, sin gastar batería */
         }
     }
 
@@ -1985,7 +2112,8 @@ int main(int argc, char **argv)
     {
         static const char *const menus[] = {"sdmc:/hbmenu.nro", "sdmc:/switch/hbmenu.nro", "sdmc:/switch/hbmenu/hbmenu.nro",
                                             "sdmc:/switch/sphaira/sphaira.nro", "sdmc:/switch/sphaira.nro"};
-        const char *next = NULL;
+        struct stat sr;
+        const char *next = g_reopen && stat(act_path(), &sr) == 0 ? act_path() : NULL; /* v0.20.22: la versión recién puesta */
         for (unsigned i = 0; !next && i < sizeof(menus) / sizeof(menus[0]); i++) {
             struct stat sm;
             next = stat(menus[i], &sm) == 0 ? menus[i] : NULL;
