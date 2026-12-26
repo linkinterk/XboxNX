@@ -217,6 +217,39 @@ static void relieves(void)
     }
 }
 
+/* v0.20.17: muchas superficies chicas dibujadas una vez y leídas en los cuadros
+ * que siguen (los mapas de luz de Conker), y una que el juego suelta y llena. */
+#define MA(i) (0x03C00000u + (uint32_t)(i) * 0x1080u)
+#define FM (0x05510629u)            /* 32x32 A8R8G8B8 con swizzle */
+static void mapas(void)
+{
+    enum { N = 100 };
+    static uint32_t v[W * H];
+    const unsigned modo[4] = {1, 0, 0, 0};
+    const uint32_t f[4] = {FM, F2, F2, F2}, filt[4] = {PT, PT, PT, PT};
+    gpu_flush_all();
+    memset(ram + MA(0), 0x5A, N * 0x1080); /* lo que se veía */
+    for (int i = 0; i < N; i++) {
+        CHECK(gpu_clear_color(MA(i), 32 * 4, 32, 0, 0, 32, 32, 0xFF000000u | (uint32_t)(i + 1) * 0x020201u, 0x1Fu | 5 << 8));
+    }
+    int mal = 0;
+    for (int r = 0; r < 8; r++) {
+        for (int i = 0; i < N; i++) {
+            if (r == 4 && i == 50) { /* otra textura en esa dirección */
+                for (int k = 0; k < 1024; k++) ((uint32_t *)(void *)(ram + MA(50)))[k] = 0xFF11EE33u;
+            }
+            const uint32_t t[4] = {MA(i), 0, 0, 0}, quiere = r >= 4 && i == 50 ? 0x11EE33u : (uint32_t)(i + 1) * 0x020201u;
+            gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF101010u, 0xF);
+            relieve(modo, t, f, filt, 0, 0, 0);
+            gpu_flush_surface(FA), gpu_end_frame(), sw_frame_end();
+            memcpy(v, ram + FA, sizeof v);
+            mal += (v[W * 240 + 320] & 0xFFFFFF) != quiere;
+        }
+    }
+    printf("%d mapas chicos, 8 cuadros: %d mal\n", N, mal);
+    CHECK(mal == 0);
+}
+
 /* con un argumento: el programa ya quedó guardado por la corrida anterior */
 int main(int argc, char **argv)
 {
@@ -410,6 +443,7 @@ int main(int argc, char **argv)
     }
     unsigned progs = gpu_stats()->vs_progs;
     relieves();
+    mapas();
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);
     CHECK(progs == 1 && gpu_stats()->vs_known >= (unsigned)(argc > 1));
     gpu_exit();

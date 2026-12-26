@@ -155,7 +155,9 @@ static void pace_report(void)
 /* Offscreen targets kept (vkr_offscreen_use). 8 in SSX3NX; Halo 2 draws into
  * that many in one frame on Outskirts' beach, and has others it uses at times
  * (80008000, 64x64). */
-#define VKR_OFF_MAX 16
+/* XboxNX v0.20.17: 16 to 128. Conker keeps a 32x32 light map for each shiny
+ * object, drawn once and read for many frames: over 26 in its bar. */
+#define VKR_OFF_MAX 128
 #define VKR_SPEC_WORDS 39               /* xbox.frag SPEC + S0..S37 */
 #define VKR_PIPE_INDEX 8192
 
@@ -399,6 +401,7 @@ struct VkrContext {
         VkImageView color_view, depth_view;
         struct VkrTex *tex;
     } off[VKR_OFF_MAX];
+    uint32_t off_bits[32];              /* XboxNX: which keys may be in off (off_may) */
     int noff, cur_off;
     struct {
         VkImage color, depth; VkImageView color_view, depth_view;
@@ -4335,6 +4338,22 @@ void vkr_offscreen_done(VkrContext *c)
     c->cur_off = -1;
 }
 
+/* XboxNX: most textures are not targets: a bit a key instead of the search. */
+static uint32_t off_bit(uint32_t key) { return (key >> 7) * 2654435761u >> 22; }
+static int off_may(const VkrContext *c, uint32_t key)
+{
+    uint32_t b = off_bit(key);
+    return c->off_bits[b >> 5] >> (b & 31) & 1;
+}
+static void off_index(VkrContext *c)
+{
+    memset(c->off_bits, 0, sizeof c->off_bits);
+    for (int i = 0; i < c->noff; i++) {
+        uint32_t b = off_bit(c->off[i].key);
+        c->off_bits[b >> 5] |= 1u << (b & 31);
+    }
+}
+
 int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint32_t full_w,
                       float scale, float zmax)
 {
@@ -4353,6 +4372,8 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
         sx = frame ? (c->cur_off >= 0 ? c->main.scale_x : c->scale_x) : scale;
     }
 #define OFF_IS(k_) (c->off[k_].key == key && c->off[k_].scale == sy && c->off[k_].scale_x == sx)
+    if (c->cur_off >= 0 && OFF_IS(c->cur_off) && c->off[c->cur_off].w == w && c->off[c->cur_off].h == h)
+        return 1;                       /* XboxNX: the same one: most draws */
     for (i = 0; i < c->noff; i++)
         if (OFF_IS(i) && c->off[i].w == w && c->off[i].h == h)
             o = &c->off[i];
@@ -4441,6 +4462,7 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
         fprintf(stderr, "[VKR] offscreen target %08X %ux%u on the GPU at %ux%u\n", key, w, h, o->sw, o->sh);
         if (slot == c->noff)
             c->noff++;
+        off_index(c);
     }
     o->last_use = c->flip_serial;
     /* h2nx: the newest write wins. Halo 2 reuses its glow memory at other
@@ -4608,12 +4630,23 @@ VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key)
 int vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h)
 {
     int i;
+    if (!off_may(c, key))
+        return 0;
     for (i = 0; i < c->noff; i++)
-        if (c->off[i].key == key) {
+        if (c->off[i].key == key && (c->off[i].valid || c->cur_off == i)) {
             *w = c->off[i].w; *h = c->off[i].h;
             return 1;
         }
     return 0;
+}
+
+void vkr_offscreen_forget(VkrContext *c, uint32_t key)
+{
+    for (int i = 0; i < c->noff; i++)
+        if (c->off[i].key == key && c->cur_off != i && c->off[i].valid) {
+            c->off[i].valid = 0;
+            c->img_gen++;
+        }
 }
 
 VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key)

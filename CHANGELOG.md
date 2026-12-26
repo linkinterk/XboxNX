@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.17
+
+- **Los colores de arcoíris del bar de Conker** (con Vulkan): cada objeto con brillo lee un mapa de luz de 32x32 que el juego dibuja una vez y sigue usando en los cuadros siguientes. XboxNX guardaba 16 superficies a la vez y el bar usa más de 26: soltaba mapas que todavía hacían falta y en su lugar se leía lo que hubiera en la RAM. Ahora guarda 128. Con el cupo lleno también se perdían dibujos, como algunas sombras.
+- Si el juego suelta una de esas superficies y carga otra textura en la misma dirección, se nota y se usa la textura.
+
 ## 0.20.16
 
 - **Versiones y actualización desde la Switch**: en la biblioteca, − (o tocar el botón de arriba) muestra las versiones publicadas en GitHub y avisa si hay una nueva. A dos veces la baja y la pone en el lugar del `.nro`; sirve igual para volver a una anterior. Solo se instala si coincide con el tamaño y la firma SHA-256 que da GitHub, y la que tenías queda al lado como `.anterior`. Para que no busque sola al abrir: crear `sin_buscar_version.txt`.

@@ -618,9 +618,12 @@ static void clear_color(Kernel *k, uint32_t flags)
         uint32_t argb = 0xFF000000u | ((c >> 11 & 31) * 255 / 31) << 16 | ((c >> 5 & 63) * 255 / 63) << 8 | (c & 31) * 255 / 31;
         uint32_t cx = (g_hw.clear_h >> 16) + 1, cy = (g_hw.clear_v >> 16) + 1;
         unsigned m = (flags & 0x10 ? 4u : 0) | (flags & 0x20 ? 2u : 0) | (flags & 0x40 ? 1u : 0);
-        gpu_clear_color(dma_base(g_hw.color_inst) + g_hw.color_offset, pw * 4, (int)ph, (int)(g_hw.clear_h & 0xFFFF),
-                        (int)(g_hw.clear_v & 0xFFFF), (int)(cx < pw ? cx : pw), (int)(cy < ph ? cy : ph), argb,
-                        m | (m ? 8u : 0) | 0x10u | lh << 8);
+        if (gpu_clear_color(dma_base(g_hw.color_inst) + g_hw.color_offset, pw * 4, (int)ph, (int)(g_hw.clear_h & 0xFFFF),
+                            (int)(g_hw.clear_v & 0xFFFF), (int)(cx < pw ? cx : pw), (int)(cy < ph ? cy : ph), argb,
+                            m | (m ? 8u : 0) | 0x10u | lh << 8)) {
+            g_hw.st.clears++;
+            return; /* v0.20.17: la RAM queda como está, igual que con las de 32 bits */
+        }
     }
     if (type != 1 && !swz) {
         return;

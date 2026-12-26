@@ -262,8 +262,50 @@ void gvk_set_ram(uint8_t *ram, uint32_t size)
     g_ram_size = size;
 }
 
+static uint64_t hash64(const uint8_t *p, size_t n, uint64_t h);
+
+/* v0.20.17: la RAM que hay debajo de cada superficie con swizzle que dibuja la
+ * GPU. Lo dibujado no se copia a la RAM: si cambia, el juego soltó esa
+ * superficie y puso ahí otra textura, y vale la RAM. */
+typedef struct {
+    uint32_t pa, bytes, frame;
+    uint64_t h;
+} Marca;
+static Marca s_marca[512];
+
+static uint64_t marca_hash(uint32_t pa, uint32_t n)
+{
+    if (!g_ram || (uint64_t)pa + n > g_ram_size) {
+        return 0;
+    }
+    if (n <= 8192) {
+        return hash64(g_ram + pa, n, 1);
+    }
+    uint64_t h = 1;
+    for (uint32_t i = 0; i < 64; i++) { /* 64 trozos repartidos */
+        h = hash64(g_ram + pa + (uint32_t)((uint64_t)(n - 64) * i / 63 & ~7ull), 64, h);
+    }
+    return h;
+}
+
+static Marca *marca(uint32_t pa, bool nueva)
+{
+    uint32_t k = (pa >> 7) * 2654435761u >> 23;
+    for (uint32_t i = 0; i < 8; i++) {
+        Marca *m = &s_marca[(k + i) & 511];
+        if (m->pa == pa && m->bytes) {
+            return m;
+        }
+        if (nueva && !m->bytes) {
+            return m;
+        }
+    }
+    return nueva ? &s_marca[k] : NULL;
+}
+
 /* ------------------------------------------------------------ destino */
 
+static uint32_t s_off_pa, s_off_frame; /* la última superficie puesta */
 static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint32_t zeta, float zmax)
 {
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
@@ -294,6 +336,15 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint
         if (!vkr_offscreen_use(V, pa, (uint32_t)w, (uint32_t)h, full_w, 1.0f, zmax)) {
             return false;
         }
+        if (swz && (s_off_pa != pa || s_off_frame != s_frame)) {
+            Marca *m = marca(pa, true);
+            m->pa = pa;
+            m->bytes = (uint32_t)w * (uint32_t)h * 2; /* las hay de 16 bits */
+            m->h = marca_hash(pa, m->bytes);
+            m->frame = s_frame;
+        }
+        s_off_pa = pa;
+        s_off_frame = s_frame;
     }
     vkr_use_zeta(V, zeta);
     return true;
@@ -361,6 +412,16 @@ static VkrTex *texture_for(const GpuTex *t)
 {
     if (!t->w || !t->h || t->w > 4096 || t->h > 4096) {
         return NULL;
+    }
+    if (!t->linear) { /* v0.20.17: ¿sigue siendo la superficie que se dibujó? Una vez por cuadro */
+        Marca *k = marca(t->addr, false);
+        if (k && k->frame != s_frame) {
+            k->frame = s_frame;
+            if (marca_hash(k->pa, k->bytes) != k->h) {
+                k->bytes = 0;
+                vkr_offscreen_forget(V, t->addr);
+            }
+        }
     }
     /* v0.22.4: la pantalla misma como textura (el menú de Halo 2, el
      * resplandor): lo dibujado hasta ahora. Antes salía el primer cuadro de esa

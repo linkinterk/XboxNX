@@ -137,6 +137,8 @@ VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key);
 /* XboxNX: a copy of offscreen target key as it is now, when it is the one being
  * drawn (a draw that reads its own target: Conker's shadow blur); else NULL. */
 VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key);
+/* XboxNX: the game wrote its own data over target key: it is a texture again. */
+void vkr_offscreen_forget(VkrContext *c, uint32_t key);
 /* XboxNX: a volume, w x h x d texels slice after slice, with its mip chain. */
 VkrTex *vkr_tex_create_3d(VkrContext *c, uint64_t key, uint32_t w, uint32_t h, uint32_t d, const uint32_t *px, int mips);
 int     vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h);
