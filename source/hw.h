@@ -108,6 +108,7 @@ void hw_pfifo_detach(void);
 void hw_pfifo_exit(void); /* v0.18.81: al salir de la app: el hilo termina */
 bool hw_pfifo_busy(void);
 void *hw_pfifo_thread(void); /* v0.20.23: el Thread de libnx, para mirar su pila; NULL: no hay */
+void hw_set_flip_min(unsigned vblanks); /* v0.20.39: un cuadro cada tantos vblanks, a lo más (2: 30 FPS; 0 o 1: sin límite) */
 void hw_set_pace(bool on);   /* v0.22.13: que el juego no pase del 100% */
 uint64_t hw_paced_ns(void);  /* lo dormido por eso */
 uint64_t hw_pfifo_wakes(void); /* v0.22.12: veces que hubo que despertar al hilo */

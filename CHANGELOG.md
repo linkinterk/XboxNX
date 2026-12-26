@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.39
+
+- **Mortal Kombat: Shaolin Monks, de 12 FPS a su velocidad normal** (con Vulkan). El resplandor de la imagen sale de tres dibujos en superficies de 16 bits, y esos los hacía el procesador: 75 de los 82 ms de cada cuadro. Ahora los hace la gráfica. También se van las **manchas verdes**, que salían de ahí mismo. Vale para cualquier juego que dibuje en superficies de 16 bits más angostas que la pantalla.
+- **Unreal Championship 2, la mancha negra alrededor de los personajes** (con Vulkan). Es su sombra: el juego la dibuja en una superficie de 8 bits, que XboxNX no hacía, y quedaba en negro. Ahora sí se dibuja.
+- **Unreal Championship 2, el sonido estirado y el juego en cámara lenta.** El juego pide 60 cuadros por segundo, el procesador de la Switch llega a 35 o 50, y mientras tanto todo iba entre el 65 y el 84 % de su velocidad, el sonido incluido. Ahora XboxNX le da 30 FPS parejos, y el juego y el sonido van al 100 %. Se elige en el menú, pestaña General, **Límite de FPS**: según el juego, no, o 30. En un juego que no calcula el tiempo de cada cuadro, 30 lo pone en cámara lenta: por eso solo viene puesto en los que se sabe que sí.
+- Una superficie dibujada que el juego lee con otra medida ya no sale estirada.
+
 ## 0.20.38
 
 - **Pasar un juego de una Switch a otra**, por el mismo Wi-Fi y sin computadora. Las dos abren menú (+ y −) → General → "Pasar juegos por Wi-Fi"; se encuentran solas y se ven con su nombre. En la que tiene el juego: **A**, elegir la consola y el juego, y **A**. Si se corta, sigue sola donde iba. Si el Wi-Fi no deja que se vean, con **X** se escribe la dirección que sale en la otra. Los juegos en partes (`juego.1.iso`, `juego.2.iso`) llegan como uno solo.

@@ -2109,6 +2109,48 @@ static void hw_tests(void)
         CHECK(dw->draws == 2 && dw->vertices == 10 && dw->prims == ((1u << 5) | (1u << 6)));
         CHECK(fb[1 * 64 + 2] == 0xFF336699u && fb[31 * 64 + 63] == 0xFF336699u);
         CHECK(fb[0] == 0 && fb[1 * 64 + 1] == 0);
+        { /* v0.20.39: el límite de FPS: 20 cuadros con su espera del flip y un
+           * vblank cada 16.7 ms (el ISR adelanta la superficie, como D3D) */
+            static const uint32_t cuadro[] = {
+                (1u << 18) | 0x0128, 2,              /* SET_FLIP_MODULO */
+                (1u << 18) | 0x012C, 0,              /* FLIP_INCREMENT_WRITE */
+                (1u << 18) | 0x0130, 0,              /* FLIP_STALL */
+            };
+            for (unsigned lim = 1; lim <= 3; lim++) {
+                static const uint32_t cero[] = {(1u << 18) | 0x0120, 0, (1u << 18) | 0x0124, 1}; /* SET_FLIP_READ, WRITE */
+                memcpy(vm.ram + PB + 0x400 - sizeof(cero), cero, sizeof(cero));
+                for (int i = 0; i < 20; i++) memcpy(vm.ram + PB + 0x400 + (size_t)i * sizeof(cuadro), cuadro, sizeof(cuadro));
+                hw_set_flip_min(lim);
+                uint32_t f0 = hw_stats()->flips, v0 = hw_stats()->vblanks;
+                v = PB + 0x400 - (uint32_t)sizeof(cero);
+                hw_mmio(&k, NV + 0x800044u, 4, true, &v);
+                v = PB + 0x400 + 20 * (uint32_t)sizeof(cuadro);
+                hw_mmio(&k, NV + 0x800040u, 4, true, &v);
+                uint32_t rd_ = 0, vb = v0;
+                for (int i = 0; i < 400 && hw_stats()->flips - f0 < 20; i++) {
+                    k.now_ns += 4200000u;
+                    hw_tick(&k);
+                    if (hw_stats()->vblanks != vb) {
+                        vb = hw_stats()->vblanks;
+                        if (hw_stats()->flips - f0 > rd_) { /* hay uno por mostrar */
+                            rd_++;
+                            v = 2;
+                            hw_mmio(&k, NV + 0x40071Cu, 4, true, &v); /* PGRAPH_INCREMENT */
+                        }
+                    }
+                }
+                CHECK(hw_stats()->flips - f0 == 20);
+                uint32_t dv = hw_stats()->vblanks - v0;
+                CHECK(dv >= 19 * lim - lim && dv <= 20 * lim + 1);
+                if (dv < 19 * lim - lim || dv > 20 * lim + 1) printf("  límite %u: %u vblanks\n", lim, dv);
+                for (int i = 0; i < 12; i++) { /* que termine el último */
+                    k.now_ns += 16700000u, hw_tick(&k);
+                    v = 2;
+                    if (i == 0) hw_mmio(&k, NV + 0x40071Cu, 4, true, &v);
+                }
+            }
+            hw_set_flip_min(1);
+        }
         /* v0.18.82: el objeto de patrón (clase 0x44): SET_MONOCHROME_COLOR0
          * queda en PGRAPH_PATT_COLOR0 (el D3D de Halo 2 lo lee para saber
          * hasta dónde llegó la GPU) */

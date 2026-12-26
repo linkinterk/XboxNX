@@ -1331,6 +1331,10 @@ static void read_px(const Target *t, const uint8_t *p, float d[4])
         if (t->fmt != 8) {
             d[3] = 1;
         }
+    } else if (t->bpp == 1) { /* v0.20.39: B8 */
+        d[0] = d[1] = d[2] = p[0] / 255.0f, d[3] = 1;
+    } else if (t->fmt == 0xA) { /* G8B8 */
+        d[0] = d[2] = p[0] / 255.0f, d[1] = p[1] / 255.0f, d[3] = 1;
     } else {
         uint16_t v;
         memcpy(&v, p, 2);
@@ -1361,6 +1365,13 @@ static void write_px(const Target *t, uint8_t *p, const float c[4])
         memcpy(&old, p, 4);
         v = (old & ~m) | (v & m);
         memcpy(p, &v, 4);
+    } else if (t->bpp == 1 || t->fmt == 0xA) { /* v0.20.39: B8 y G8B8 */
+        if (S.cmask & 0x00000001u) {
+            p[0] = (uint8_t)(clamp01(c[2]) * 255 + 0.5f);
+        }
+        if (t->bpp == 2 && (S.cmask & 0x00000100u)) {
+            p[1] = (uint8_t)(clamp01(c[1]) * 255 + 0.5f);
+        }
     } else {
         uint16_t v;
         if (t->fmt == 3) {
@@ -1873,7 +1884,7 @@ static bool target(Target *t)
     memset(t, 0, sizeof(*t));
     unsigned fmt = S.surf_format & 0xF, type = (S.surf_format >> 8) & 0xF, aa = (S.surf_format >> 12) & 0xF;
     t->fmt = fmt;
-    t->bpp = (fmt == 1 || fmt == 2 || fmt == 3) ? 2 : (fmt >= 4 && fmt <= 8) ? 4 : 0;
+    t->bpp = (fmt == 1 || fmt == 2 || fmt == 3 || fmt == 0xA) ? 2 : (fmt >= 4 && fmt <= 8) ? 4 : fmt == 9 ? 1 : 0;
     t->pitch = S.surf_pitch & 0xFFFF;
     S.st.surf_format = S.surf_format, S.st.surf_pitch = S.surf_pitch, S.st.clip_h = S.clip_h, S.st.clip_v = S.clip_v;
     /* v0.18.65: con swizzle (tipo 2) el tamaño va en el formato (log2 de
@@ -2759,6 +2770,17 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     if (t->swz && t->bpp == 2) {
         d.fmt = 5, d.pitch *= 2; /* en la GPU, de 32 bits sin alfa */
     }
+    if (!t->swz && (t->fmt == 9 || t->fmt == 0xA) && gpu_vulkan()) { /* v0.20.39: también las de 8 bits */
+        d.b8 = t->fmt - 8;
+        d.fmt = 5, d.pitch = t->pitch / t->bpp * 4;
+    }
+    /* y las de 16 lineales: el resplandor de Mortal Kombat: Shaolin Monks lo
+     * hacía la CPU, 75 de los 82 ms de cada cuadro. Tan ancha como la pantalla
+     * puede ser la pantalla, y esa sale de la RAM. */
+    if (!t->swz && t->bpp == 2 && t->fmt <= 3 && t->pitch < 640 * 2 && gpu_vulkan()) {
+        d.b8 = 3;
+        d.fmt = 5, d.pitch = t->pitch * 2;
+    }
     d.w = (int)(t->pitch / (t->bpp ? t->bpp : 4));
     d.h = t->y1;
     if (t->zeta) {
@@ -2773,6 +2795,9 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     d.cull_face = S.cull_face, d.front_face = S.front_face, d.cmask = S.cmask, d.afunc = S.afunc, d.aref = S.aref;
     if (t->swz && t->bpp == 2) {
         d.cmask &= 0x00FFFFFFu; /* no guarda la alfa: vale 1 */
+    }
+    if (d.b8) {
+        d.cmask &= d.b8 == 1 ? 0x00000001u : d.b8 == 2 ? 0x00000101u : 0x00FFFFFFu;
     }
     d.cctl = S.cctl, d.fcw0 = S.fcw0, d.fcw1 = S.fcw1, d.fog_color = S.fog_color;
     d.fc0 = S.fc0, d.fc1 = S.fc1;

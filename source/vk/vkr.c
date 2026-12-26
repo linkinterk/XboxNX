@@ -409,6 +409,8 @@ struct VkrContext {
         VkDeviceMemory color_mem, depth_mem;
         VkImageView color_view, depth_view;
         struct VkrTex *tex;
+        uint32_t b8;                    /* XboxNX v0.20.39: in the guest, 1: B8, 2: G8B8, 3: 16-bit linear, 0: the rest */
+        struct VkrTex *tex8[6];         /* and how the title reads it (vkr_offscreen_tex8) */
     } off[VKR_OFF_MAX];
     uint32_t off_bits[32];              /* XboxNX: which keys may be in off (off_may) */
     int noff, cur_off;
@@ -3583,6 +3585,16 @@ static void zeta_tex_free(VkrContext *c, struct VkrZeta *z)
     z->cmem = VK_NULL_HANDLE;
 }
 
+static void off_tex8_free(VkrContext *c, struct VkrOff *o)
+{
+    for (int k = 0; k < 6; k++) {
+        if (o->tex8[k])
+            vkDestroyImageView(c->dev, o->tex8[k]->view, NULL);
+        free(o->tex8[k]);
+        o->tex8[k] = NULL;
+    }
+}
+
 void vkr_destroy(VkrContext *c)
 {
     if (!c) return;
@@ -3615,6 +3627,7 @@ void vkr_destroy(VkrContext *c)
         vkDestroyImage(c->dev, c->off[i].depth, NULL);
         vkFreeMemory(c->dev, c->off[i].depth_mem, NULL);
         free(c->off[i].tex);
+        off_tex8_free(c, &c->off[i]);
     }
     c->noff = 0;
     for (int i = 0; i < 8; i++)
@@ -4979,6 +4992,7 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
             vkDestroyImage(c->dev, o->depth, NULL);
             vkFreeMemory(c->dev, o->depth_mem, NULL);
             free(o->tex);
+            off_tex8_free(c, o);
         }
         o = &c->off[slot];
         memset(o, 0, sizeof *o);
@@ -5201,6 +5215,48 @@ void vkr_offscreen_forget(VkrContext *c, uint32_t key)
             c->off[i].valid = 0;
             c->img_gen++;
         }
+}
+
+/* XboxNX v0.20.39: 8-bit surfaces (B8, and 16-bit G8B8) are drawn as 32-bit
+ * ones, the byte in blue (and green). Unreal Championship 2's shadows. */
+void vkr_offscreen_b8(VkrContext *c, uint32_t kind)
+{
+    if (c->cur_off >= 0)
+        c->off[c->cur_off].b8 = kind;
+}
+
+/* Target key as the 8-bit texture the title reads there. order: 0 Y8, 1 AY8,
+ * 2 A8, 3 G8B8, 4 A8Y8, 5 the 16-bit ones (no alpha). NULL: not one of these, or it is the one being drawn. */
+VkrTex *vkr_offscreen_tex8(VkrContext *c, uint32_t key, int order)
+{
+#define OS(x) VK_COMPONENT_SWIZZLE_##x
+    static const VkComponentMapping map[6] = {{OS(B), OS(B), OS(B), OS(ONE)}, {OS(B), OS(B), OS(B), OS(B)},
+        {OS(ONE), OS(ONE), OS(ONE), OS(B)}, {OS(B), OS(G), OS(B), OS(G)}, {OS(B), OS(B), OS(B), OS(G)},
+        {OS(R), OS(G), OS(B), OS(ONE)}};
+#undef OS
+    int i;
+    if (!off_may(c, key) || order < 0 || order > 5)
+        return NULL;
+    for (i = 0; i < c->noff; i++)
+        if (c->off[i].key == key && c->off[i].valid && c->off[i].b8 == (order < 3 ? 1u : order < 5 ? 2u : 3u)) {
+            struct VkrOff *o = &c->off[i];
+            VkrTex *t = o->tex8[order];
+            if (c->cur_off == i)
+                return NULL;
+            if (!t) {
+                t = (VkrTex *)calloc(1, sizeof *t);
+                if (!t || !zeta_view(c, o->color, VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, &map[order], &t->view)) {
+                    free(t);
+                    return NULL;
+                }
+                t->img = o->color; t->w = o->sw; t->h = o->sh;
+                t->key = 0x0FF5C4000000000ull | (uint32_t)i << 4 | (uint32_t)order;
+                o->tex8[order] = t;
+            }
+            o->last_use = c->flip_serial;
+            return t;
+        }
+    return NULL;
 }
 
 VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key)

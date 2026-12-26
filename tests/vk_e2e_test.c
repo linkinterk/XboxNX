@@ -37,11 +37,21 @@ static void ins(uint32_t *t, int op, int vin, int con, int out, int fin)
 static uint64_t cpu_ns(void) { struct timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
 
 /* v0.22.4: un rectángulo que muestra la textura lineal de 32 bits de tex_pa (0: blanco) */
+static int g_rw;     /* el ancho de la textura, si no es el de la pantalla */
+static bool g_ram16; /* en la RAM hay R5G6B5 */
 static void tex_decode(const void *ctx, int face, uint32_t *out)
 {
     uint32_t pa;
     (void)face;
-    memcpy(&pa, ctx, 4), memcpy(out, ram + pa, W * H * 4);
+    memcpy(&pa, ctx, 4);
+    if (g_ram16) {
+        for (int i = 0; i < g_rw * H; i++) {
+            uint32_t c = ((const uint16_t *)(const void *)(ram + pa))[i];
+            out[i] = 0xFF000000u | (c >> 11) * 255 / 31 << 16 | (c >> 5 & 63) * 255 / 63 << 8 | (c & 31) * 255 / 31;
+        }
+        return;
+    }
+    memcpy(out, ram + pa, W * H * 4);
 }
 static uint32_t g_borde;
 static float g_w, g_clip;
@@ -74,7 +84,7 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
     }
     if (tex_pa) {
         GpuTex *t = &d.tex[0];
-        t->on = t->linear = true, t->mode = 1, t->addr = tex_pa, t->fmt = g_fmt ? g_fmt : 0x12, t->w = W, t->h = H, t->au = t->av = 3;
+        t->on = t->linear = true, t->mode = 1, t->addr = tex_pa, t->fmt = g_fmt ? g_fmt : 0x12, t->w = (uint32_t)(g_rw ? g_rw : W), t->h = H, t->au = t->av = 3;
         t->data = ram + tex_pa, t->bytes = W * H * 4, t->decode = tex_decode, memcpy(t->ctx, &tex_pa, 4);
         if (g_borde) t->au = t->av = 4, t->border = g_borde;
     }
@@ -616,6 +626,65 @@ int main(int argc, char **argv)
         for (int i = 0; i < W * H; i++) z_ref += (pant[i] & 0xFFFFFF) != 0x203040;
         printf("dos pasadas con la misma profundidad: %d píxeles de %d\n", z_lit, z_ref);
         CHECK(z_ref > W * H / 2 && z_lit == z_ref);
+    }
+    { /* v0.20.39: una superficie de 8 bits (B8) y leerla como Y8, A8Y8...: el
+       * azul de lo mismo dibujado en 32 bits. Con los vértices en la CPU y en la GPU */
+        enum { RW = 600 }; /* menos ancha que la pantalla */
+        const uint32_t B8 = 0x03200000u, *pant = (uint32_t *)(void *)(ram + FA);
+        static uint32_t ref[W * H];
+        for (int pasada = 0; pasada < 6; pasada++) {
+            const bool g8 = pasada == 3, r16 = pasada > 3; /* G8B8; R5G6B5 y X1R5G5B5 lineales */
+            sw_set_vs_gpu(pasada > 1);
+            sw_method(0x210, pasada ? B8 : FA), sw_method(0x208, !pasada ? 0x128 : r16 ? 0x121 + (pasada == 5) * 2 : g8 ? 0x12A : 0x129);
+            sw_method(0x20C, (r16 ? RW : W) * (!pasada ? 4 : g8 || r16 ? 2 : 1) | W * 4 << 16);
+            sw_method(0x200, (r16 ? RW : W) << 16);
+            if (!pasada) gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF5A5A5Au, 0xF);
+            else if (r16) gpu_clear_color(B8, RW * 4, H, 0, 0, RW, H, 0xFF5A5A5Au, 0xFu | 0x60u);
+            else gpu_clear_color(B8, W * 4, H, 0, 0, W, H, 0xFF005A5Au, 0xFu | (g8 ? 0x40u : 0x20u));
+            sw_method(0x17FC, 5);
+            for (int y = 0; y < GY; y++) for (int x = 0; x < GX; x++) {
+                unsigned q = (unsigned)(y * (GX + 1) + x), r = q + 1, c = q + GX + 1, d = c + 1;
+                sw_method(0x1800, q | r << 16), sw_method(0x1800, c | r << 16), sw_method(0x1800, d | c << 16);
+            }
+            sw_method(0x17FC, 0);
+            if (pasada) {
+                gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+                g_fmt = r16 ? (pasada == 5 ? 0x11 : 0x1C) : g8 ? 0x17 : 0x13;
+                g_rw = r16 ? RW : 0;
+                sw_method(0x200, W << 16);
+                quad(FA, B8, 0, 0, r16 ? RW : W, H, 0, false);
+                g_rw = 0;
+                g_fmt = 0;
+            }
+            gpu_flush_surface(FA), gpu_end_frame(), sw_frame_end();
+            if (!pasada) {
+                memcpy(ref, pant, sizeof ref);
+                continue;
+            }
+            int mal = 0, luz = 0;
+            for (int i = 0; i < W * H; i++) {
+                const uint32_t az = ref[i] & 255, ve = ref[i] >> 8 & 255, es = r16 ? ref[i] : az << 16 | (g8 ? ve : az) << 8 | az;
+                if (r16 && i % W >= RW) continue;
+                luz += az != 0x5A;
+                for (int k = 0; k < 24; k += 8) mal += abs((int)(es >> k & 255) - (int)(pant[i] >> k & 255)) > 1;
+            }
+            CHECK(!mal && luz > W * H / 2);
+            if (mal) printf("  pasada %d: %d mal\n", pasada, mal);
+        }
+        sw_method(0x210, FA), sw_method(0x208, 0x128), sw_method(0x20C, W * 4 | W * 4 << 16);
+        { /* el juego suelta la superficie y pone otra cosa ahí: vale la RAM */
+            uint16_t *q = (uint16_t *)(void *)(ram + B8);
+            for (int i = 0; i < RW * H; i++) q[i] = 0x07E0;
+            gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+            g_fmt = 0x11, g_rw = RW, g_ram16 = true;
+            quad(FA, B8, 0, 0, RW, H, 0, false);
+            gpu_flush_surface(FA), gpu_end_frame(), sw_frame_end();
+            g_fmt = 0, g_rw = 0, g_ram16 = false; /* el hilo de la GPU ya la leyó */
+            int ve = 0;
+            for (int i = 0; i < W * H; i++) ve += i % W < RW && (pant[i] & 0xFFFFFF) == 0x00FF00;
+            CHECK(ve == RW * H);
+        }
+        printf("superficies de 8 y de 16 bits: bien si no hay fallas\n");
     }
     { /* v0.22.4: la pantalla como textura (el menú de Halo 2, el resplandor):
        * lo que tiene ahora, no el primer cuadro que se dibujó en esa dirección */

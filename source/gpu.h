@@ -60,6 +60,7 @@ typedef struct GpuDraw {
     bool swz;               /* v0.18.65: con swizzle (pitch = ancho * 4, potencias de 2) */
     int swz_h;              /* su alto entero (la superficie tiene este alto) */
     unsigned fmt;           /* 4..8: 32 bits (8: con alfa) */
+    unsigned b8;            /* v0.20.39: en el Xbox es de 8 bits (1: B8), de dos canales (2: G8B8) o de 16 lineal (3); aquí, de 32 */
     int w, h;               /* tamaño de la superficie (pitch/4 x y1) */
     uint32_t zeta_pa, zpitch;
     unsigned zfmt;          /* 1 Z16, 2 Z24S8; 0 sin Z */

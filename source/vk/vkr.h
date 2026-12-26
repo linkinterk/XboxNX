@@ -136,6 +136,10 @@ int     vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, u
                           float scale, float zmax);
 void    vkr_offscreen_done(VkrContext *c);
 VkrTex *vkr_offscreen_tex(VkrContext *c, uint32_t key);
+/* XboxNX: the current offscreen target is an 8-bit surface in the guest (1: B8,
+ * 2: G8B8, 0: it is not), and target key as the 8-bit texture read there. */
+void    vkr_offscreen_b8(VkrContext *c, uint32_t kind);
+VkrTex *vkr_offscreen_tex8(VkrContext *c, uint32_t key, int order);
 /* XboxNX: a copy of offscreen target key as it is now, when it is the one being
  * drawn (a draw that reads its own target: Conker's shadow blur); else NULL. */
 VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key);

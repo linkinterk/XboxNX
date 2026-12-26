@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.38"
+#define APP_VER   "0.20.39"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -165,6 +165,7 @@ static bool g_wide;
 /* v0.18.89 (de la 0.18.86.4): la imagen del juego */
 static unsigned g_scale = 1; /* v0.20.0: escala interna con Vulkan */
 static unsigned g_vibra = VIBRA_NORMAL; /* v0.20.26 */
+static unsigned g_limite; /* v0.20.39, límite de FPS: 0 según el juego, 1 no, 2 a 30 */
 static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
@@ -192,6 +193,7 @@ static void ajustes_guardar(void)
         fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
         fprintf(f, "agacharse_caminando=%d\n", g_agacha ? 1 : 0); /* v0.20.28 */
         fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
+        fprintf(f, "limite=%u\n", g_limite); /* v0.20.39 */
         fprintf(f, "brillo=%d\ncontraste=%d\nsaturacion=%d\ngamma=%d\n", g_brillo, g_contraste, g_saturacion, g_gamma);
         fclose(f);
     }
@@ -261,6 +263,8 @@ static void ajustes_leer(void)
             g_agacha = v != 0;
         } else if (sscanf(line, "tocar_datos=%u", &v) == 1) {
             g_ui.touch = g_toque = v != 0;
+        } else if (sscanf(line, "limite=%u", &v) == 1 && v <= 2) {
+            g_limite = v;
         } else if (sscanf(line, "fps=%u", &v) == 1) {
             g_fps_on = v != 0;
         } else {
@@ -310,8 +314,14 @@ static u64 run_guarded(u64 budget)
     return armTicksToNs(armGetSystemTick() - t0);
 }
 
+/* v0.20.39: los que calculan cada cuadro con el tiempo que pasó y piden más de
+ * los que la CPU da. Uno de paso fijo iría en cámara lenta: por eso es una lista. */
+static bool limite_auto(void) { return g_game.xbe.title_id == 0x4D570021u; /* Unreal Championship 2 */ }
+static void limite_aplicar(void) { hw_set_flip_min(g_limite == 2 || (!g_limite && limite_auto()) ? 2 : 1); }
+
 static void start_run(void)
 {
+    limite_aplicar();
     g_ui.eff_scale = 0; /* otra vez la resolución que se pidió */
     hw_set_pace(true); /* v0.22.13: nunca más rápido que un Xbox */
     load_into_memory();
@@ -1406,6 +1416,12 @@ static void menu_build(int act)
             g_ui.run_diag = false;
         }
         MENU_VAL(r, "%s", g_toque ? "Sí" : "No");
+        r = menu_add("Límite de FPS", true, false); /* v0.20.39 */
+        if (HIT) {
+            g_limite = (g_limite + 3 + (unsigned)d) % 3, save = true;
+            limite_aplicar();
+        }
+        MENU_VAL(r, "%s", g_limite == 1 ? "No" : g_limite ? "30 (si va en cámara lenta, quítalo)" : limite_auto() ? "Según el juego (30)" : "Según el juego (no)");
         r = menu_add("Traductor (JIT)", true, false);
         if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
         MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");

@@ -383,7 +383,8 @@ static uint32_t part_size(void)
 }
 
 static uint32_t s_off_pa, s_off_frame; /* la última superficie puesta */
-static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint32_t zeta, float zmax)
+/* kind (v0.20.39): 0 de 32 bits (o de 16 con swizzle), 1 B8, 2 G8B8, 3 de 16 lineal */
+static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int w, int h, uint32_t zeta, float zmax)
 {
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
         return false;
@@ -395,7 +396,7 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint
             vk_say("[VK] cuadro %u: es demasiado para un envío, va por partes (van %u)\n", (unsigned)s_frame, g_st->splits);
         }
     }
-    if (is_front(pa) && !swz && w >= 320 && h >= 240) {
+    if (is_front(pa) && !swz && !kind && w >= 320 && h >= 240) {
         vkr_offscreen_done(V);
         if ((uint32_t)w > s_w || (uint32_t)h > s_h) {
             uint32_t nw = (uint32_t)w > s_w ? (uint32_t)w : s_w, nh = (uint32_t)h > s_h ? (uint32_t)h : s_h;
@@ -420,13 +421,18 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint
         if (!vkr_offscreen_use(V, pa, (uint32_t)w, (uint32_t)h, full_w, 1.0f, zmax)) {
             return false;
         }
-        if (swz && (s_off_pa != pa || s_off_frame != s_frame)) {
-            Marca *m = marca(pa, true);
-            m->pa = pa;
-            m->bytes = (uint32_t)w * (uint32_t)h * 2; /* las hay de 16 bits */
-            m->h = marca_hash(pa, m->bytes);
-            m->frame = s_frame;
-            m->lost = false;
+        vkr_offscreen_b8(V, kind);
+        if (s_off_pa != pa || s_off_frame != s_frame) {
+            Marca *m = marca(pa, swz || kind);
+            if (swz || kind) {
+                m->pa = pa;
+                m->bytes = (uint32_t)w * (uint32_t)h * (kind == 1 ? 1 : 2); /* las hay de 16 bits */
+                m->h = marca_hash(pa, m->bytes);
+                m->frame = s_frame;
+                m->lost = false;
+            } else if (m) {
+                m->bytes = 0; /* ahora es una de 32 bits lineal: sin marca, como siempre */
+            }
         }
         s_off_pa = pa;
         s_off_frame = s_frame;
@@ -500,13 +506,15 @@ static void sgn_offset(uint32_t *px, size_t n, unsigned m)
     }
 }
 
+static uint32_t s_tex_w, s_tex_h; /* v0.20.39: la medida de lo que dio, si es algo dibujado (0: la del juego) */
 static VkrTex *texture_for(const GpuTex *t)
 {
+    s_tex_w = s_tex_h = 0;
     if (!t->w || !t->h || t->w > 4096 || t->h > 4096) {
         return NULL;
     }
     bool lost = false;
-    if (!t->linear) { /* v0.20.17: ¿sigue siendo la superficie que se dibujó? Una vez por cuadro */
+    { /* v0.20.17: ¿sigue siendo la superficie que se dibujó? Una vez por cuadro */
         Marca *k = marca(t->addr, false);
         if (k && k->frame != s_frame) {
             k->frame = s_frame;
@@ -538,6 +546,17 @@ static VkrTex *texture_for(const GpuTex *t)
             return zt;
         }
     }
+    /* v0.20.39: las de 8 bits (la sombra de cada personaje en Unreal Championship 2) */
+    if (!t->cube && !t->depth && t->linear) {
+        int o = t->fmt == 0x13 ? 0 : t->fmt == 0x1B ? 1 : t->fmt == 0x1F ? 2 : t->fmt == 0x17 ? 3 : t->fmt == 0x20 ? 4 :
+                t->fmt == 0x10 || t->fmt == 0x11 || t->fmt == 0x1C ? 5 : -1; /* 5: 16 bits (el resplandor de Mortal Kombat) */
+        VkrTex *ot = o >= 0 ? vkr_offscreen_tex8(V, t->addr, o) : NULL;
+        if (ot) {
+            vkr_offscreen_size(V, t->addr, &s_tex_w, &s_tex_h);
+            g_st->swz_direct++;
+            return ot;
+        }
+    }
     /* una superficie dibujada por la GPU: su imagen directo. DXT, con paleta o
      * YUV no puede serlo: el juego reusó esa memoria para otra cosa. */
     {
@@ -556,6 +575,7 @@ static VkrTex *texture_for(const GpuTex *t)
                 ot = s_self.t;
             }
             if (ot) {
+                s_tex_w = ow, s_tex_h = oh;
                 g_st->swz_direct++;
                 return ot;
             }
@@ -840,6 +860,8 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
             uint32_t tw = t->w, th = t->h;
             if (is_front(t->addr) && s_w) {
                 tw = s_w, th = s_h; /* el destino puede ser más grande que lo que pide */
+            } else if (s_tex_w && s_tex_h) { /* v0.20.39: también las demás superficies */
+                tw = s_tex_w, th = s_tex_h;
             }
             u->tex_scale[k][0] = 1.0f / (float)tw;
             u->tex_scale[k][1] = 1.0f / (float)th;
@@ -1153,7 +1175,7 @@ bool gvk_draw(const GpuDraw *d)
     }
     s_epoch = d->epoch + (g_st->splits << 20);
     int w = d->w, h = d->swz ? d->swz_h : d->h;
-    if (!use_target(d->color_pa, d->pitch, d->swz, w, h, d->zfmt ? d->zeta_pa : 0, d->zmax > 0 ? d->zmax : 16777215.0f)) {
+    if (!use_target(d->color_pa, d->pitch, d->swz, d->b8, w, h, d->zfmt ? d->zeta_pa : 0, d->zmax > 0 ? d->zmax : 16777215.0f)) {
         g_st->fallbacks++;
         return false;
     }
@@ -1278,12 +1300,13 @@ bool gvk_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1,
     if (swz) {
         h = 1 << ((mask >> 8) & 0xF);
     }
+    const unsigned b8k = mask >> 5 & 3; /* v0.20.39: de 8 bits */
     mask &= 0xF;
     int w = (int)(pitch / 4);
     if (swz) {
         w = (int)pitch / 4;
     }
-    if (!use_target(pa, pitch, swz, w, h, 0, s_zmax > 0 ? s_zmax : 16777215.0f)) {
+    if (!use_target(pa, pitch, swz, b8k, w, h, 0, s_zmax > 0 ? s_zmax : 16777215.0f)) {
         return false;
     }
     if (x0 < 0) x0 = 0;

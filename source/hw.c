@@ -645,6 +645,31 @@ static void clear_color(Kernel *k, uint32_t flags)
     if (type != 1 && !swz) {
         return;
     }
+    if ((fmt == 9 || fmt == 0xA) && pitch) { /* v0.20.39: de 8 bits (B8) y G8B8 */
+        const uint32_t b = fmt == 9 ? 1 : 2, w = pitch / b, c = g_hw.clear_value, a0 = dma_base(g_hw.color_inst) + g_hw.color_offset;
+        const uint32_t ex = aa ? 2 : 1, ey = aa == 2 ? 2 : 1;
+        uint32_t cx = ((g_hw.clear_h >> 16) + 1) * ex, cy = ((g_hw.clear_v >> 16) + 1) * ey, x0 = (g_hw.clear_h & 0xFFFF) * ex, y0 = (g_hw.clear_v & 0xFFFF) * ey;
+        cx = cx < w ? cx : w;
+        const unsigned m = (flags & 0x40 ? 1u : 0) | (b == 2 && (flags & 0x20) ? 2u : 0);
+        if (!a0 || !m || x0 >= cx || y0 >= cy) {
+            return;
+        }
+        if (!(gpu_enabled() && gpu_vulkan() &&
+              gpu_clear_color(a0, w * 4, (int)cy, (int)x0, (int)y0, (int)cx, (int)cy, 0xFF000000u | (c & 0xFFFF),
+                              (m == (b == 1 ? 1u : 3u) ? 0xFu : m) | b << 5))) {
+            for (uint32_t y = y0; y < cy && phys32(k, a0 + y * pitch + cx * b - 4); y++) {
+                for (uint32_t x = x0; x < cx; x++) {
+                    uint8_t *p = k->vm->ram + ((a0 + y * pitch + x * b) & (VM_RAM_SIZE - 1));
+                    p[0] = m & 1 ? (uint8_t)c : p[0];
+                    if (m & 2) {
+                        p[1] = (uint8_t)(c >> 8);
+                    }
+                }
+            }
+        }
+        g_hw.st.clears++;
+        return;
+    }
     if (swz) {
         pitch = (1u << lw) * 4u;
     }
@@ -687,6 +712,15 @@ static void clear_color(Kernel *k, uint32_t flags)
     }
     if (swz) {
         return;
+    }
+    if (bpp == 2 && pitch < 640 * 2 && gpu_enabled() && gpu_vulkan() && (flags & 0x70)) { /* v0.20.39: de 16 bits, también en la gráfica */
+        const uint32_t c = val, r = fmt == 3 ? c >> 11 & 31 : c >> 10 & 31, g = fmt == 3 ? (c >> 5 & 63) * 255 / 63 : (c >> 5 & 31) * 255 / 31;
+        const unsigned m = (flags & 0x10 ? 4u : 0) | (flags & 0x20 ? 2u : 0) | (flags & 0x40 ? 1u : 0);
+        if (gpu_clear_color(base, pitch * 2, (int)y2, (int)x1, (int)y1, (int)x2, (int)y2,
+                            0xFF000000u | r * 255 / 31 << 16 | g << 8 | (c & 31) * 255 / 31, m | 8u | 3u << 5)) {
+            g_hw.st.clears++;
+            return;
+        }
     }
     for (uint32_t y = y1; y < y2; y++) {
         uint32_t row = base + y * pitch;
@@ -805,6 +839,15 @@ static void draw_method(uint32_t m, uint32_t v)
         break;
     }
 }
+
+/* v0.20.39: límite de FPS. Un juego que calcula cada cuadro con el tiempo que
+ * pasó (Unreal Championship 2) pide 60 por segundo; si la CPU no alcanza, ni
+ * salen los 60 ni su reloj va al 100 %, y el sonido se estira. Con la gráfica
+ * reteniendo cada cuadro dos vblanks, como una más lenta, el juego hace la
+ * mitad de cuadros, cada uno del doble, y todo va a su velocidad. */
+static unsigned g_flip_min;
+static uint32_t g_flip_vb; /* el vblank del último que se soltó */
+void hw_set_flip_min(unsigned vblanks) { __atomic_store_n(&g_flip_min, vblanks, __ATOMIC_RELAXED); }
 
 static unsigned g_frameskip = 1, g_frame_no; /* v0.18.81: 1/1 de serie */
 static uint32_t g_last_drawn; /* el destino del último cuadro que sí se dibujó */
@@ -1101,6 +1144,13 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
     case NV097_FLIP_STALL:
         if (surf_get(SURF_READ) == surf_get(SURF_WRITE)) {
             return PB_FLIP; /* hasta que el ISR del vblank haga el flip */
+        }
+        if (g_flip_min > 1) { /* y, con límite, hasta el vblank que toca */
+            uint32_t vb = __atomic_load_n(&g_hw.st.vblanks, __ATOMIC_RELAXED);
+            if (vb - g_flip_vb < g_flip_min) {
+                return PB_FLIP;
+            }
+            g_flip_vb = vb;
         }
         break;
     case NV097_SET_CONTEXT_DMA_SEMAPHORE: g_hw.sem_inst = ramht_find(v); break;
@@ -1550,6 +1600,9 @@ void hw_tick(Kernel *k)
         g_hw.st.vblanks++;
         pace_vblank(k->now_ns);
         nv_st(NV_PCRTC_INTR_0, nv_ld(NV_PCRTC_INTR_0) | 1);
+        if (g_flip_min > 1) {
+            pb_kick(k); /* puede que este sea el vblank que esperaba el cuadro */
+        }
     }
     if (g_hw.alarm_on && k->now_ns >= g_hw.alarm_due) {
         nv_st(NV_PTIMER_INTR_0, nv_ld(NV_PTIMER_INTR_0) | 1);
