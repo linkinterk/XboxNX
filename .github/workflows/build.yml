@@ -50,7 +50,8 @@ jobs:
           gcc -std=gnu11 -Wall -Wextra -Werror -Isource -c tools/replay.c -o build-test/replay.o
           APU_HILO=1 ./build-test/kernel_test build-test/t.iso
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/net_test tests/net_test.c source/vm.c -lm -lpthread && timeout 120 ./build-test/net_test
-          sudo apt-get install -y libcurl4-openssl-dev && gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/act_test tests/actualizar_test.c source/actualizar.c -lcurl -lpthread && ./build-test/act_test
+          sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev
+          gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/act_test tests/actualizar_test.c source/actualizar.c -lcurl -lpthread && ./build-test/act_test
           mkdir -p build-test/registros build-test/github
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -DENV_PRUEBA -Isource -o build-test/env_test tests/enviar_test.c source/enviar.c source/actualizar.c -lcurl -lpthread
           python3 tests/github_falso.py 8765 >/dev/null 2>&1 & sleep 2; timeout 100 ./build-test/env_test http://127.0.0.1:8765
