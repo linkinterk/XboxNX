@@ -106,6 +106,61 @@ uint32_t sampler_hits(uint32_t eip)
     return 0;
 }
 
+/* v0.20.25: las últimas miradas: el bloque, o la parte (menos de PROF_N + 1) */
+#define RN 16384u
+static uint32_t g_r[RN], g_rt[RN]; /* rt: en ms */
+static volatile uint32_t g_rn;
+
+static void reciente(uint32_t que, uint32_t ms)
+{
+    uint32_t i = g_rn & (RN - 1);
+    g_r[i] = que, g_rt[i] = ms;
+    g_rn++;
+}
+
+void sampler_reciente(unsigned ms, char *out, unsigned n)
+{
+    static Slot h[2048];
+    uint32_t rn = g_rn, van = rn < RN ? rn : RN, tot = 0, jit = 0, ker = 0, k = 0, fin = van ? g_rt[(rn - 1) & (RN - 1)] : 0;
+    memset(h, 0, sizeof h);
+    for (; k < van; k++) {
+        uint32_t i = (rn - 1 - k) & (RN - 1), q = g_r[i];
+        if (fin - g_rt[i] > ms) {
+            break;
+        }
+        tot++;
+        if (q <= PROF_N) {
+            ker += q == PROF_KERNEL;
+            continue;
+        }
+        jit++;
+        for (uint32_t j = (q * 2654435761u) >> 21, m = 0; m < 32; m++, j = (j + 1) & 2047) {
+            if (!h[j].n || h[j].eip == q) {
+                h[j].eip = q, h[j].n++;
+                break;
+            }
+        }
+    }
+    if (!tot) {
+        snprintf(out, n, "sin miradas");
+        return;
+    }
+    int o = snprintf(out, n, "el juego: %u%% su código, %u%% kernel, %u%% esperando;", jit * 100 / tot, ker * 100 / tot, (tot - jit - ker) * 100 / tot);
+    for (int v = 0; v < 8 && o > 0 && o < (int)n - 20; v++) {
+        Slot *b = NULL;
+        for (int j = 0; j < 2048; j++) {
+            if (h[j].n && (!b || h[j].n > b->n)) {
+                b = &h[j];
+            }
+        }
+        if (!b || b->n * 100 < tot) { /* menos del 1 % no dice nada */
+            break;
+        }
+        o += snprintf(out + o, n - (unsigned)o, " %06X %u%%", b->eip, b->n * 100 / tot);
+        b->n = 0;
+    }
+}
+
 static void add(uint32_t eip)
 {
     add_all(eip);
@@ -404,6 +459,7 @@ static void thr(void *arg)
         const uint32_t *cur = *g_cur; /* v0.22.14: en la cabecera del bloque traducido */
         uint32_t eip = cur ? *cur : 0;
         int p = prof_now();
+        reciente(eip && (p < 0 || p == PROF_CPU) ? eip : (uint32_t)(p >= 0 && p < PROF_N ? p : PROF_N), (uint32_t)(armTicksToNs(armGetSystemTick()) / 1000000u));
         if (eip && (p < 0 || p == PROF_CPU)) {
             add(eip); /* en el código del juego (o en lo que llama del CPU) */
         } else {

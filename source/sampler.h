@@ -25,4 +25,9 @@ uint32_t sampler_hits(uint32_t eip);
 /* Los n bloques con más muestras (de mayor a menor); total: todas las de bloques. */
 unsigned sampler_top(unsigned n, uint32_t *eip, uint32_t *cnt, uint64_t *total);
 
+/* v0.20.25: qué hizo el hilo del juego en los últimos ms (hasta 4 s): cuánto en su
+ * código, en el kernel y esperando, y sus bloques con más tiempo. Desde
+ * cualquier hilo (es para mirar). */
+void sampler_reciente(unsigned ms, char *out, unsigned n);
+
 #endif

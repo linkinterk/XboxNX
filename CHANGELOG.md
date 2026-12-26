@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.25
+
+- **Conker, las pausas de 6 o 7 segundos al empezar una parte** (con Vulkan). El registro de tirones de la 0.20.24 las mostró: antes de enseñar la escena, el juego hace hasta 40 000 dibujos, y uno de cada dos lee la pantalla que está dibujando. Para cada uno XboxNX copiaba la pantalla entera. Ahora, después de las primeras 24 copias de un cuadro, la lee en el mismo lugar, como la consola de verdad. Un cuadro normal hace unas seis, así que se ve igual que antes.
+- `vulkan.txt` anota qué son esos dibujos, y `resumen.txt` dice, en cada pausa de más de un cuarto de segundo, si el juego estaba calculando, en el kernel o esperando, y en qué parte de su código.
+
 ## 0.20.24
 
 - **Conker, las pausas de dos o tres segundos.** Al cortar un sonido, Conker espera a que el chip de sonido conteste, y esa respuesta llega con una interrupción. En la consola de verdad la interrupción entra aunque el juego esté esperando; en XboxNX quedaba en la fila, y el juego se rendía al medio segundo suyo, que con el reloj en 1 ns eran más de dos de verdad. Ahora entra. En las pruebas, esa espera bajó de 500 ms a 32.

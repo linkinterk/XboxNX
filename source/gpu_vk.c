@@ -1128,6 +1128,41 @@ static bool vs_cpu(const GpuDraw *d, const VsProg *p, const float *pk, uint32_t 
     return true;
 }
 
+/* v0.20.25: un cuadro con cientos de dibujos que leen lo que están dibujando
+ * (Conker, al empezar un nivel): qué son, para vulkan.txt. Unos pocos seguidos,
+ * tres veces por sesión. */
+static void se_lee_log(const GpuDraw *d, const VsProg *p, const float *pk, uint32_t n)
+{
+    static unsigned cual, van, veces, antes;
+    if (cual != s_frame) {
+        cual = s_frame, antes = g_vkr_perf.live, van = 0;
+    }
+    if (veces >= 3 || van >= 14 || g_vkr_perf.live - antes < 100 || (p && !pk)) {
+        return;
+    }
+    if (!van) {
+        vk_say("[VK] cuadro %u: muchos dibujos leen su propio destino; algunos seguidos:\n", (unsigned)s_frame);
+    }
+    const float *v = p ? (n <= 256 && vs_cpu(d, p, pk, n) ? s_tv : NULL) : d->verts;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (uint32_t i = 0; v && i < n; i++) {
+        const float *o = v + (size_t)i * GPU_VERT_FLOATS;
+        x0 = fminf(x0, o[0]), x1 = fmaxf(x1, o[0]), y0 = fminf(y0, o[1]), y1 = fmaxf(y1, o[1]);
+    }
+    char t[200];
+    int k = 0;
+    t[0] = 0;
+    for (int i = 0; i < 4; i++) {
+        const GpuTex *x = &d->tex[i];
+        if (x->on && k < 150) {
+            k += snprintf(t + k, sizeof t - (size_t)k, " t%d %08X f%02X %ux%u", i, x->addr, x->fmt, x->w, x->h);
+        }
+    }
+    vk_say("[VK]   en %08X %dx%d prim %u, %u vértices, %.0f,%.0f a %.0f,%.0f, mezcla %d %X/%X, z %d%d, programa %016llX,%s\n", d->color_pa, d->w, d->h,
+           d->prim, n, x0, y0, x1, y1, d->blend, d->sfac, d->dfac, d->dtest, d->dmask, (unsigned long long)d->vs_key, t);
+    veces += ++van == 14; /* y ya está, en este cuadro */
+}
+
 bool gvk_draw(const GpuDraw *d)
 {
     if (!V || !g_ram || d->fmt < 4 || d->fmt > 8 || d->w <= 0 || d->h <= 0) {
@@ -1194,6 +1229,7 @@ bool gvk_draw(const GpuDraw *d)
             }
             pk = s_pk;
         }
+        se_lee_log(d, p, pk, n);
         if (d->query) {
             vkr_zpass(V, 1);
         }
@@ -1211,6 +1247,8 @@ bool gvk_draw(const GpuDraw *d)
             return false;
         }
         verts = s_tv;
+    } else {
+        se_lee_log(d, NULL, NULL, n);
     }
     if (!grow((void **)&s_v, &s_vn, n, sizeof(VkrVertex))) {
         return false;
@@ -1496,10 +1534,10 @@ void gvk_perf_text(char *out, size_t n)
     double dt = p_t ? (double)(t - p_t) : 0, fr = f ? f : 1;
     if (dt > 0 && a.gpu_n != p.gpu_n) {
         snprintf(out, n, "La gráfica: %.1f ms por cuadro (el peor %.1f) · su hilo: esperándola %.0f%%, mandándole %.0f%%, pantalla %.0f%% · "
-                         "por cuadro: %.0f dibujos, %.1f pases, %.1f cambios de uso, %.1f copias de lo dibujado · %u partes de más · %u dibujos con el pipeline sin hacer",
+                         "por cuadro: %.0f dibujos, %.1f pases, %.1f cambios de uso, %.1f copias de lo dibujado (y %u leídas sin copiar) · %u partes de más · %u dibujos con el pipeline sin hacer",
                  (double)(a.gpu_ns - p.gpu_ns) / 1e6 / (a.gpu_n - p.gpu_n), a.gpu_max_us / 1e3, 100.0 * (double)(a.wait_ns - p.wait_ns) / dt,
                  100.0 * (double)(a.submit_ns - p.submit_ns) / dt, 100.0 * (double)(a.screen_ns - p.screen_ns) / dt, d / fr,
-                 (a.passes - p.passes) / fr, (a.barriers - p.barriers) / fr, (a.copies - p.copies) / fr, s, a.interp - p.interp);
+                 (a.passes - p.passes) / fr, (a.barriers - p.barriers) / fr, (a.copies - p.copies) / fr, a.live - p.live, s, a.interp - p.interp);
     }
     p = a, p_t = t, p_frame = s_frame, p_draws = g_st->draws, p_splits = g_st->splits;
 }

@@ -458,6 +458,10 @@ struct VkrContext {
     uint32_t main_gen, mcopy_gen;
     int mcopy_ok;
     uint32_t mcopy_n, mcopy_reused;
+    /* XboxNX v0.20.25: see self_live */
+    struct VkrTex *live_tex;
+    int live;                       /* the target's image is in GENERAL: drawn into and sampled */
+    uint32_t live_flip, live_n;     /* copies taken in this frame */
     VkImage resolved;
     VkDeviceMemory resolved_mem;
     VkImageView resolved_view;
@@ -3802,7 +3806,7 @@ int vkr_set_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
     VkImageUsageFlags pr_use = c->present ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
     if (!make_image_ms(c, VK_FORMAT_B8G8R8A8_UNORM,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                       | (c->samples == VK_SAMPLE_COUNT_1_BIT ? pr_use : 0),
+                       | (c->samples == VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_SAMPLED_BIT : 0),   /* always: self_live */
                        VK_IMAGE_ASPECT_COLOR_BIT, &c->color, &c->color_mem, &c->color_view,
                        c->sw, c->sh, 1, c->samples))
         return 0;
@@ -4335,7 +4339,8 @@ static void begin_pass(VkrContext *c)
     c->work += 4;
     if (c->cur_off < 0)
         c->main_gen++;
-    ca.imageView = c->color_view; ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.imageView = c->color_view;
+    ca.imageLayout = c->live ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     ca.loadOp = c->color_valid ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     da.imageView = c->depth_view; da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -4368,6 +4373,59 @@ static void end_pass(VkrContext *c)
     if (c->zp_open)                             /* h2nx: a query ends in its pass */
         zp_end_query(c);
     if (c->in_pass) { vkCmdEndRendering(c->cmd); c->in_pass = 0; }
+    if (c->live) {                              /* XboxNX: self_live's pass is over */
+        c->live = 0;
+        barrier(c, c->color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    }
+}
+
+/* XboxNX v0.20.25: a draw that samples the target it draws into, with no copy.
+ * Conker does it a thousand times in a frame when a level starts (up to 40 000
+ * draws before the first one is shown), and each time the whole 640x480 was
+ * copied: 230 us of GPU a time, 7 s in all. The first copies of a frame are
+ * still made: a normal frame has six, and a big draw that reads what it is
+ * writing wants the picture as it was. From there on the image itself is
+ * sampled, after a wait and with the texture cache dropped, as the Xbox reads
+ * it: from memory, whatever is there. (By the specification that is a feedback
+ * loop, defined only for the pixel being drawn; the ones next to it can come
+ * out old or new, like on the Xbox.) RECOMP_VKR_SELF_LIVE=N: after N copies;
+ * -1: always copies. NULL: make the copy. */
+static VkrTex *self_live(VkrContext *c)
+{
+    static int from = -2;
+    if (from == -2) {
+        const char *e = getenv("RECOMP_VKR_SELF_LIVE");
+        from = e ? atoi(e) : 24;
+    }
+    if (c->live_flip != c->flip_serial) {
+        c->live_flip = c->flip_serial;
+        c->live_n = 0;
+    }
+    if (from < 0 || c->samples != VK_SAMPLE_COUNT_1_BIT || c->live_n < (uint32_t)from) {
+        c->live_n++;
+        return NULL;
+    }
+    if (!c->live_tex && !(c->live_tex = (VkrTex *)calloc(1, sizeof *c->live_tex)))
+        return NULL;
+    if (c->live && !c->in_pass)                 /* another stage of the same draw */
+        return c->live_tex;
+    end_pass(c);
+    c->live_tex->img = c->color; c->live_tex->view = c->color_view;
+    c->live_tex->w = c->sw; c->live_tex->h = c->sh;
+    c->live_tex->key = 0x0FF5C3000000000ull;
+    barrier(c, c->color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_GENERAL,
+            target_wait(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT), VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+            | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    c->live = 1;
+    g_vkr_perf.live++;
+    return c->live_tex;
 }
 
 /* h2nx: back to the current target's own depth image (a shared zeta buffer
@@ -4922,6 +4980,11 @@ VkrTex *vkr_main_tex(VkrContext *c)
         c->mcopy_reused++;
         return c->mcopy_tex;
     }
+    if (!off) {
+        VkrTex *t = self_live(c);
+        if (t)
+            return t;
+    }
     end_pass(c);
     if (c->mcopy && (c->mcopy_w != sw || c->mcopy_h != sh)) {
         vkDeviceWaitIdle(c->dev);
@@ -4982,8 +5045,11 @@ VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key)
     const VkAccessFlags2 RW = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     VkImageCopy r;
     int i;
+    VkrTex *live;
     if (!o || o->key != key || !begin_cmd(c))
         return NULL;
+    if ((live = self_live(c)))
+        return live;
     for (i = 0; i < 8 && c->ocopy[i].tex && (c->ocopy[i].w != o->sw || c->ocopy[i].h != o->sh); i++)
         ;
     if (i == 8)
@@ -5854,7 +5920,7 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
         di[k].sampler = get_sampler(c, st->addr_u[k], st->addr_v[k], 0, st->linear[k], st->border[k]);
         int is_vol = (t->flags & VKR_TEX_3D) != 0;
         di[k].imageView = is_cube || is_vol ? c->white->view : t->view;
-        di[k].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        di[k].imageLayout = c->live && t == c->live_tex ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         dc[k].sampler = is_vol ? get_sampler(c, st->addr_u[k], st->addr_v[k], st->addr_w[k], st->linear[k], st->border[k])
                                : get_sampler(c, 3, 3, 0, st->linear[k], 0);   /* clamped: a cube's edges are seamless */
         dc[k].imageView = (is_cube && !vol) || (is_vol && vol) ? t->view : none->view;

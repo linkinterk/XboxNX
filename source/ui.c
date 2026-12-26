@@ -928,13 +928,14 @@ static void diag_end(const UiState *s)
 
 /* v0.20.24: cada tirón (más de 70 ms entre dos cuadros), y qué se hizo mientras */
 typedef struct {
-    uint64_t t, game, kf, sd, dec, pb, gpu, qw, ups;
+    uint64_t t, game, kf, sd, dec, pb, gpu, qw, ups, pbw;
     unsigned cpuv, splits, draws, dpc;
 } Foto;
 static const Runner *g_tir_run;
 static struct {
     time_t at;
     Foto d;
+    char que[200]; /* v0.20.25: los de más de 250 ms, qué hacía el juego */
 } g_tir[24];
 static volatile unsigned g_tir_n, g_tir_mas;
 
@@ -947,17 +948,21 @@ static void tiron_flip(void)
         p.t = 0;
         return;
     }
-    uint64_t runs, waits, waited;
+    uint64_t runs, waits;
     Foto f = {.t = prof_now_ns(), .game = r->k->now_ns, .kf = r->kfast, .sd = r->kns[219], .dec = r->cpu.st_t_dec, .gpu = gs->ns_busy,
               .qw = gs->ns_qwait, .ups = gs->upload_bytes, .cpuv = gs->vs_wait, .splits = gs->splits, .draws = gs->draws,
               .dpc = r->k->isrs_dpc};
-    hw_pfifo_stats(&runs, &f.pb, &waits, &waited);
+    hw_pfifo_stats(&runs, &f.pb, &waits, &f.pbw);
     if (p.t && f.t - p.t > 70000000u && f.t - p.t < 60000000000ull && f.game >= p.game) {
         unsigned n = g_tir_n;
         if (n < sizeof(g_tir) / sizeof(g_tir[0])) {
             g_tir[n].at = time(NULL);
             g_tir[n].d = (Foto){f.t - p.t, f.game - p.game, f.kf - p.kf, f.sd - p.sd, f.dec - p.dec, f.pb - p.pb, f.gpu - p.gpu, f.qw - p.qw,
-                                f.ups - p.ups, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
+                                f.ups - p.ups, f.pbw - p.pbw, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
+            g_tir[n].que[0] = 0;
+            if (f.t - p.t > 250000000u) {
+                sampler_reciente((unsigned)((f.t - p.t) / 1000000u), g_tir[n].que, sizeof g_tir[n].que);
+            }
             g_tir_n = n + 1;
         } else {
             g_tir_mas++;
@@ -979,10 +984,13 @@ static void tirones(FILE *f, double tps)
         if (tm) {
             strftime(ts, sizeof(ts), "%H:%M:%S", tm);
         }
-        fprintf(f, "  %s %4.0f ms · el juego avanzó %.0f ms · %u dibujos · push buffer %.0f ms · hilo GPU %.0f ms (lo esperaron %.0f) · SD %.0f ms · "
+        fprintf(f, "  %s %4.0f ms · el juego avanzó %.0f ms · %u dibujos · push buffer %.0f ms (lo esperó %.0f) · hilo GPU %.0f ms (lo esperaron %.0f) · SD %.0f ms · "
                    "traducir %.0f ms · la hora %llu veces · texturas %.1f MB · %u dibujos sin pipeline · %u partes · %u ISR en un DPC\n",
-                ts, d->t / 1e6, d->game / 1e6, d->draws, d->pb / 1e6, d->gpu / 1e6, d->qw / 1e6, d->sd / 1e6, (double)d->dec / tps * 1e3,
+                ts, d->t / 1e6, d->game / 1e6, d->draws, d->pb / 1e6, d->pbw / 1e6, d->gpu / 1e6, d->qw / 1e6, d->sd / 1e6, (double)d->dec / tps * 1e3,
                 (unsigned long long)d->kf, d->ups / 1048576.0, d->cpuv, d->splits, d->dpc);
+        if (g_tir[i].que[0]) {
+            fprintf(f, "      %s\n", g_tir[i].que);
+        }
     }
     g_tir_n = g_tir_mas = 0;
 }

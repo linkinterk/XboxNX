@@ -350,6 +350,37 @@ static void carga(void)
     CHECK(!mal && gpu_stats()->splits - van >= 10 && gpu_stats()->lost == caen);
 }
 
+/* v0.20.25: miles de dibujos que leen la pantalla mientras la dibujan (Conker, al
+ * empezar un nivel): cada uno copia el cuadrito que dibujó el de antes, así que
+ * si alguno lee algo viejo, de ahí en adelante sale mal */
+static void se_lee(void)
+{
+    const uint32_t *pant = (uint32_t *)(void *)(ram + FA);
+    uint32_t copias = g_vkr_perf.copies, sin = g_vkr_perf.live;
+    unsigned mal = 0;
+    gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+    for (int f = 0; f < 8; f++) gpu_clear_color(FA, W * 4, H, 0, f * 4, 2, f * 4 + 2, 0xFF102030u + (uint32_t)f * 0x070503u, 0xF);
+    g_corre = -2;
+    for (int x = 2; x < W; x += 2)
+        for (int f = 0; f < 8; f++) {
+            quad(FA, FA, x, f * 4, x + 2, f * 4 + 2, 0, false);
+            g_corre = 0;
+            quad(FA, 0, x, 100 + f * 4, x + 2, 102 + f * 4, 0, false); /* y otro que no la lee */
+            g_corre = -2;
+        }
+    g_corre = 0;
+    gpu_flush_surface(FA), gpu_end_frame();
+    for (int f = 0; f < 8; f++)
+        for (int x = 0; x < W; x++)
+            for (int y = 0; y < 2; y++) {
+                mal += (pant[(f * 4 + y) * W + x] & 0xFFFFFF) != 0x102030u + (uint32_t)f * 0x070503u;
+                mal += x >= 2 && (pant[(100 + f * 4 + y) * W + x] & 0xFFFFFF) != 0xFFFFFF;
+            }
+    copias = g_vkr_perf.copies - copias, sin = g_vkr_perf.live - sin;
+    printf("%d dibujos que leen su propio destino: %u píxeles mal, %u copias y %u sin copiar\n", 319 * 8, mal, copias, sin);
+    CHECK(!mal && copias + sin == 319 * 8 && copias <= 24);
+}
+
 /* v0.20.21: la profundidad y el stencil leídos como una textura de 32 bits,
  * byte por byte: 160 franjas con valores al azar, y una parte dibujada encima */
 static void profundidad(void)
@@ -586,7 +617,8 @@ int main(int argc, char **argv)
     { /* v0.20.22: la línea de resumen.txt */
         char t[512];
         gpu_perf_text(t, sizeof(t));
-        profundidad();
+        se_lee();
+    profundidad();
         gpu_perf_text(t, sizeof(t));
         printf("%s\n", t);
         CHECK(!strncmp(t, "La gráfica: ", 12) || !t[0]);

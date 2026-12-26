@@ -251,6 +251,7 @@ typedef struct VkrPerf {
     uint32_t gpu_n, gpu_max_us;     /* the longest since the reader put it back to 0 */
     uint32_t interp;                /* draws whose pipeline was not built yet */
     uint32_t passes, barriers, copies; /* render passes, layout changes, copies of the screen to sample it */
+    uint32_t live;                  /* draws that read their own target with no copy (self_live) */
 } VkrPerf;
 extern VkrPerf g_vkr_perf;
 /* Target shape, width / height (> 4:3 = widescreen); applies at the next
