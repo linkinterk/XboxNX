@@ -2,6 +2,10 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.31
+
+- El autor que muestra el Homebrew Menu ahora es **Linkinterk**. Los créditos de hakuX y de los demás proyectos siguen en el README.
+
 ## 0.20.30
 
 - **Pasar juegos sin salir de XboxNX.** Menú (+ y −) → General → "Pasar juegos por Wi-Fi": la consola muestra una dirección, se abre en el navegador de la computadora o del teléfono, y se eligen las ISO. No hay que instalar nada. Quedan en `sd:/xbox` y aparecen al volver a la biblioteca.

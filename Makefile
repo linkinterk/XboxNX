@@ -39,8 +39,8 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 TARGET		:=	XboxNX
 APP_TITLE	:=	XboxNX
-APP_AUTHOR	:=	Jairo (basado en hakuX)
-APP_VERSION	:=	0.20.30
+APP_AUTHOR	:=	Linkinterk
+APP_VERSION	:=	0.20.31
 BUILD		:=	build
 SOURCES		:=	source source/apu source/apu/vp source/apu/dsp source/vsh source/usb
 DATA		:=	data
