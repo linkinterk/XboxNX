@@ -140,6 +140,30 @@ int main(int argc, char **argv)
         r->item[4] = (RecItem){.nombre = "Otro.iso", .total = 3000000000ull, .hecho = 1200000000ull, .estado = REC_MAL, .nota = "La tarjeta SD está llena"};
         ui_draw(&s);
         save(argv[3], "24_pasando");
+        s.screen = UI_MANDAR; /* v0.20.38 */
+        s.ncards = 5;
+        snprintf(r->nombre, sizeof(r->nombre), "Switch de Ana");
+        ui_draw(&s);
+        save(argv[3], "29_mandar_buscando");
+        r->notras = 2;
+        r->otra[0] = (RecOtra){"192.168.1.23", "La Switch de mi hermano", "0.20.38", 8080};
+        r->otra[1] = (RecOtra){"192.168.1.31", "Switch Lite", "0.20.38", 8080};
+        snprintf(s.man_ip, sizeof(s.man_ip), "192.168.1.23");
+        snprintf(s.man_mano, sizeof(s.man_mano), "192.168.1.50");
+        s.man_sel = 1;
+        ui_draw(&s);
+        save(argv[3], "30_mandar");
+        s.man = (ManInfo){MAN_YENDO, "Conker - Live & Reloaded.iso", 7825162240ull, 2310000000ull, 21.4, ""};
+        ui_draw(&s);
+        save(argv[3], "31_mandando");
+        s.man_dir = true, s.man_num = 23, s.man.estado = MAN_NADA;
+        ui_draw(&s);
+        save(argv[3], "32_mandar_direccion");
+        s.man_dir = false;
+        s.screen = UI_RECIBIR, r->n = 0;
+        ui_draw(&s);
+        save(argv[3], "33_pasar_y_otra");
+        s.ncards = 0;
         s.screen = UI_INSIGNIA; /* v0.20.33 */
         s.hay = (LiveHay){.eeprom = 1, .cuenta = 0, .claves = -1};
         ui_draw(&s);

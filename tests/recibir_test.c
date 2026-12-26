@@ -6,7 +6,7 @@
  * Linux: uno abierto para escribir no se puede abrir otra vez (tampoco stat, que
  * en la Switch lo abre para mirar cuánto mide), ni renombrar, ni borrar. Con las
  * de Linux no se veía que seguir un envío a medias fallaba siempre.
- * FALLA_SD=n: de cada n escrituras en un .parte, una falla. */
+ * LENTA=ms: cada escritura tarda eso. FALLA_SD=n: de cada n escrituras en un .parte, una falla. */
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE
 #include "../source/recibir.h"
@@ -105,6 +105,9 @@ ssize_t write(int fd, const void *b, size_t n)
     if (cada < 0) {
         cada = getenv("FALLA_SD") ? atoi(getenv("FALLA_SD")) : 0;
     }
+    if (getenv("LENTA") && n > 1000) { /* ms por escritura: una tarjeta lenta */
+        usleep((unsigned)atoi(getenv("LENTA")) * 1000u);
+    }
     if (cada && n > 1000) {
         pthread_mutex_lock(&g_mx);
         bool es = false;
@@ -128,7 +131,10 @@ int main(int argc, char **argv)
         return 2;
     }
     recibir_prueba(atoi(argv[2]), atoi(argv[3]), strtoull(argv[4], NULL, 0), atoi(argv[5]) != 0);
-    if (!recibir_abre(argv[1], "prueba", argc > 6 ? argv[6] : NULL)) {
+    if (getenv("VOZ")) { /* v0.20.38: puerto UDP para encontrarse, y el nombre */
+        recibir_prueba_voz(atoi(getenv("VOZ")), "127.255.255.255", getenv("NOMBRE") ? getenv("NOMBRE") : "Switch");
+    }
+    if (!recibir_abre(argv[1], getenv("VOZ") ? "0.20.38" : "prueba", argc > 6 ? argv[6] : NULL)) {
         return 1;
     }
     while (fgets(l, sizeof(l), stdin) && strncmp(l, "fin", 3)) {
@@ -138,6 +144,9 @@ int main(int argc, char **argv)
         for (int i = 0; i < f.n; i++) {
             printf("|%s;%llu;%llu;%d;%s", f.item[i].nombre, (unsigned long long)f.item[i].hecho,
                    (unsigned long long)f.item[i].total, f.item[i].estado, f.item[i].nota);
+        }
+        for (int i = 0; i < f.notras; i++) {
+            printf("|otra=%s;%s;%s;%d", f.otra[i].ip, f.otra[i].nombre, f.otra[i].version, f.otra[i].puerto);
         }
         printf("\n");
         fflush(stdout);

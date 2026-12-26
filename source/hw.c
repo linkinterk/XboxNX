@@ -672,6 +672,9 @@ static void clear_color(Kernel *k, uint32_t flags)
     }
     uint32_t base = dma_base(g_hw.color_inst) + g_hw.color_offset;
     uint32_t val = g_hw.clear_value;
+    if (!base) { /* v0.20.38: sin superficie de color (un mapa de sombras): en la dirección 0 hay otra cosa */
+        return;
+    }
     if (bpp == 4 && gpu_enabled()) { /* 4c: la superficie vive en la GPU */
         unsigned m4 = (flags & 0x10 ? 4u : 0) | (flags & 0x20 ? 2u : 0) | (flags & 0x40 ? 1u : 0) | (flags & 0x80 ? 8u : 0);
         if (swz) {

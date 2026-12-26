@@ -7,10 +7,16 @@
 # uno, del último al primero (0: sigue donde estaba, 1: no es mío). El que lo
 # atrapa llama a RtlUnwind, que les avisa a los de en medio (para que limpien) y
 # los quita, y luego salta él mismo a su código.
+#
+# v0.20.38: mientras corre un manejador, el sistema también tiene su registro en
+# la cadena (como ExecuteHandler en Windows). La biblioteca de C++ de Microsoft
+# cuenta con él: después de deshacer, lo vuelve a enganchar delante del que
+# atrapó, y al salir del catch lo quita. Sin él enganchaba el del juego consigo
+# mismo, y la vez siguiente la cadena no terminaba nunca (Unreal Championship 2).
 .intel_syntax noprefix
 .code32
 .equ CTX, 0x238                 # CONTEXT del Xbox: 0x208 edi ... 0x234 ss
-.equ C, -12 - CTX               # desde ebp
+.equ C, -16 - CTX               # desde ebp
 .equ REC, C - 0x50              # un EXCEPTION_RECORD propio (RtlUnwind sin uno)
 
 lanza:                          # RtlRaiseException(rec)
@@ -19,6 +25,7 @@ lanza:                          # RtlRaiseException(rec)
     pushfd
     push 0                      # [ebp-8]: lo que deja el manejador
     push 0                      # [ebp-12]: el registro en curso
+    push 0                      # [ebp-16]: hasta dónde es un error dentro de otro
     lea esp, [ebp + REC]
     call contexto
     lea eax, [ebp + 0xC]
@@ -29,12 +36,26 @@ lanza:                          # RtlRaiseException(rec)
     mov ebx, fs:[0]
 1:  call sirve
     jz nadie
+    call 5f
+5:  pop edx
+    add edx, offset en_lanza - 5b
     mov eax, esi
     call pregunta
     mov esi, [ebp + 8]
-    test eax, eax
+    cmp ebx, [ebp - 16]         # ya se pasó del error de afuera
+    jne 3f
+    and dword ptr [esi + 4], ~0x10
+    mov dword ptr [ebp - 16], 0
+3:  test eax, eax
     jz 2f
-    mov ebx, [ebx]
+    cmp eax, 2                  # ExceptionNestedException
+    jne 4f
+    or dword ptr [esi + 4], 0x10 # EXCEPTION_NESTED_CALL
+    mov eax, [ebp - 8]
+    cmp eax, [ebp - 16]
+    jbe 4f
+    mov [ebp - 16], eax
+4:  mov ebx, [ebx]
     jmp 1b
 2:  test dword ptr [esi + 4], 1 # no se podía seguir
     jnz nadie
@@ -45,6 +66,7 @@ deshace:                        # RtlUnwind(registro, ip, rec, valor)
     push ebp
     mov ebp, esp
     pushfd
+    push 0
     push 0
     push 0
     lea esp, [ebp + REC]
@@ -74,6 +96,9 @@ deshace:                        # RtlUnwind(registro, ip, rec, valor)
     je vuelve
     call sirve
     jz nadie
+    call 5f
+5:  pop edx
+    add edx, offset en_deshace - 5b
     mov eax, esi
     call pregunta
     mov esi, [ebp + 0x10]
@@ -116,20 +141,48 @@ sirve:
 2:  xor eax, eax
 1:  ret
 
-# eax = manejador(rec eax, registro ebx, contexto, &[ebp-8])
+# eax = manejador(rec eax, registro ebx, contexto, &[ebp-8]), con nuestro
+# registro {anterior, edx, ebx} al frente de la cadena
 pregunta:
     mov [ebp - 12], ebx
+    push ebx
+    push edx
+    push dword ptr fs:[0]
+    mov fs:[0], esp
     lea ecx, [ebp - 8]
     push ecx
     push edi
     push ebx
     push eax
     call [ebx + 4]
+    mov ecx, [ebp + REC - 16]   # el que había
+    mov fs:[0], ecx
     mov ebx, [ebp - 12]
     lea edi, [ebp + C]
     mov ecx, [ebp + REC - 4]    # la vuelta de esta función
     lea esp, [ebp + REC]
     jmp ecx
+
+# nuestro manejador (rec, registro, contexto, disp): un error que sale de un
+# manejador mientras se preguntaba (2) o se deshacía (3); si no, 1: no es mío
+en_lanza:
+    mov ecx, [esp + 4]
+    mov eax, 1
+    test dword ptr [ecx + 4], 6
+    jnz 1f
+    mov al, 2
+    jmp 2f
+en_deshace:
+    mov ecx, [esp + 4]
+    mov eax, 1
+    test dword ptr [ecx + 4], 6
+    jz 1f
+    mov al, 3
+2:  mov ecx, [esp + 8]
+    mov ecx, [ecx + 8]
+    mov edx, [esp + 0x10]
+    mov [edx], ecx
+1:  ret
 
 # NtContinue(edi)
 vuelve:

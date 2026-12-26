@@ -124,6 +124,23 @@ void recibir_prueba(int web, int ftp, uint64_t trozo, bool fat32)
     P.web = web, P.ftp = ftp, P.tope = trozo, P.fat32 = fat32;
 }
 
+/* v0.20.38: las otras consolas (solo del hilo de la red; la pantalla ve R.info) */
+static struct {
+    int fd, puerto;
+    uint32_t id, difusion;            /* a todos los de esta red (orden de la red) */
+    uint64_t dijo;
+    char nombre[40];
+    int n;
+    struct { RecOtra o; uint32_t id; uint64_t visto; } v[REC_OTRAS];
+} V = {.fd = -1, .puerto = REC_VOZ};
+
+void recibir_prueba_voz(int puerto, const char *difusion, const char *nombre)
+{
+    V.puerto = puerto;
+    V.difusion = inet_addr(difusion);
+    snprintf(V.nombre, sizeof(V.nombre), "%s", nombre);
+}
+
 static uint64_t ahora(void)
 {
     struct timespec t;
@@ -145,8 +162,8 @@ static void nucleo(int c)
 #ifdef __SWITCH__
 #define REGISTRO "sdmc:/switch/XboxNX/recibir.txt"
 #endif
-static void apunta(const char *f, ...) __attribute__((format(printf, 1, 2)));
-static void apunta(const char *f, ...)
+#define apunta recibir_apunta
+void recibir_apunta(const char *f, ...)
 {
 #ifdef REGISTRO
     static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
@@ -805,8 +822,155 @@ static int abre_puerto(int puerto)
     return fd;
 }
 
+/* ---- v0.20.38: encontrar a las otras consolas ----
+ * "XBOXNX 1 id puerto version\nnombre", cada 2 segundos a todos los de la red
+ * (y enseguida a la que acaba de llegar); puerto 0: se va. */
+
+/* Un nombre que se pueda dibujar: sin controles, UTF-8 bien hecho y que quepa. */
+static void nombre_limpio(const char *s, char *o, size_t cap)
+{
+    size_t n = 0;
+    while (*s && *s != '\n') {
+        const unsigned char *u = (const unsigned char *)s;
+        size_t l = u[0] < 0x80 ? 1 : u[0] >= 0xC2 && u[0] < 0xE0 ? 2 : (u[0] & 0xF0) == 0xE0 ? 3 : (u[0] & 0xF8) == 0xF0 ? 4 : 0;
+        for (size_t i = 1; i < l; i++) {
+            l = (u[i] & 0xC0) == 0x80 ? l : 0;
+        }
+        if (n + (l ? l : 1) >= cap) {
+            break;
+        }
+        if (!l || u[0] < 32 || u[0] == 127) {
+            o[n++] = '?';
+            s++;
+        } else {
+            memcpy(o + n, s, l);
+            n += l, s += l;
+        }
+    }
+    o[n] = 0;
+}
+
+static void voz_di(uint32_t a, int puerto)
+{
+    char b[160];
+    struct sockaddr_in d = {0};
+    int n = snprintf(b, sizeof(b), "XBOXNX 1 %08X %d %s\n%s", (unsigned)V.id, puerto, R.version, V.nombre);
+    if (V.fd < 0 || !a) {
+        return;
+    }
+    d.sin_family = AF_INET;
+    d.sin_port = htons((uint16_t)V.puerto);
+    d.sin_addr.s_addr = a;
+    sendto(V.fd, b, (size_t)n, 0, (struct sockaddr *)&d, sizeof(d));
+}
+
+static void voz_abre(void)
+{
+    struct sockaddr_in a = {0};
+    int si = 1;
+    cierra(&V.fd);
+    V.fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (V.fd < 0) {
+        return;
+    }
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons((uint16_t)V.puerto);
+    setsockopt(V.fd, SOL_SOCKET, SO_REUSEADDR, &si, sizeof(si));
+    setsockopt(V.fd, SOL_SOCKET, SO_BROADCAST, &si, sizeof(si));
+    if (bind(V.fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        cierra(&V.fd);
+        return;
+    }
+    nb(V.fd);
+    V.dijo = 0;
+}
+
+static void voz_muestra(void)
+{
+    pthread_mutex_lock(&R.mx);
+    R.info.notras = V.n;
+    for (int i = 0; i < V.n; i++) {
+        R.info.otra[i] = V.v[i].o;
+    }
+    pthread_mutex_unlock(&R.mx);
+}
+
+static void voz_quita(int i)
+{
+    V.n--;
+    memmove(&V.v[i], &V.v[i + 1], (size_t)(V.n - i) * sizeof(V.v[0]));
+    voz_muestra();
+}
+
+static void voz_oye(void)
+{
+    for (int k = 0; k < 16 && V.fd >= 0; k++) {
+        char b[256], ver[16], nom[40], ip[24];
+        struct sockaddr_in d;
+        socklen_t l = sizeof(d);
+        unsigned id;
+        int puerto, p = 0, i = 0;
+        ssize_t n = recvfrom(V.fd, b, sizeof(b) - 1, 0, (struct sockaddr *)&d, &l);
+        if (n < 0) {
+            return;
+        }
+        b[n] = 0;
+        if (sscanf(b, "XBOXNX 1 %8X %d %15[0-9.a-z]%n", &id, &puerto, ver, &p) != 3 || b[p] != '\n' || id == V.id ||
+            puerto < 0 || puerto > 65535) {
+            continue;
+        }
+        nombre_limpio(b + p + 1, nom, sizeof(nom));
+        const uint32_t x = ntohl(d.sin_addr.s_addr);
+        snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (unsigned)(x >> 24), (unsigned)(x >> 16 & 255), (unsigned)(x >> 8 & 255), (unsigned)(x & 255));
+        while (i < V.n && V.v[i].id != id) {
+            i++;
+        }
+        if (!puerto) {
+            if (i < V.n) {
+                voz_quita(i);
+            }
+            continue;
+        }
+        if (i == REC_OTRAS) {
+            continue;
+        }
+        const bool nueva = i == V.n;
+        V.n += nueva;
+        V.v[i].id = id;
+        V.v[i].visto = ahora();
+        snprintf(V.v[i].o.ip, sizeof(V.v[i].o.ip), "%s", ip);
+        snprintf(V.v[i].o.nombre, sizeof(V.v[i].o.nombre), "%s", nom[0] ? nom : "Switch");
+        snprintf(V.v[i].o.version, sizeof(V.v[i].o.version), "%s", ver);
+        V.v[i].o.puerto = puerto;
+        if (nueva) {
+            voz_di(d.sin_addr.s_addr, P.web); /* que no espere a la próxima vuelta */
+            apunta("otra Switch con Pasar juegos abierto (XboxNX %s)", ver);
+        }
+        voz_muestra();
+    }
+}
+
+static void voz_paso(uint64_t t)
+{
+    if (V.fd < 0 && R.web >= 0 && t - V.dijo >= 2000) {
+        voz_abre();
+        V.dijo = V.fd < 0 ? t : 0;
+    }
+    if (V.fd >= 0 && (!V.dijo || t - V.dijo >= 2000)) {
+        voz_di(V.difusion, P.web);
+        V.dijo = t;
+    }
+    for (int i = V.n - 1; i >= 0; i--) {
+        if (t > V.v[i].visto && t - V.v[i].visto > 9000) {
+            voz_quita(i);
+        }
+    }
+}
+
 static void abre_puertos(void)
 {
+    voz_abre();
     cierra(&R.web);
     cierra(&R.ftp);
     R.web = abre_puerto(P.web);
@@ -1603,8 +1767,13 @@ static void mira_red(void)
 {
     char ip[24] = "";
 #ifdef __SWITCH__
-    u32 x = 0;
-    if (R_SUCCEEDED(nifmGetCurrentIpAddress(&x)) && x) {
+    u32 x = 0, mask = 0, gw, d1, d2;
+    if (R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&x, &mask, &gw, &d1, &d2)) && x) {
+        V.difusion = x | ~mask;
+    } else if (R_FAILED(nifmGetCurrentIpAddress(&x))) {
+        x = 0;
+    }
+    if (x) {
         snprintf(ip, sizeof(ip), "%u.%u.%u.%u", x & 255, x >> 8 & 255, x >> 16 & 255, x >> 24);
     }
 #else
@@ -1635,14 +1804,18 @@ static void *trabajo(void *arg)
             mira_red();
             t_red = ahora();
         }
-        struct pollfd pf[2 + NCON * 3];
-        int de[2 + NCON * 3], n = 0, espera = 200;
+        voz_paso(t);
+        struct pollfd pf[3 + NCON * 3];
+        int de[3 + NCON * 3], n = 0, espera = 200;
 #define MIRA(f, ev, quien) (pf[n].fd = (f), pf[n].events = (short)(ev), pf[n].revents = 0, de[n] = (quien), n++)
         if (R.web >= 0) {
             MIRA(R.web, POLLIN, -1);
         }
         if (R.ftp >= 0) {
             MIRA(R.ftp, POLLIN, -2);
+        }
+        if (V.fd >= 0) {
+            MIRA(V.fd, POLLIN, -3);
         }
         for (int i = 0; i < NCON; i++) {
             Con *c = &R.con[i];
@@ -1692,7 +1865,13 @@ static void *trabajo(void *arg)
             if (!ev) {
                 continue;
             }
-            if (de[i] < 0) {
+            if (de[i] == -3) {
+                voz_oye();
+                if (ev & (POLLERR | POLLNVAL | POLLHUP)) {
+                    cierra(&V.fd); /* voz_paso lo vuelve a abrir */
+                    V.dijo = ahora();
+                }
+            } else if (de[i] < 0) {
                 if (ev & (POLLERR | POLLNVAL | POLLHUP)) {
                     reabre = true;
                 } else {
@@ -1778,6 +1957,8 @@ static void *trabajo(void *arg)
             R.sub[i].buf[k] = NULL;
         }
     }
+    voz_di(V.difusion, 0);
+    cierra(&V.fd);
     cierra(&R.web);
     cierra(&R.ftp);
     return arg;
@@ -1796,6 +1977,24 @@ bool recibir_abre(const char *dir, const char *version, const char *insignia)
     snprintf(R.insignia, sizeof(R.insignia), "%s", insignia ? insignia : "");
     mkdir(dir, 0777);
     memset(&R.info, 0, sizeof(R.info));
+    V.n = 0;
+    V.id = (uint32_t)(ahora() * 2654435761u) ^ (uint32_t)time(NULL) ^ (uint32_t)getpid() << 16;
+#ifdef __SWITCH__
+    V.id = (uint32_t)randomGet64();
+    if (!V.nombre[0] && R_SUCCEEDED(setsysInitialize())) { /* el que se le puso en sus ajustes */
+        SetSysDeviceNickName nn;
+        memset(&nn, 0, sizeof(nn));
+        if (R_SUCCEEDED(setsysGetDeviceNickname(&nn))) {
+            nn.nickname[sizeof(nn.nickname) - 1] = 0;
+            nombre_limpio(nn.nickname, V.nombre, sizeof(V.nombre));
+        }
+        setsysExit();
+    }
+#endif
+    if (!V.nombre[0]) {
+        strcpy(V.nombre, "Switch");
+    }
+    snprintf(R.info.nombre, sizeof(R.info.nombre), "%s", V.nombre);
     R.ip_visto[0] = 0;
     R.llegaron = 0;
     R.ultimo = 0;

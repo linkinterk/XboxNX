@@ -1807,9 +1807,64 @@ static void excepciones_tests(void)
         CHECK(rd(T + 0x30) == 0x5AFE0000u);
         CHECK(rd(T + 0x34) == 0x4321 && rd(T + 0x38) == 0);
         CHECK(rd(T + 0x3C) == 0);                             /* la pila, como al principio */
-        CHECK(k.excepciones == 3);
+        CHECK(rd(T + 0x94) == 1 && rd(T + 0x98) == 1);        /* un error dentro de otro: se avisa solo hasta el que lo lanzó */
+        CHECK(k.excepciones == 7);
     }
     printf("3i excepciones: lanzar, atrapar, deshacer y seguir\n");
+}
+
+/* v0.20.38: un triángulo por software en una superficie de 16 bits, con vértices
+ * ya en pantalla y rhw = 0 (v0.20.37): con el color apagado, o sin superficie de
+ * color (dirección 0), solo cambia la profundidad. */
+static uint32_t dma_cero(uint32_t h) { (void)h; return 0; }
+static void sombras_tests(void)
+{
+    static const uint32_t prog[] = {0, 0x0020001B, 0x0836106C, 0x2F100FF8, 0, 0x0420061B, 0x083613FC, 0x5011F818,
+                                    0, 0x0240081B, 0x1436186C, 0x2F20F824, 0, 0x0060201B, 0x2436106C, 0x3070F801};
+    static const float v[3][4] = {{0, 0, 100, 0}, {300, 0, 100, 0}, {0, 300, 100, 0}};
+    const uint32_t C = 0x02000000, Z = 0x02100000;
+    static uint8_t antes[0x20000];
+    sw_init(vm.ram, VM_RAM_SIZE, dma_cero);
+    for (int q = 0; q < 4; q++) { /* 0: todo; 1: color apagado; 2: en la dirección 0; 3: solo el rojo */
+        const uint32_t color = q == 2 ? 0 : C;
+        memset(vm.ram + C, 0x5A, sizeof(antes));
+        memset(vm.ram + Z, 0xFF, 0x20000);
+        memcpy(antes, vm.ram + color, sizeof(antes));
+        sw_method(0x0194, 1), sw_method(0x0198, 1);
+        sw_method(0x0200, 128u << 16), sw_method(0x0204, 128u << 16), sw_method(0x0208, 0x2113), sw_method(0x020C, 0x02000200);
+        sw_method(0x0210, color), sw_method(0x0214, Z);
+        sw_method(0x0304, 0), sw_method(0x0300, 0), sw_method(0x030C, 1), sw_method(0x0354, 0x203), sw_method(0x035C, 1), sw_method(0x0308, 0);
+        sw_method(0x0358, q == 1 ? 0 : q == 3 ? 0x00010000 : 0x01010101);
+        sw_method(0x1E94, 6), sw_method(0x1E9C, 0), sw_method(0x1EA0, 0), sw_method(0x1EA4, 0);
+        for (int i = 0; i < 16; i++) {
+            sw_method(0x0B00 + (uint32_t)(i & 31) * 4, prog[i]);
+        }
+        for (int i = 0; i < 8; i++) {
+            sw_method(0x0B80 + (uint32_t)i * 4, i < 4 ? 0x3F800000u : 0);
+        }
+        sw_method(0x1E60, 1), sw_method(0x0260, 0x14300000), sw_method(0x0AC0, 0x04200000); /* el color del vértice */
+        sw_method(0x0AA0, 0xC0), sw_method(0x1E40, 0xC0), sw_method(0x0288, 0x0C), sw_method(0x028C, 0x1C00), sw_method(0x1E70, 0);
+        sw_method(0x194C, 0xFFFFFFFF);
+        sw_method(0x17FC, 5);
+        for (int i = 0; i < 3; i++) {
+            for (int k = 0; k < 4; k++) {
+                uint32_t w;
+                memcpy(&w, &v[i][k], 4);
+                sw_method(0x1518 + (uint32_t)k * 4, w);
+            }
+        }
+        sw_method(0x17FC, 0);
+        uint16_t z, c;
+        memcpy(&z, vm.ram + Z + 0x200 * 9 + 40, 2);
+        memcpy(&c, vm.ram + color + 0x200 * 9 + 40, 2);
+        CHECK(z == 100);
+        if (q == 1 || q == 2) {
+            CHECK(!memcmp(antes, vm.ram + color, sizeof(antes)));
+        } else {
+            CHECK(c == (q ? 0xFA5A : 0xFFFF));
+        }
+    }
+    printf("5 dibujar solo la profundidad: el color no se toca\n");
 }
 
 static void hw_tests(void)
@@ -2450,6 +2505,7 @@ int main(int argc, char **argv)
     carga_tests();
     espera_pasada_tests();
     excepciones_tests();
+    sombras_tests();
     hw_tests();
     if (argc > 1) {
         io_tests(argv[1]);

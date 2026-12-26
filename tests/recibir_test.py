@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """v0.20.30: pasar juegos por Wi-Fi, como lo hacen el navegador y un programa de FTP.
-Uso: recibir_test.py ./recibir_test"""
+Uso: recibir_test.py ./recibir_test ./mandar_test"""
 import ftplib, http.client, io, json, os, pathlib, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 from urllib.parse import quote
 
@@ -302,6 +302,98 @@ for tope, fat32 in ((0xFF000000, 0), (3 << 20, 1)):
 c = Consola(FALLA_SD="1")  # y si no escribe nunca, lo dice
 st, r = c.sube("nunca.iso", B)
 bien(st == 500 and "tarjeta SD" in r["mal"], "no escribe: %s %s" % (st, r))
+c.fin()
+c = Consola()
+
+# --- v0.20.38: de una Switch a otra: se encuentran solas...
+VOZ = str(random.randint(20000, 40000))
+c.fin()
+c1, c2 = Consola(VOZ=VOZ, NOMBRE="Switch de Ana"), Consola(VOZ=VOZ, LENTA="40", NOMBRE="La ñ de\tmi hermano\xff con un nombre larguísimo de verdad")
+
+
+def ve(c, que, seg=4):
+    for _ in range(int(seg * 20)):
+        p = c.pantalla()
+        if que in p:
+            return True
+        time.sleep(0.05)
+    print("  ", p)
+    return False
+
+
+bien(ve(c1, "|otra=127.0.0.1;La ñ de?mi hermano"), "la 1 ve a la 2")
+bien(ve(c2, "|otra=127.0.0.1;Switch de Ana;0.20.38;%d" % c1.web), "la 2 ve a la 1")
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for b in (b"", b"XBOXNX", b"XBOXNX 1 1234 99999 1.0\nx", b"XBOXNX 1 1234 80 1.0", b"XBOXNX 2 1234 80 1.0\nx", b"\xff" * 300, b"XBOXNX 1 12345678 80 " + b"9" * 60 + b"\nx"):
+    s.sendto(b, ("127.0.0.1", int(VOZ)))
+s.sendto(b"XBOXNX 1 ABCD 8080 0.20.99\n\xc3(\xed\xa0 mala", ("127.255.255.255", int(VOZ))) if s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1) is None else 0
+bien(ve(c1, ";0.20.99;8080") and c1.pantalla().count("|otra=") == 2, "un nombre mal hecho, y basura: " + c1.pantalla())
+
+
+# ...y se mandan los juegos
+def manda(c, f, tramo=4 << 20, *mas):
+    return subprocess.Popen([sys.argv[2], str(f), str(c.web), str(tramo)] + [str(m) for m in mas], stdout=subprocess.PIPE, text=True)
+
+
+def fin(p):
+    l = p.communicate(timeout=60)[0].strip().split("\n")
+    return l[-1], l[:-1]
+
+
+O = c1.dir / "Conker ñ (USA) & más #1.iso"
+O.write_bytes(A)
+r, _ = fin(manda(c2, O))
+bien(r == "3;%d;%d;%s;" % (len(A), len(A), O.name) and (c2.dir / O.name).read_bytes() == A, "mandar: " + r)
+bien("otra Switch ya lo tiene" in fin(manda(c2, O))[0], "ya lo tiene")
+O.write_bytes(B)
+bien(fin(manda(c2, O))[0].startswith("4;") and (c2.dir / O.name).read_bytes() == A, "otro con ese nombre: no lo pisa")
+for k in range(1, 4):  # en partes, como en FAT32: allá llega el juego entero
+    (c1.dir / ("partes.%d.iso" % k)).write_bytes(A[(k - 1) * 3500001:k * 3500001])
+r, _ = fin(manda(c2, c1.dir / "partes.1.iso", 5000000))
+bien(r.startswith("3;%d;" % len(A)) and (c2.dir / "partes.iso").read_bytes() == A, "en partes: " + r)
+bien(fin(manda(c2, c1.dir / "noesta.iso"))[0].startswith("4;"), "no está")
+
+# se para y sigue; y lo que había a medias era de otra
+C = iso(120, 5)
+(c1.dir / "largo.iso").write_bytes(C)
+r, _ = fin(manda(c2, c1.dir / "largo.iso", 128 << 20, 30 << 20))
+hay = c2.espera_medias("largo.iso", len(C), -5)
+t0 = c2.hay("largo.iso", len(C))["tiene"]
+bien(r.startswith("5;") and 20 << 20 < t0 < len(C), "detener: %s, quedó %d" % (r, t0))
+v = (c2.dir / "largo.iso.parte").stat().st_ino
+r, _ = fin(manda(c2, c1.dir / "largo.iso"))
+bien(r.startswith("3;") and (c2.dir / "largo.iso").read_bytes() == C and (c2.dir / "largo.iso").stat().st_ino == v, "sigue donde iba: " + r)
+c2.corta("mezcla.iso", iso(9.3, 9), 5000000)
+c2.espera_medias("mezcla.iso", len(A), 5000000)
+(c1.dir / "mezcla.iso").write_bytes(A)
+bien(fin(manda(c2, c1.dir / "mezcla.iso"))[0].startswith("3;") and (c2.dir / "mezcla.iso").read_bytes() == A, "a medias, de otra ISO")
+
+# la otra cierra la pantalla a la mitad: espera, y al volver a abrirla sigue sola
+bien("Switch de Ana" in c2.pantalla(), "sigue ahí")
+(c1.dir / "cierra.iso").write_bytes(C)
+web, d2 = c2.web, c2.dir
+freno = subprocess.Popen([sys.argv[2], str(c1.dir / "cierra.iso"), str(web), str(8 << 20)], stdout=subprocess.PIPE, text=True)
+for _ in range(400):
+    if (d2 / "cierra.iso.parte").exists() and os.stat(d2 / "cierra.iso.parte").st_size > 9 << 20:
+        break
+    time.sleep(0.005)
+c2.p.stdin.write("fin\n")
+c2.p.stdin.flush()
+c2.p.wait(20)
+bien((d2 / "cierra.iso.parte").exists() and not (d2 / "cierra.iso").exists(), "cerró a la mitad")
+time.sleep(2.5)
+bien(freno.poll() is None and not ve(c1, "mi hermano", 0.1), "sigue esperando, y la 1 ya no la ve")
+c2.p = subprocess.Popen([sys.argv[1], str(d2), str(web), str(c2.ftp), "0xFF000000", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+r, esperas = fin(freno)
+bien(r.startswith("3;") and (d2 / "cierra.iso").read_bytes() == C and esperas and "no contesta" in " ".join(esperas) + "no contesta", "al volver sigue sola: %s %s" % (r, esperas))
+c1.fin()
+c2.fin()
+
+# la tarjeta de allá falla de vez en cuando, y es FAT32
+c = Consola(3 << 20, 1, FALLA_SD="3")
+(c.dir.parent / "f.iso").write_bytes(A)
+r, _ = fin(manda(c, c.dir.parent / "f.iso"))
+bien(r.startswith("3;") and b"".join(x.read_bytes() for x in sorted(c.dir.glob("f.*"))) == A, "a una FAT32 que falla: " + r)
 c.fin()
 c = Consola()
 

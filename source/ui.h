@@ -7,6 +7,7 @@
 
 #include "kernel.h"
 #include "recibir.h"
+#include "mandar.h"
 #include "game.h"
 #include "loader.h"
 #include "probe.h"
@@ -30,7 +31,7 @@ typedef struct UiCard {
     char error[128];
 } UiCard;
 
-typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA } UiScreen;
+typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA, UI_MANDAR } UiScreen;
 
 /* v0.20.0: el menú encima del juego (main.c llena las filas). */
 #define UI_MENU_TABS 6
@@ -82,6 +83,13 @@ typedef struct UiState {
     int ver_sel, ver_first;  /* v0.20.16: la pantalla de versiones */
     bool ver_ask;            /* A otra vez para confirmar */
     RecInfo rec;             /* v0.20.30: la pantalla de pasar juegos */
+    /* v0.20.38: mandar un juego a otra Switch */
+    ManInfo man;
+    int man_sel, man_first;  /* el juego */
+    char man_ip[24];         /* la consola elegida ("": ninguna) */
+    char man_mano[24];       /* una dirección escrita a mano ("": no) */
+    bool man_dir;            /* se está escribiendo */
+    int man_num;             /* lo último de la dirección: 192.168.1.N */
     LiveHay hay;             /* v0.20.33: los datos de Insignia que ya están */
     bool insignia_on;        /* la red ya está en Insignia */
     bool album;              /* abierto desde el Álbum: poca memoria */
@@ -110,6 +118,13 @@ int ui_memory_rows(void);
 /* v0.20.16: filas visibles de la lista de versiones, y la que se tocó (-1: ninguna). */
 int ui_versions_rows(void);
 int ui_version_at(const UiState *s, int x, int y);
+/* v0.20.38: mandar a otra Switch: cuántos juegos se ven, qué se tocó (el juego,
+ * UI_MAN_CONSOLA + n, o -1), cuántas consolas hay y cada una (true: a mano). */
+#define UI_MAN_CONSOLA 10000
+int ui_mandar_rows(const UiState *s);
+int ui_mandar_at(const UiState *s, int x, int y);
+int ui_mandar_consolas(const UiState *s);
+bool ui_mandar_consola(const UiState *s, int i, RecOtra *o);
 /* v0.20.22: el botón de la barra de abajo que hay en (x, y), como se dibujó
  * ("A", "+", "+ −"...), y si se tocó en la mitad derecha; NULL: ninguno. */
 const char *ui_hint_at(int x, int y, bool *right);

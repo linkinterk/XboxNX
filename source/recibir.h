@@ -7,6 +7,9 @@
  *   8080: una página para el navegador (computadora o teléfono), sin instalar nada
  *   5000: FTP, para quien ya usa un programa así
  *
+ * v0.20.38: y dice por UDP que está ahí, para que otra Switch con la misma
+ * pantalla abierta la encuentre y le mande un juego (mandar.c).
+ *
  * Solo acepta .iso y .xiso, y solo escribe en esa carpeta. Lo que va llegando
  * se llama juego.iso.parte: si se corta, al volver a enviarlo sigue donde iba.
  * En una tarjeta FAT32 (archivos de menos de 4 GB) queda en juego.1.iso,
@@ -20,6 +23,8 @@
 
 #define REC_WEB 8080
 #define REC_FTP 5000
+#define REC_VOZ 8081 /* UDP: las consolas con esta pantalla abierta se encuentran solas */
+#define REC_OTRAS 4
 #define REC_ITEMS 6
 #define REC_NOMBRE 200
 
@@ -34,8 +39,17 @@ typedef struct RecItem {
     char nota[120];
 } RecItem;
 
+/* v0.20.38: otra Switch con "Pasar juegos" abierto, en el mismo Wi-Fi */
+typedef struct RecOtra {
+    char ip[24], nombre[40], version[16];
+    int puerto;
+} RecOtra;
+
 typedef struct RecInfo {
     char ip[24];           /* "": sin red */
+    char nombre[40];       /* el de esta consola, como la ven las otras */
+    int notras;
+    RecOtra otra[REC_OTRAS];
     char error[96];
     uint64_t libre;        /* en la tarjeta */
     unsigned datos;        /* v0.20.33: cuántos datos de Insignia llegaron */
@@ -59,5 +73,9 @@ bool recibir_nombre(const char *s, char *o);
 
 /* Para las pruebas en la PC: los puertos, el tamaño de los trozos y hacer como en FAT32. */
 void recibir_prueba(int web, int ftp, uint64_t trozo, bool fat32);
+void recibir_prueba_voz(int puerto, const char *difusion, const char *nombre);
+
+/* Una línea en recibir.txt. */
+void recibir_apunta(const char *f, ...) __attribute__((format(printf, 1, 2)));
 
 #endif

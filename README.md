@@ -45,6 +45,10 @@ crea XboxNX. Las primeras partidas dan más tirones, mientras se preparan los ef
 2. En la computadora o el teléfono, en el mismo Wi-Fi, abre el navegador y escribe la dirección que sale en la consola, por ejemplo `192.168.1.7:8080`.
 3. Elige tus ISO. Al terminar, **B** en la consola, y ya están en la biblioteca.
 
+**De una Switch a otra**, sin computadora: abre esa misma pantalla en las dos (con XboxNX 0.20.38 o más nueva). En la que tiene
+el juego pulsa **A**, elige la otra consola y el juego, y **A** otra vez. Se encuentran solas; si tu Wi-Fi no deja que se vean, con **X**
+escribes la dirección que sale en la otra. Es para tus propias copias de tus discos.
+
 Si se corta, vuelve a elegir el mismo archivo y sigue donde iba (con la página abierta, sigue sola). En una tarjeta FAT32
 los juegos de más de 4 GB se guardan solos en partes. También hay **FTP** en el puerto 5000, sin usuario ni clave.
 La consola solo atiende la red con esa pantalla abierta, solo acepta `.iso` y `.xiso`, y solo escribe en `sd:/xbox`;
@@ -193,7 +197,7 @@ ISO ─► cargador ─► RAM del Xbox (64 MB) ◄─► JIT x86 → ARM64     
 | Gráficos | `nv2a_sw.c`, `gpu.c`, `gpu_vk.c`, `vk/`, `vsh*` | del push buffer a la gráfica; los vertex programs pasan a SPIR-V o GLSL |
 | Sonido | `apu/`, `sound.c` | voces, DSP y salida |
 | Red | `net.c` | tarjeta de red, enlace por Wi-Fi y enrutador a Internet |
-| Pasar juegos | `recibir.c`, `web/pasar.html` | la página y el FTP que reciben las ISO por Wi-Fi |
+| Pasar juegos | `recibir.c`, `web/pasar.html`, `mandar.c` | la página y el FTP que reciben las ISO por Wi-Fi, y mandarlas a otra Switch |
 | Pantallas | `main.c`, `ui.c`, `gfx.c` | biblioteca, menú y diagnóstico |
 
 El tiempo del juego es virtual y no pasa del ritmo de un Xbox: si una escena pesa,

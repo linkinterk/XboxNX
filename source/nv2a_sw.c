@@ -763,7 +763,7 @@ static unsigned fmt_bpp(uint32_t f)
     case 0x00: case 0x01: case 0x13: case 0x1B: case 0x19: case 0x1F: case 0x0B: return 1;
     case 0x02: case 0x03: case 0x04: case 0x05: case 0x10: case 0x11: case 0x1C: case 0x1D:
     case 0x1A: case 0x20: case 0x24: case 0x25: case 0x27: case 0x28: case 0x29:
-    case 0x16: case 0x17: return 2;
+    case 0x16: case 0x17: case 0x2C: case 0x2D: case 0x30: case 0x31: return 2;
     default: return 4;
     }
 }
@@ -996,6 +996,11 @@ static void texel(const Tex *t, uint32_t x, uint32_t y, float c[4])
         } else {
             c[0] = c[1] = c[2] = v / 255.0f, c[3] = 1;
         }
+        break;
+    case 0x2A: case 0x2B: case 0x2C: case 0x2D: case 0x2E: case 0x2F: case 0x30: case 0x31:
+        /* v0.20.38: un mapa de sombras: la gráfica compara y da 1 (con luz) o 0.
+         * Todavía no se compara: con luz. */
+        c[0] = c[1] = c[2] = c[3] = 1;
         break;
     default: /* A8R8G8B8 y los demás de 32 bits */
         c[0] = ((v >> 16) & 255) / 255.0f, c[1] = ((v >> 8) & 255) / 255.0f, c[2] = (v & 255) / 255.0f;
@@ -1337,8 +1342,16 @@ static void read_px(const Target *t, const uint8_t *p, float d[4])
     }
 }
 
+/* v0.20.38: el juego dibuja solo profundidad (el mapa de sombras de Mortal
+ * Kombat: Shaolin Monks: 256x256 de 16 bits y el color apagado). La superficie
+ * de color queda en la dirección 0, y ahí hay otra cosa (la memoria del USB). */
+static bool color_apagado(void) { return !(S.cmask & 0x01010101u) || S.dma_color + S.color_off == 0; }
+
 static void write_px(const Target *t, uint8_t *p, const float c[4])
 {
+    if (color_apagado()) {
+        return;
+    }
     if (t->bpp == 4) {
         uint32_t v = (uint32_t)(clamp01(c[3]) * 255 + 0.5f) << 24 | (uint32_t)(clamp01(c[0]) * 255 + 0.5f) << 16 |
                      (uint32_t)(clamp01(c[1]) * 255 + 0.5f) << 8 | (uint32_t)(clamp01(c[2]) * 255 + 0.5f);
@@ -1357,9 +1370,20 @@ static void write_px(const Target *t, uint8_t *p, const float c[4])
             v = (uint16_t)(0x8000 | (uint32_t)(clamp01(c[0]) * 31 + 0.5f) << 10 |
                            (uint32_t)(clamp01(c[1]) * 31 + 0.5f) << 5 | (uint32_t)(clamp01(c[2]) * 31 + 0.5f));
         }
+        /* v0.20.38: los canales apagados se quedan como están (antes se
+         * escribían todos: ver color_apagado) */
+        const bool r5 = t->fmt == 3;
+        uint16_t m = (uint16_t)((S.cmask & 0x01000000u && !r5 ? 0x8000u : 0) | (S.cmask & 0x00010000u ? (r5 ? 0xF800u : 0x7C00u) : 0) |
+                                (S.cmask & 0x00000100u ? (r5 ? 0x07E0u : 0x03E0u) : 0) | (S.cmask & 0x00000001u ? 0x001Fu : 0));
+        uint16_t old;
+        memcpy(&old, p, 2);
+        v = (uint16_t)((old & ~m) | (v & m));
         memcpy(p, &v, 2);
     }
 }
+
+static unsigned g_sombras; /* fuera de S: las capturas guardan S entero */
+unsigned sw_sombras(void) { return g_sombras; }
 
 static Tex g_tex[4];
 static bool g_tex_on[4];
@@ -1522,6 +1546,9 @@ static void shade(const Target *t, int x, int y, const float l[3], const OutVert
             return;
         }
     }
+    if (color_apagado() && !S.atest && !g_akill) { /* solo la profundidad: no hace falta el color */
+        goto listo;
+    }
     float R[16][4];
     memset(R, 0, sizeof(R));
     for (int i = 0; i < 4; i++) {
@@ -1610,6 +1637,7 @@ static void shade(const Target *t, int x, int y, const float l[3], const OutVert
     } else {
         write_px(t, cp, c);
     }
+listo:
     if (zp && S.dmask) {
         if (t->zfmt == 1) {
             uint16_t z16 = (uint16_t)zv;
@@ -2999,6 +3027,12 @@ static void draw_(void)
     }
     if (g_mat_on) {
         material();
+    }
+    /* v0.20.38: un mapa de sombras. La GPU todavía no los hace y nadie lee el de
+     * la RAM (texel da "sin sombra"): por la CPU solo quitaba tiempo. */
+    if (gpu_enabled() && t.bpp == 2 && !t.swz && color_apagado() && !g_zpass_on) {
+        g_sombras++;
+        return;
     }
     if (!ff && gpu_enabled() && gpu_try_vs(&t)) {
         return; /* los vértices los transformó el GPU */

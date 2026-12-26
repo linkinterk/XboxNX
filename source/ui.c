@@ -1242,7 +1242,8 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 p_fr = hw_stats()->flips, p_tc = gs->tex_checks, p_tb = gs->tex_check_bytes;
                 fprintf(f, "Texturas revisadas por cuadro: %.0f, %.1f MB\n", (double)tc / (fr ? fr : 1), tb / 1048576.0 / (fr ? fr : 1));
             }
-            fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU\n", ru, rk);
+            fprintf(f, "Vértices repetidos en el cuadro: %u dibujos ya los tenían armados, %u ya en la GPU · dibujos de mapas de sombras (todavía no se hacen): %u\n",
+                    ru, rk, sw_sombras());
             { /* v0.20.29 */
                 static SoundStats p;
                 SoundStats q;
@@ -2270,7 +2271,14 @@ static void draw_recibir(const UiState *s)
         gfx_text(x + 28, y + 352, 18, C_ON_VAR, "¿Usas un programa de FTP? Conéctalo a:");
         snprintf(t, sizeof(t), "%s   puerto %d   (sin usuario ni clave)", r->ip, REC_FTP);
         gfx_text_fit(x + 28, y + 382, 20, w - 56, C_ON, t);
-        gfx_text_fit(x + 28, y + 440, 17, w - 56, C_ON_VAR, "Se guardan en sd:/xbox. Mientras, la consola no se duerme.");
+        gfx_rect(x + 28, y + 428, w - 56, 1, C_OUTLINE);
+        if (r->notras) { /* v0.20.38 */
+            snprintf(t, sizeof(t), r->notras == 1 ? "Se ve otra Switch: %s" : "Se ven otras Switch: %s y %d más", r->otra[0].nombre, r->notras - 1);
+        } else {
+            snprintf(t, sizeof(t), "¿De una Switch a otra? Abre esta pantalla en las dos");
+        }
+        gfx_text_fit(x + 28, y + 448, 18, w - 56, r->notras ? C_GREEN : C_ON_VAR, t);
+        gfx_text_fit(x + 28, y + 476, 18, w - 56, C_ON, r->notras ? "Pulsa A para mandarle un juego." : "y pulsa A en la que tiene el juego.");
     }
 
     x = 620, w = UI_W - 40 - x;
@@ -2317,8 +2325,170 @@ static void draw_recibir(const UiState *s)
         }
         gfx_text_fit(x + 24, iy + 46, 17, w - 48, col, t);
     }
-    Hint k[] = {{"B", "Volver"}, {"+", "Salir"}};
-    bottom_bar(k, 2);
+    Hint k[] = {{"A", "Enviar a otra Switch"}, {"B", "Volver"}, {"+", "Salir"}};
+    int skip = s->ncards && r->ip[0] ? 0 : 1;
+    bottom_bar(k + skip, 3 - skip);
+}
+
+/* ---- v0.20.38: mandar un juego a otra Switch ---- */
+
+#define MAN_Y 104
+#define MAN_H (BOTBAR_Y - 20 - MAN_Y)
+#define MAN_X 40  /* las consolas */
+#define MAN_W 470
+#define MAN_CY (MAN_Y + 66)
+#define MAN_CH 74
+#define MAN_X2 530 /* los juegos */
+#define MAN_W2 (UI_W - 40 - MAN_X2)
+#define MAN_JY (MAN_Y + 14)
+#define MAN_JH 56
+#define MAN_AVANCE 124
+
+int ui_mandar_rows(const UiState *s) { return (MAN_H - 20 - (s->man.estado ? MAN_AVANCE : 0)) / MAN_JH; }
+
+bool ui_mandar_consola(const UiState *s, int i, RecOtra *o)
+{
+    if (i < s->rec.notras) {
+        *o = s->rec.otra[i];
+        return false;
+    }
+    memset(o, 0, sizeof(*o));
+    snprintf(o->ip, sizeof(o->ip), "%s", s->man_mano);
+    snprintf(o->nombre, sizeof(o->nombre), "Dirección escrita a mano");
+    o->puerto = REC_WEB;
+    return true;
+}
+
+int ui_mandar_consolas(const UiState *s)
+{
+    for (int i = 0; i < s->rec.notras; i++) { /* la escrita a mano ya se ve sola */
+        if (!strcmp(s->rec.otra[i].ip, s->man_mano)) {
+            return s->rec.notras;
+        }
+    }
+    return s->rec.notras + (s->man_mano[0] ? 1 : 0);
+}
+
+int ui_mandar_at(const UiState *s, int x, int y)
+{
+    if (s->man_dir) {
+        return -1;
+    }
+    if (x >= MAN_X && x < MAN_X + MAN_W && y >= MAN_CY) {
+        int i = (y - MAN_CY) / MAN_CH;
+        return i < ui_mandar_consolas(s) ? UI_MAN_CONSOLA + i : -1;
+    }
+    if (x >= MAN_X2 && x < UI_W - 40 && y >= MAN_JY) {
+        int i = (y - MAN_JY) / MAN_JH;
+        return i < ui_mandar_rows(s) && s->man_first + i < s->ncards ? s->man_first + i : -1;
+    }
+    return -1;
+}
+
+static void draw_mandar(const UiState *s)
+{
+    const RecInfo *r = &s->rec;
+    const ManInfo *m = &s->man;
+    const bool yendo = m->estado == MAN_YENDO || m->estado == MAN_ESPERA;
+    char t[256], a[32], b[32];
+    top_bar(s, "Enviar un juego a otra Switch, por el mismo Wi-Fi");
+
+    int x = MAN_X, w = MAN_W, y = MAN_Y, h = MAN_H, n = ui_mandar_consolas(s);
+    gfx_rrect(x, y, w, h, 20, C_SURF);
+    if (!r->ip[0]) {
+        gfx_text(x + 28, y + 30, 26, C_WARN, "Sin Wi-Fi");
+        gfx_text_fit(x + 28, y + 76, 19, w - 56, C_ON_VAR, "Conecta la consola en sus ajustes de Internet.");
+    } else if (s->man_dir) {
+        const char *p = strrchr(r->ip, '.');
+        gfx_text(x + 28, y + 24, 22, C_ON, "Dirección de la otra Switch");
+        gfx_text_fit(x + 28, y + 62, 17, w - 56, C_ON_VAR, "Sale en su pantalla \"Pasar juegos por Wi-Fi\".");
+        gfx_rrect(x + 28, y + 104, w - 56, 104, 18, C_GREEN_BG);
+        snprintf(t, sizeof(t), "%.*s%d", p ? (int)(p - r->ip) + 1 : 0, r->ip, s->man_num);
+        gfx_text_center(x + 28, w - 56, y + 132, 42, C_GREEN, t);
+        gfx_text_fit(x + 28, y + 232, 19, w - 56, C_ON, "Arriba y abajo: de uno en uno");
+        gfx_text_fit(x + 28, y + 262, 19, w - 56, C_ON, "Izquierda y derecha: de diez en diez");
+        gfx_text_fit(x + 28, y + 304, 17, w - 56, C_ON_VAR, "Lo demás es igual: están en la misma red.");
+    } else {
+        gfx_text(x + 28, y + 24, 22, C_ON, n ? "¿A cuál Switch?" : "Buscando la otra Switch...");
+        for (int i = 0; i < n; i++) {
+            RecOtra o;
+            bool mano = ui_mandar_consola(s, i, &o), esta = !strcmp(o.ip, s->man_ip);
+            int cy = MAN_CY + i * MAN_CH;
+            gfx_rrect(x + 16, cy, w - 32, MAN_CH - 8, 14, esta ? C_GREEN_BG : C_SURF_TOP);
+            gfx_circle(x + 46, cy + 33, 11, esta ? C_GREEN : C_OUTLINE);
+            gfx_circle(x + 46, cy + 33, 8, esta ? C_GREEN : C_SURF_TOP);
+            gfx_text_fit(x + 72, cy + 9, 21, w - 110, C_ON, o.nombre);
+            snprintf(t, sizeof(t), mano ? "%s" : "%s  ·  XboxNX %s", o.ip, o.version);
+            gfx_text_fit(x + 72, cy + 38, 16, w - 110, C_ON_VAR, t);
+        }
+        if (!n) {
+            static const char *const l[] = {"En la otra abre XboxNX y entra a:", "+ y −  >  General  >  Pasar juegos por Wi-Fi",
+                                            "En cuanto la abra, aparece aquí sola."};
+            for (int i = 0; i < 3; i++) {
+                gfx_text_fit(x + 28, y + 76 + i * 34, 19, w - 56, i == 1 ? C_GREEN : C_ON_VAR, l[i]);
+            }
+        }
+        gfx_text_fit(x + 28, y + h - 92, 17, w - 56, C_ON_VAR, "¿No sale? Con X escribes su dirección. Hay Wi-Fi");
+        gfx_text_fit(x + 28, y + h - 68, 17, w - 56, C_ON_VAR, "de invitados que no dejan que se vean entre sí.");
+        snprintf(t, sizeof(t), "Ésta: %s  ·  %s", r->nombre, r->ip);
+        gfx_text_fit(x + 28, y + h - 36, 17, w - 56, C_ON_VAR, t);
+    }
+
+    x = MAN_X2, w = MAN_W2;
+    gfx_rrect(x, y, w, h, 20, C_SURF);
+    int filas = ui_mandar_rows(s);
+    for (int i = 0; i < filas && s->man_first + i < s->ncards; i++) {
+        int k = s->man_first + i, iy = MAN_JY + i * MAN_JH;
+        const UiCard *c = &s->cards[k];
+        if (k == s->man_sel) {
+            gfx_rrect(x + 12, iy, w - 24, MAN_JH - 4, 12, C_SURF_TOP);
+            gfx_rrect_outline(x + 12, iy, w - 24, MAN_JH - 4, 12, 3, C_GREEN);
+        }
+        fmt_size(c->size, a, sizeof(a));
+        gfx_text(x + w - 30 - gfx_text_width(17, a), iy + 17, 17, C_ON_VAR, a);
+        gfx_text_fit(x + 30, iy + 7, 20, w - 180, C_ON, c->title[0] ? c->title : c->file);
+        gfx_text_fit(x + 30, iy + 32, 14, w - 180, C_ON_VAR, c->file);
+    }
+    if (m->estado) {
+        int py = y + h - MAN_AVANCE;
+        uint32_t col = m->estado == MAN_MAL ? C_ERROR : m->estado == MAN_LISTO ? (m->nota[0] ? C_WARN : C_GREEN) : m->estado == MAN_YENDO ? C_ON_VAR : C_WARN;
+        unsigned pm = m->estado == MAN_LISTO ? 1000 : m->total ? (unsigned)(m->hecho * 1000 / m->total) : 0;
+        pm = pm > 1000 ? 1000 : pm;
+        gfx_rect(x + 24, py, w - 48, 1, C_OUTLINE);
+        snprintf(t, sizeof(t), "%u%%", pm / 10);
+        gfx_text(x + w - 24 - gfx_text_width(20, t), py + 16, 20, C_ON, t);
+        gfx_text_fit(x + 24, py + 16, 20, w - 130, C_ON, m->nombre);
+        gfx_rrect(x + 24, py + 52, w - 48, 8, 4, C_SURF_TOP);
+        int bw = (int)((unsigned)(w - 48) * pm / 1000);
+        if (bw > 8) {
+            gfx_rrect(x + 24, py + 52, bw, 8, 4, C_GREEN);
+        }
+        if (m->nota[0]) {
+            snprintf(t, sizeof(t), "%s", m->nota);
+        } else if (m->estado == MAN_LISTO) {
+            snprintf(t, sizeof(t), "Listo: ya está en la otra Switch");
+        } else {
+            fmt_size(m->hecho, a, sizeof(a));
+            fmt_size(m->total, b, sizeof(b));
+            int q = snprintf(t, sizeof(t), "%s de %s  ·  %.1f MB/s", a, b, m->mbs);
+            unsigned s1 = m->mbs > 0.05 ? (unsigned)((double)(m->total - m->hecho) / 1e6 / m->mbs) : 0;
+            if (s1) {
+                snprintf(t + q, sizeof(t) - (size_t)q, s1 >= 60 ? "  ·  faltan %u min" : "  ·  faltan %u s", s1 >= 60 ? (s1 + 59) / 60 : s1);
+            }
+        }
+        gfx_text_fit(x + 24, py + 76, 18, w - 48, col, t);
+    }
+    if (s->man_dir) {
+        Hint k[] = {{"A", "Usar esta"}, {"B", "Cancelar"}};
+        bottom_bar(k, 2);
+    } else if (yendo) {
+        Hint k[] = {{"B", "Detener"}, {"+", "Salir"}};
+        bottom_bar(k, 2);
+    } else {
+        Hint k[] = {{"A", "Enviar"}, {"X", "Escribir dirección"}, {"B", "Volver"}, {"+", "Salir"}};
+        int skip = n && s->ncards ? 0 : 1;
+        bottom_bar(k + skip, 4 - skip);
+    }
 }
 
 /* ---- v0.20.33: preparar Insignia ---- */
@@ -2502,6 +2672,7 @@ void ui_draw(const UiState *s)
     case UI_VERSIONS: draw_versions(s); break;
     case UI_RECIBIR: draw_recibir(s); break;
     case UI_INSIGNIA: draw_insignia(s); break;
+    case UI_MANDAR: draw_mandar(s); break;
     }
     if (s->menu && !(s->screen == UI_RUN && s->run_screen)) {
         draw_menu(s); /* v0.20.22: el mismo menú, de configuración (en el juego lo dibuja draw_run) */

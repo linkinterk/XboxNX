@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.38
+
+- **Pasar un juego de una Switch a otra**, por el mismo Wi-Fi y sin computadora. Las dos abren menú (+ y −) → General → "Pasar juegos por Wi-Fi"; se encuentran solas y se ven con su nombre. En la que tiene el juego: **A**, elegir la consola y el juego, y **A**. Si se corta, sigue sola donde iba. Si el Wi-Fi no deja que se vean, con **X** se escribe la dirección que sale en la otra. Los juegos en partes (`juego.1.iso`, `juego.2.iso`) llegan como uno solo.
+- **Unreal Championship 2: se quedaba cargando para siempre.** La 0.20.37 ya hacía las excepciones del juego, pero no ponía en la cadena el registro que el sistema pone mientras pregunta quién atrapa el error. La biblioteca de C++ de Microsoft cuenta con él: sin ese registro, la cadena quedaba apuntando a sí misma y el segundo error daba vueltas sin fin. Ahora es como en Windows, también con un error dentro de otro. Probado con el código de excepciones del propio juego.
+- **Mortal Kombat: Shaolin Monks: se cerraba al entrar al nivel.** El juego dibuja las sombras en una superficie de solo profundidad, con el color apagado y sin superficie de color (dirección 0). Esos dibujos de 16 bits los hacía la CPU, y escribían el color de todos modos: encima de la memoria del USB del juego. Ahora el color apagado se respeta, y en la dirección 0 no se dibuja ni se borra nada. Esas sombras todavía no se ven; dejar de hacerlas por la CPU también quita tirones.
+
 ## 0.20.37
 
 - **Mortal Kombat: Shaolin Monks: ya salen los menús y la selección de personaje.** El juego dibuja esas pantallas con vértices que traen un 0 donde va el inverso de la profundidad. La gráfica del Xbox los pinta igual; XboxNX los descartaba, y quedaba negro. Vale para cualquier juego que haga lo mismo. Solo cambian los programas de vértices que tienen ese caso, así que los efectos ya guardados de los demás juegos siguen sirviendo.

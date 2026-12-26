@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.37"
+#define APP_VER   "0.20.38"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -1175,11 +1175,109 @@ static void pasar_juegos(void)
 
 static void pasar_juegos_fin(void)
 {
+    mandar_para();
     int n = recibir_cierra();
     appletSetAutoSleepDisabled(false);
     g_ui.screen = UI_LIBRARY;
     if (n) {
         scan_games();
+    }
+}
+
+/* v0.20.38: a otra Switch que tiene abierta "Pasar juegos". La consola elegida
+ * sigue siendo la misma aunque aparezcan otras; si se va, la primera que haya. */
+static void mandar_mira(void)
+{
+    recibir_info(&g_ui.rec);
+    mandar_info(&g_ui.man);
+    int n = ui_mandar_consolas(&g_ui);
+    RecOtra o;
+    for (int i = 0; i < n; i++) {
+        ui_mandar_consola(&g_ui, i, &o);
+        if (!strcmp(o.ip, g_ui.man_ip)) {
+            return;
+        }
+    }
+    g_ui.man_ip[0] = 0;
+    if (n) {
+        ui_mandar_consola(&g_ui, 0, &o);
+        snprintf(g_ui.man_ip, sizeof(g_ui.man_ip), "%s", o.ip);
+    }
+}
+
+static void mandar_paso(u64 k, int tx, int ty, bool *dirty)
+{
+    static u64 visto;
+    const bool yendo = mandar_yendo();
+    const int hit = tx >= 0 ? ui_mandar_at(&g_ui, tx, ty) : -1;
+    bool ok = (k & HidNpadButton_A) != 0;
+    if (k || tx >= 0) {
+        *dirty = true;
+    }
+    if (g_ui.man_dir) {
+        int d = (k & HidNpadButton_AnyUp ? 1 : 0) - (k & HidNpadButton_AnyDown ? 1 : 0) + (k & HidNpadButton_AnyRight ? 10 : 0) -
+                (k & HidNpadButton_AnyLeft ? 10 : 0);
+        g_ui.man_num = (g_ui.man_num - 1 + d + 254) % 254 + 1;
+        if (ok) {
+            const char *p = strrchr(g_ui.rec.ip, '.');
+            if (p) {
+                snprintf(g_ui.man_mano, sizeof(g_ui.man_mano), "%.*s%d", (int)(p - g_ui.rec.ip) + 1, g_ui.rec.ip, g_ui.man_num);
+                snprintf(g_ui.man_ip, sizeof(g_ui.man_ip), "%s", g_ui.man_mano);
+            }
+        }
+        g_ui.man_dir = !ok && !(k & HidNpadButton_B);
+    } else if (yendo) {
+        if (k & HidNpadButton_B) {
+            mandar_para();
+        }
+    } else {
+        int n = g_ui.ncards, c = ui_mandar_consolas(&g_ui), rows;
+        if (hit >= UI_MAN_CONSOLA || (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight))) {
+            RecOtra o;
+            int cual = hit - UI_MAN_CONSOLA;
+            for (int i = 0; hit < UI_MAN_CONSOLA && i < c; i++) {
+                ui_mandar_consola(&g_ui, i, &o);
+                if (!strcmp(o.ip, g_ui.man_ip)) {
+                    cual = (i + (k & HidNpadButton_AnyRight ? 1 : c - 1)) % c;
+                }
+            }
+            if (cual >= 0 && cual < c) {
+                ui_mandar_consola(&g_ui, cual, &o);
+                snprintf(g_ui.man_ip, sizeof(g_ui.man_ip), "%s", o.ip);
+            }
+        } else if (hit >= 0) {
+            ok = hit == g_ui.man_sel; /* el primer toque elige */
+            g_ui.man_sel = hit;
+        }
+        g_ui.man_sel += (k & HidNpadButton_AnyDown) && g_ui.man_sel + 1 < n ? 1 : (k & HidNpadButton_AnyUp) && g_ui.man_sel > 0 ? -1 : 0;
+        if (k & HidNpadButton_B) {
+            mandar_para();
+            memset(&g_ui.man, 0, sizeof(g_ui.man));
+            g_ui.screen = UI_RECIBIR;
+            return;
+        }
+        if (k & HidNpadButton_X) {
+            const char *p = strrchr(g_ui.rec.ip, '.');
+            g_ui.man_dir = p != NULL;
+            g_ui.man_num = p && !g_ui.man_num ? atoi(p + 1) : g_ui.man_num;
+        } else if (ok && g_ui.man_sel < n && g_ui.man_ip[0]) {
+            char ruta[512];
+            int puerto = REC_WEB;
+            for (int i = 0; i < g_ui.rec.notras; i++) {
+                puerto = strcmp(g_ui.rec.otra[i].ip, g_ui.man_ip) ? puerto : g_ui.rec.otra[i].puerto;
+            }
+            snprintf(ruta, sizeof(ruta), GAMES_DIR "/%s", g_cards[g_ui.man_sel].file);
+            mandar_abre(ruta, g_ui.man_ip, puerto);
+        }
+        mandar_info(&g_ui.man);
+        rows = ui_mandar_rows(&g_ui);
+        g_ui.man_first = g_ui.man_sel < g_ui.man_first ? g_ui.man_sel : g_ui.man_sel >= g_ui.man_first + rows ? g_ui.man_sel - rows + 1 : g_ui.man_first;
+    }
+    u64 ya = armGetSystemTick();
+    if (*dirty || armTicksToNs(ya - visto) > 500000000ull) {
+        visto = ya;
+        mandar_mira();
+        *dirty = true;
     }
 }
 
@@ -1798,7 +1896,7 @@ int main(int argc, char **argv)
                     k |= hint_button(b, right);
                     tx = ty = -1; /* ya se usó */
                 }
-                if ((k & pm) == pm && (g_ui.screen == UI_RECIBIR || g_ui.screen == UI_INSIGNIA)) {
+                if ((k & pm) == pm && (g_ui.screen == UI_RECIBIR || g_ui.screen == UI_INSIGNIA || g_ui.screen == UI_MANDAR)) {
                     k = 0; /* v0.20.30: mientras se pasan juegos, no */
                 } else if ((k & pm) == pm) {
                     g_ui.menu = true;
@@ -2144,6 +2242,13 @@ int main(int argc, char **argv)
             if (k & HidNpadButton_B) {
                 pasar_juegos_fin();
                 dirty = true;
+            } else if ((k & HidNpadButton_A) && g_ui.ncards && g_ui.rec.ip[0]) { /* v0.20.38 */
+                g_ui.screen = UI_MANDAR;
+                g_ui.man_dir = false;
+                g_ui.man_sel = g_ui.sel < g_ui.ncards ? g_ui.sel : 0;
+                g_ui.man_first = 0;
+                mandar_paso(0, -1, -1, &dirty);
+                dirty = true;
             } else if (armTicksToNs(ya - visto) > 500000000ull) {
                 visto = ya;
                 recibir_info(&g_ui.rec);
@@ -2151,6 +2256,9 @@ int main(int argc, char **argv)
             }
             break;
         }
+        case UI_MANDAR:
+            mandar_paso(k, tx, ty, &dirty);
+            break;
         case UI_INSIGNIA: { /* v0.20.33 */
             static u64 visto;
             static unsigned datos;
@@ -2218,6 +2326,7 @@ int main(int argc, char **argv)
     crash_step("terminar el hilo del push buffer");
     hw_pfifo_exit(); /* v0.18.81: que no toque la RAM del Xbox ni la GPU, y que termine (si no: error al salir) */
     crash_step("dejar de recibir juegos");
+    mandar_para();
     recibir_cierra(); /* v0.20.30: lo que iba llegando queda a medias, para seguir otro día */
     crash_step("parar el actualizador");
     env_exit();
