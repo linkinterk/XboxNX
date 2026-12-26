@@ -1,5 +1,6 @@
 #include "vkr.h"
 #include "log_vkr.h"
+#include "vk_log.h"                      /* XboxNX: vk_say */
 
 #include "vkr_thread.h"
 #include <stdio.h>
@@ -119,7 +120,7 @@ static int split_on(void)
     if (s_split < 0) {
         const char *e = getenv("RECOMP_VK_SPLIT");
         s_split = !(e && *e == '0');
-        fprintf(stderr, "[VKR] the copy to the screen: %s (RECOMP_VK_SPLIT)\n",
+        vk_say("[VKR] the copy to the screen: %s (RECOMP_VK_SPLIT)\n",
                 s_split ? "a submit of its own" : "in the frame's submit");
     }
     return s_split;
@@ -127,7 +128,7 @@ static int split_on(void)
 static void pace_report(void)
 {
     double n = s_pc_flips ? s_pc_flips : 1, now = vkr_now_ms();
-    fprintf(stderr, "[PACE] %u flips in %.0f ms: slot %.2f (max %.1f, waited %u) acquire %.2f (max %.1f)"
+    vk_say("[PACE] %u flips in %.0f ms: slot %.2f (max %.1f, waited %u) acquire %.2f (max %.1f)"
             " submit %.2f present %.2f (max %.1f) copy-wait %.2f (max %.1f) | fence %.2f (max %.1f) in-wait %.2f"
             " release %.2f (max %.1f)\n",
             s_pc_flips, now - s_pc_t0, s_pc_slot / n, s_pc_slot_max, s_pc_nslot, s_pc_acq / n, s_pc_acq_max,
@@ -344,6 +345,7 @@ struct VkrContext {
 
     VkrTex *white;                  /* 1x1 fallback for unbound stages */
     VkrTex *white_cube;             /* h2nx: the same for the cube bindings (texc) */
+    VkrTex *white_vol;              /* XboxNX: and for the volume shader's (texv) */
     VkrTex **texs;                  /* every texture, for lookup and teardown */
     uint32_t ntexs, captexs;
     uint64_t tex_bytes;
@@ -421,6 +423,7 @@ struct VkrContext {
         VkImageView view;
     } zeta[8];
     int nzeta, zeta_cur;
+    VkDebugUtilsMessengerEXT dbg;       /* XboxNX: see dbg_start */
     VkImage main_own_depth;
     VkImageView main_own_depth_view;
     /* h2nx: a copy of the main target for draws that sample the frame being
@@ -745,22 +748,34 @@ static int pcache_write(const char *path, const void *data, size_t n)
 /* XboxNX: every VkDeviceMemory still held, so that vkr_destroy gives all of it
  * back (the offscreen targets and a few buffers live as long as the context). */
 static pthread_mutex_t s_mem_lock = PTHREAD_MUTEX_INITIALIZER;
-static VkDeviceMemory *s_mem;
+static struct { VkDeviceMemory m; VkDeviceSize size; } *s_mem;
 static size_t s_mem_n, s_mem_cap;
+static VkDeviceSize s_mem_bytes, s_mem_peak;
+static unsigned s_mem_fails;
 static VkResult mem_alloc(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *cb, VkDeviceMemory *m)
 {
     VkResult r = vkAllocateMemory(d, ai, cb, m);
-    if (r != VK_SUCCESS)
+    if (r != VK_SUCCESS) {
+        if (s_mem_fails++ < 8 || s_mem_fails % 1000 == 0)
+            vk_say_error("[VKR] no GPU memory: %u KB asked (%d); %u MB in %u pieces held, %u MB at most\n",
+                         (unsigned)(ai->allocationSize >> 10), (int)r, (unsigned)(s_mem_bytes >> 20), (unsigned)s_mem_n,
+                         (unsigned)(s_mem_peak >> 20));
         return r;
+    }
     pthread_mutex_lock(&s_mem_lock);
     if (s_mem_n == s_mem_cap) {
         size_t nc = s_mem_cap ? s_mem_cap * 2 : 256;
-        VkDeviceMemory *p = (VkDeviceMemory *)realloc(s_mem, nc * sizeof *p);
+        void *p = realloc(s_mem, nc * sizeof *s_mem);
         if (p)
             s_mem = p, s_mem_cap = nc;
     }
-    if (s_mem_n < s_mem_cap)
-        s_mem[s_mem_n++] = *m;
+    if (s_mem_n < s_mem_cap) {
+        s_mem[s_mem_n].m = *m;
+        s_mem[s_mem_n++].size = ai->allocationSize;
+        s_mem_bytes += ai->allocationSize;
+        if (s_mem_bytes > s_mem_peak)
+            s_mem_peak = s_mem_bytes;
+    }
     pthread_mutex_unlock(&s_mem_lock);
     return r;
 }
@@ -770,7 +785,8 @@ static void mem_free(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *
         return;
     pthread_mutex_lock(&s_mem_lock);
     for (size_t i = s_mem_n; i-- > 0;)
-        if (s_mem[i] == m) {
+        if (s_mem[i].m == m) {
+            s_mem_bytes -= s_mem[i].size;
             s_mem[i] = s_mem[--s_mem_n];
             break;
         }
@@ -780,10 +796,11 @@ static void mem_free(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *
 static void mem_free_rest(VkDevice d)
 {
     for (size_t i = 0; i < s_mem_n; i++)
-        vkFreeMemory(d, s_mem[i], NULL);
+        vkFreeMemory(d, s_mem[i].m, NULL);
     free(s_mem);
     s_mem = NULL;
     s_mem_n = s_mem_cap = 0;
+    s_mem_bytes = 0;
 }
 #define vkAllocateMemory mem_alloc
 #define vkFreeMemory mem_free
@@ -945,9 +962,9 @@ static void mf_load(void)
         pthread_mutex_unlock(&s_mf_lock);
         s_mf_fresh = 0;
     } else
-        fprintf(stderr, "[VKR] pipeline list %s: another format, started again\n", path);
+        vk_say("[VKR] pipeline list %s: another format, started again\n", path);
     fclose(f);
-    fprintf(stderr, "[VKR] pipeline list: %u pipelines\n", s_mf_loaded);
+    vk_say("[VKR] pipeline list: %u pipelines\n", s_mf_loaded);
 }
 
 /* h2nx: the list shipped with the build (pipe_list_gen.h,
@@ -963,7 +980,7 @@ static void mf_ship(void)
     s_mf_warm = s_mf_n;
     pthread_mutex_unlock(&s_mf_lock);
     if (s_mf_warm > s_mf_loaded)
-        fprintf(stderr, "[VKR] pipeline list: %u more from this build\n", s_mf_warm - s_mf_loaded);
+        vk_say("[VKR] pipeline list: %u more from this build\n", s_mf_warm - s_mf_loaded);
 }
 
 /* The records not yet on the card, appended (s_pcache_lock held). */
@@ -1035,7 +1052,7 @@ static void pcache_load(VkrContext *c)
     if (stale) {
         /* every entry is dead: the files go, or a chunk written this run (which
          * writes the new .id) would bring the old cache back next time */
-        fprintf(stderr, "[VKR] pipeline cache %s: written for other shaders, removed"
+        vk_say("[VKR] pipeline cache %s: written for other shaders, removed"
                 " (every pipeline is compiled again this run)\n", s_pcache_path);
         remove(s_pcache_path);
         for (i = 0; i < PCACHE_DMAX; i++) {
@@ -1083,7 +1100,7 @@ static void pcache_load(VkrContext *c)
     if (c->pcache && s_pcache_path[0] && !pcache_new_chunk(c))
         c->pcache_compact = 1;          /* no index free: new pipelines go to the cache, written whole */
     c->warm_cold = c->pcache && s_pcache_path[0] && n <= 0 && dbytes <= 0;
-    fprintf(stderr, "[VKR] pipeline cache %s: %ld bytes loaded, %d chunk files merged (%ld bytes)%s%s\n",
+    vk_say("[VKR] pipeline cache %s: %ld bytes loaded, %d chunk files merged (%ld bytes)%s%s\n",
             s_pcache_path[0] ? s_pcache_path : "(off)", n, nd, dbytes,
             c->pcache ? "" : " -- no cache", c->pcache_compact ? ", to be written whole" : "");
     c->pcache_saved_ms = vkr_now_ms();  /* the first write 30 s on at the earliest */
@@ -1141,7 +1158,7 @@ static void pcache_save(VkrContext *c, int force)
             if (c->pdelta_cur < 0)
                 pcache_new_chunk(c);
         }
-        fprintf(stderr, "[VKR] pipeline cache %s whole: %lu bytes in %.0f ms\n", ok ? "written" : "NOT written",
+        vk_say("[VKR] pipeline cache %s whole: %lu bytes in %.0f ms\n", ok ? "written" : "NOT written",
                 (unsigned long)n, vkr_now_ms() - t0);
     }
     for (i = 0; i < PCACHE_DMAX; i++) {
@@ -1164,7 +1181,7 @@ static void pcache_save(VkrContext *c, int force)
             k->saved = made;
             pcache_write_id();
         }
-        fprintf(stderr, "[VKR] pipeline cache: %u new pipelines %s in chunk %02d, %lu bytes in %.0f ms\n",
+        vk_say("[VKR] pipeline cache: %u new pipelines %s in chunk %02d, %lu bytes in %.0f ms\n",
                 made, ok ? "saved" : "NOT saved", i, (unsigned long)n, vkr_now_ms() - t1);
         if (ok && i == c->pdelta_cur && n >= pcache_chunk_bytes())
             pcache_new_chunk(c);        /* this one is on the card: the next pipelines start another */
@@ -1295,8 +1312,19 @@ static void wait_all_free(VkrContext *c)
 /* A Vulkan call that failed: ERROR, CRITICAL when the device is lost (the
  * driver reset or crashed; nothing renders after it). Once per call site
  * and result. */
+/* XboxNX v0.20.18: s_dev_lost, that the next flip asks for (vkr_lost); and not
+ * the same call every draw. */
+static volatile int s_dev_lost;
 static void vk_failed(const char *call, VkResult r, const char *file, int line)
 {
+    static unsigned seen[128];
+    unsigned k = ((unsigned)line * 31u + (unsigned)-(int)r) & 127, n = __atomic_fetch_add(&seen[k], 1, __ATOMIC_RELAXED);
+    if (r == VK_ERROR_DEVICE_LOST)
+        s_dev_lost = 1;
+    if (n >= 4 && n % 5000)
+        return;
+    if (strrchr(file, '/'))
+        file = strrchr(file, '/') + 1;
     log_msg(r == VK_ERROR_DEVICE_LOST ? LOG_CRITICAL : LOG_ERROR, "VKR", "%s failed: %d%s (%s:%d)", call,
             (int)r, r == VK_ERROR_DEVICE_LOST ? ", device lost (GPU driver reset or crashed)"
                     : r == VK_ERROR_OUT_OF_DEVICE_MEMORY ? ", out of GPU memory"
@@ -1335,12 +1363,12 @@ static VkResult wait_fence_logged(VkrContext *c, VkFence f, const char *what, in
         VkResult r = vkWaitForFences(c->dev, 1, &f, VK_TRUE, 2000000000ull);
         if (r != VK_TIMEOUT) {
             if (waited)
-                fprintf(stderr, "[VKR] GPU: %s (slot %d) done after %u s\n", what, slot, waited);
+                vk_say("[VKR] GPU: %s (slot %d) done after %u s\n", what, slot, waited);
             return r;
         }
         waited += 2;
         if (waited <= 10 || waited % 30 == 0)
-            fprintf(stderr, "[VKR] GPU: %s (slot %d) not done after %u s -- the GPU has stopped completing work\n",
+            vk_say_error("[VKR] GPU: %s (slot %d) not done after %u s -- the GPU has stopped completing work\n",
                     what, slot, waited);
     }
 }
@@ -1395,7 +1423,7 @@ static int make_buffer_ex(VkrContext *c, VkDeviceSize size, VkBufferUsageFlags u
     if (t < 0)
         t = find_mem(c, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
                                            | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (t < 0) { fprintf(stderr, "[VKR] no host-visible memory\n"); return 0; }
+    if (t < 0) { vk_say("[VKR] no host-visible memory\n"); return 0; }
     ai.allocationSize = mr.size; ai.memoryTypeIndex = (uint32_t)t;
     CK(vkAllocateMemory(c->dev, &ai, NULL, m));
     CK(vkBindBufferMemory(c->dev, *b, *m, 0));
@@ -1514,7 +1542,7 @@ static VkPipelineStageFlags2 target_wait(VkPipelineStageFlags2 stage)
     if (on < 0) {
         const char *e = getenv("RECOMP_VKR_TARGET_WAIT");
         on = !(e && e[0] == '0');
-        fprintf(stderr, "[VKR] full waits between drawing into a target and sampling it %s (RECOMP_VKR_TARGET_WAIT)\n",
+        vk_say("[VKR] full waits between drawing into a target and sampling it %s (RECOMP_VKR_TARGET_WAIT)\n",
                 on ? "on" : "off");
     }
     return on ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : stage;
@@ -1605,7 +1633,7 @@ static int make_layout(VkrContext *c)
     c->fs_vol[0] = shader(c, xbox_frag_vol_spv, xbox_frag_vol_spv_len);
     c->fs_vol[1] = shader(c, xbox_frag_vol_sbump_spv, xbox_frag_vol_sbump_spv_len);
     c->fs_vol[2] = shader(c, xbox_frag_eye_spv, xbox_frag_eye_spv_len);
-    if (!c->fs_vol[0] || !c->fs_vol[1] || !c->fs_vol[2] || !c->vs || !c->fs || !c->fs_wdepth || !c->vs_vsh || !c->vs_vsh_open || !c->fs_sbump[0] || !c->fs_sbump[1]) { fprintf(stderr, "[VKR] shader module failed\n"); return 0; }
+    if (!c->fs_vol[0] || !c->fs_vol[1] || !c->fs_vol[2] || !c->vs || !c->fs || !c->fs_wdepth || !c->vs_vsh || !c->vs_vsh_open || !c->fs_sbump[0] || !c->fs_sbump[1]) { vk_say("[VKR] shader module failed\n"); return 0; }
     if (c->dual_src) {
         c->fs_tags[0] = shader(c, xbox_frag_tags_spv, xbox_frag_tags_spv_len);
         c->fs_tags[1] = shader(c, xbox_frag_wdepth_tags_spv, xbox_frag_wdepth_tags_spv_len);
@@ -1627,7 +1655,7 @@ static int make_layout(VkrContext *c)
                 n += c->fs_spec[i] != VK_NULL_HANDLE;
             }
         }
-        fprintf(stderr, "[VKR] pixel shaders specialized at build time: %u of %u%s\n", n,
+        vk_say("[VKR] pixel shaders specialized at build time: %u of %u%s\n", n,
                 (unsigned)SPEC_FRAG_N, e && e[0] == '0' ? " (off: H2NX_SPEC_PREBUILT=0)" : "");
     }
     di.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
@@ -1692,7 +1720,7 @@ static int make_crt(VkrContext *c)
 
     c->crt_vs = shader(c, crt_vert_spv, crt_vert_spv_len);
     c->crt_fs = shader(c, crt_frag_spv, crt_frag_spv_len);
-    if (!c->crt_vs || !c->crt_fs) { fprintf(stderr, "[VKR] CRT shader module failed\n"); return 0; }
+    if (!c->crt_vs || !c->crt_fs) { vk_say("[VKR] CRT shader module failed\n"); return 0; }
     di.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
     di.bindingCount = 1; di.pBindings = &b;
     CK(vkCreateDescriptorSetLayout(c->dev, &di, NULL, &c->crt_dsl));
@@ -1720,7 +1748,7 @@ static int make_crt(VkrContext *c)
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->crt_layout;
     CK(pipe_create(c, &pi, 0, &c->crt_pipe));
-    fprintf(stderr, "[VKR] CRT on: curv %.2f scan %.2f mask %.2f vig %.2f ab %.2f glow %.2f "
+    vk_say("[VKR] CRT on: curv %.2f scan %.2f mask %.2f vig %.2f ab %.2f glow %.2f "
             "bright %.2f mpitch %.1f (0 = auto) flicker %.3f noise %.2f\n",
             c->crt_p[0], c->crt_p[1], c->crt_p[2], c->crt_p[3], c->crt_p[4],
             c->crt_p[5], c->crt_p[6], c->crt_p[7], c->crt_p[8], c->crt_p[9]);
@@ -1793,7 +1821,7 @@ static int make_scene(VkrContext *c)
     c->sc_fs = c->samples != VK_SAMPLE_COUNT_1_BIT
               ? shader(c, scene_frag_ms_spv, scene_frag_ms_spv_len)   /* MSAA depth */
               : shader(c, scene_frag_spv, scene_frag_spv_len);
-    if (!vs || !c->sc_fs) { fprintf(stderr, "[VKR] scene shader modules failed\n"); return 0; }
+    if (!vs || !c->sc_fs) { vk_say("[VKR] scene shader modules failed\n"); return 0; }
     si.magFilter = si.minFilter = VK_FILTER_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     CK(vkCreateSampler(c->dev, &si, NULL, &c->sc_near));
@@ -1820,7 +1848,7 @@ static int make_scene(VkrContext *c)
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->sc_layout;
     CK(pipe_create(c, &pi, 0, &c->sc_pipe));
     vkDestroyShaderModule(c->dev, vs, NULL);
-    fprintf(stderr, "[VKR] scene pass on: mblur %.2f (near %.0f, mindist %.0f, edge %.2f, cap %.0f,"
+    vk_say("[VKR] scene pass on: mblur %.2f (near %.0f, mindist %.0f, edge %.2f, cap %.0f,"
             " speed %.3f from %.0f to %.0f, reach %.0f)\n", c->sc_p[0], c->sc_p[1], c->sc_p[2], c->sc_p[3],
             c->sc_p[4], c->sc_p[5], c->sc_p[6], c->sc_p[7], c->sc_p[8]);
     return 1;
@@ -2004,10 +2032,15 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
             return pipe;
         }
         if (vr != VK_SUCCESS) {
-            fprintf(stderr, "[VKR] pipeline creation failed\n");
+            vk_say_error("[VKR] pipeline creation failed (%d)\n", (int)vr);
             return VK_NULL_HANDLE;
         }
-        fprintf(stderr, "[VKR] pipeline: %.1f ms (blend %u %u/%u eq %u mask %X vsh %u topo %u wdepth %u"
+#if defined(__SWITCH__)
+        /* XboxNX: hundreds in the warm-up: they would push everything else out of vulkan.txt */
+        static unsigned npipe_said;
+        if (!t_warm && __atomic_fetch_add(&npipe_said, 1, __ATOMIC_RELAXED) < 40)
+#endif
+        vk_say("[VKR] pipeline: %.1f ms (blend %u %u/%u eq %u mask %X vsh %u topo %u wdepth %u"
                 " rc %u stages %u)%s\n", vkr_now_ms() - t0,
                 key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7],
                 key[8], key[8 + 35] & 255u,
@@ -2243,7 +2276,7 @@ static void *pcache_warm(void *arg)
     for (k = 0; k < nth; k++)
         pthread_join(th[k], NULL);
     hit = c->warm_hit; built = c->warm_built; failed = c->warm_failed; slow = c->warm_slow;
-    fprintf(stderr, "[VKR] pipeline warm-up: %u listed, %u already in the cache (%u of them slowly), %u built, %u failed, in %.1f s, %d thread(s)\n",
+    vk_say("[VKR] pipeline warm-up: %u listed, %u already in the cache (%u of them slowly), %u built, %u failed, in %.1f s, %d thread(s)\n",
             n, hit, slow, built, failed, (vkr_now_ms() - t0) / 1000.0, nth + 1);
     if (slow && c->warm_cold && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE)) {
         /* (only on a first start: run 94's second start had 2 slow ones and wrote all 53 MB again, 5.5 s) */
@@ -2285,7 +2318,7 @@ static struct PipeEntry *pipe_entry(VkrContext *c, const uint32_t *key)
         warm_start(c);
     mf_note(key);
     if (c->npipes >= VKR_PIPE_INDEX / 2) {
-        fprintf(stderr, "[VKR] pipeline cache full\n");
+        vk_say("[VKR] pipeline cache full\n");
         return NULL;
     }
     if (c->npipes == c->cappipes) {
@@ -2557,6 +2590,71 @@ static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, uint32_t a
     return c->samplers[c->nsamplers++].s;
 }
 
+/* XboxNX v0.20.18: what the driver itself says (Mesa's vk_loge: "channel lost:
+ * ... mmu fault", "nvMapCreate failed") goes to vulkan.txt. */
+static VKAPI_ATTR VkBool32 VKAPI_CALL dbg_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
+                                             const VkDebugUtilsMessengerCallbackDataEXT *d, void *user)
+{
+    const char *t = d && d->pMessage ? d->pMessage : "";
+    (void)type; (void)user;
+    if (sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+        vk_say_error("[driver] %s\n", t);
+    else
+        vk_say("[driver] %s\n", t);
+    return VK_FALSE;
+}
+
+static int dbg_wanted(void)
+{
+    static VkExtensionProperties p[64];
+    uint32_t n = 64;
+    if (vkEnumerateInstanceExtensionProperties(NULL, &n, p) < 0)
+        return 0;
+    while (n--)
+        if (!strcmp(p[n].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
+            return 1;
+    return 0;
+}
+
+static void dbg_start(VkrContext *c)
+{
+    VkDebugUtilsMessengerCreateInfoEXT mi = {VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    PFN_vkCreateDebugUtilsMessengerEXT mk =
+        (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(c->inst, "vkCreateDebugUtilsMessengerEXT");
+    mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    mi.pfnUserCallback = dbg_cb;
+    if (!mk || mk(c->inst, &mi, NULL, &c->dbg) != VK_SUCCESS)
+        c->dbg = VK_NULL_HANDLE;
+}
+
+static void dbg_stop(VkrContext *c)
+{
+    PFN_vkDestroyDebugUtilsMessengerEXT rm;
+    if (!c->dbg)
+        return;
+    rm = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(c->inst, "vkDestroyDebugUtilsMessengerEXT");
+    if (rm)
+        rm(c->inst, c->dbg, NULL);
+    c->dbg = VK_NULL_HANDLE;
+}
+
+int vkr_lost(void) { return s_dev_lost; }
+void vkr_test_lose(void)
+{
+    vk_failed("vkr_test_lose", VK_ERROR_DEVICE_LOST, __FILE__, __LINE__);
+}
+
+void vkr_say_state(const VkrContext *c, const char *why)
+{
+    vk_say("[VKR] %s: flip %u, GPU memory %u MB in %u pieces (%u MB at most, %u refused); %u textures, %u MB; %d targets, "
+           "%d depths, %d pipelines, %d vertex programs, %d samplers; main %ux%u at %ux%u\n",
+           why, c->flip_serial, (unsigned)(s_mem_bytes >> 20), (unsigned)s_mem_n, (unsigned)(s_mem_peak >> 20), s_mem_fails,
+           c->ntexs, (unsigned)(c->tex_bytes >> 20), c->noff, c->nzeta, c->npipes, dyn_n(), c->nsamplers,
+           c->cur_off >= 0 ? c->main.w : c->w, c->cur_off >= 0 ? c->main.h : c->h,
+           c->cur_off >= 0 ? c->main.sw : c->sw, c->cur_off >= 0 ? c->main.sh : c->sh);
+}
+
 VkrContext *vkr_create(void)
 {
     VkrContext *c = (VkrContext *)calloc(1, sizeof *c);
@@ -2591,17 +2689,21 @@ VkrContext *vkr_create(void)
     ii.pApplicationInfo = &app;
 #if defined(__SWITCH__)
     {
-        static const char *const iext[2] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_NN_VI_SURFACE_EXTENSION_NAME};
+        static const char *iext[3];
         const char *e = getenv("RECOMP_VK_PRESENT");
         c->present = !(e && *e == '0');
+        s_dev_lost = 0;
         if (c->present) {
-            ii.enabledExtensionCount = 2;
-            ii.ppEnabledExtensionNames = iext;
+            iext[ii.enabledExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
+            iext[ii.enabledExtensionCount++] = VK_NN_VI_SURFACE_EXTENSION_NAME;
         }
+        if (dbg_wanted())
+            iext[ii.enabledExtensionCount++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+        ii.ppEnabledExtensionNames = iext;
     }
     if (vkCreateInstance(&ii, NULL, &c->inst) != VK_SUCCESS) {
         if (!c->present) goto fail;
-        fprintf(stderr, "[VKR] no instance with VK_NN_vi_surface: frames read back for the CPU presenter\n");
+        vk_say("[VKR] no instance with VK_NN_vi_surface: frames read back for the CPU presenter\n");
         c->present = 0;
         ii.enabledExtensionCount = 0;
         ii.ppEnabledExtensionNames = NULL;
@@ -2611,13 +2713,23 @@ VkrContext *vkr_create(void)
         VkViSurfaceCreateInfoNN si = {VK_STRUCTURE_TYPE_VI_SURFACE_CREATE_INFO_NN};
         si.window = nwindowGetDefault();
         if (vkCreateViSurfaceNN(c->inst, &si, NULL, &c->surf) != VK_SUCCESS) {
-            fprintf(stderr, "[VKR] vkCreateViSurfaceNN failed: frames read back for the CPU presenter\n");
+            vk_say("[VKR] vkCreateViSurfaceNN failed: frames read back for the CPU presenter\n");
             c->present = 0;
         }
     }
 #else
+    {
+        static const char *const iext[1] = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+        s_dev_lost = 0;
+        if (dbg_wanted()) {
+            ii.enabledExtensionCount = 1;
+            ii.ppEnabledExtensionNames = iext;
+        }
+    }
     if (vkCreateInstance(&ii, NULL, &c->inst) != VK_SUCCESS) goto fail;
 #endif
+    if (ii.enabledExtensionCount && !strcmp(ii.ppEnabledExtensionNames[ii.enabledExtensionCount - 1], VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
+        dbg_start(c);
     if (vkEnumeratePhysicalDevices(c->inst, &n, devs) < 0 || !n) goto fail;
     /* Prefer a real GPU over llvmpipe. */
     c->phys = devs[0];
@@ -2635,11 +2747,11 @@ VkrContext *vkr_create(void)
         vkGetPhysicalDeviceProperties(c->phys, &p);
         /* NVIDIA packs the driver version 10.8.8.6 bits, others like Vulkan */
         if (p.vendorID == 0x10DE)
-            fprintf(stderr, "[VKR] device: %s (Vulkan %u.%u, driver %u.%u)\n", p.deviceName,
+            vk_say("[VKR] device: %s (Vulkan %u.%u, driver %u.%u)\n", p.deviceName,
                     VK_VERSION_MAJOR(p.apiVersion), VK_VERSION_MINOR(p.apiVersion),
                     p.driverVersion >> 22, (p.driverVersion >> 14) & 0xFF);
         else
-            fprintf(stderr, "[VKR] device: %s (Vulkan %u.%u, driver %u.%u.%u, vendor %04X)\n", p.deviceName,
+            vk_say("[VKR] device: %s (Vulkan %u.%u, driver %u.%u.%u, vendor %04X)\n", p.deviceName,
                     VK_VERSION_MAJOR(p.apiVersion), VK_VERSION_MINOR(p.apiVersion),
                     VK_VERSION_MAJOR(p.driverVersion), VK_VERSION_MINOR(p.driverVersion),
                     VK_VERSION_PATCH(p.driverVersion), p.vendorID);
@@ -2695,7 +2807,7 @@ VkrContext *vkr_create(void)
             en.depthClamp = VK_TRUE;
             c->depth_clamp = 1;
         }
-        fprintf(stderr, "[VKR] depth clamp %s\n", c->depth_clamp
+        vk_say("[VKR] depth clamp %s\n", c->depth_clamp
                 ? "on (skies and backgrounds a little past the far plane are kept)"
                 : "NOT available on this device: skies and backgrounds past the far plane are clipped away");
         en.shaderClipDistance = pf.shaderClipDistance;   /* h2nx: xbox_vsh.vert's near plane */
@@ -2721,7 +2833,7 @@ VkrContext *vkr_create(void)
                 c->aniso = want < pp.limits.maxSamplerAnisotropy ? want
                                                                  : pp.limits.maxSamplerAnisotropy;
             }
-            fprintf(stderr, "[VKR] anisotropic filtering %s (%.0fx)\n",
+            vk_say("[VKR] anisotropic filtering %s (%.0fx)\n",
                     c->aniso > 1.0f ? "on" : "off", c->aniso > 1.0f ? c->aniso : 1.0f);
         }
         if (!pf.textureCompressionBC)
@@ -2758,7 +2870,7 @@ VkrContext *vkr_create(void)
                 c->custom_border = cbf.customBorderColorWithoutFormat ? 2 : 1;
             }
         }
-        fprintf(stderr, "[VKR] texture border colours: %s\n", c->custom_border == 2 ? "as set (custom)"
+        vk_say("[VKR] texture border colours: %s\n", c->custom_border == 2 ? "as set (custom)"
                 : c->custom_border ? "as set (custom, for BGRA8 views)" : "the nearest of black, transparent and white");
     }
     {
@@ -2767,7 +2879,7 @@ VkrContext *vkr_create(void)
 #if defined(__SWITCH__)
         VkBool32 can = VK_FALSE;
         if (c->present && (vkGetPhysicalDeviceSurfaceSupportKHR(c->phys, c->qfam, c->surf, &can) != VK_SUCCESS || !can)) {
-            fprintf(stderr, "[VKR] the queue cannot present to the window: frames read back for the CPU presenter\n");
+            vk_say("[VKR] the queue cannot present to the window: frames read back for the CPU presenter\n");
             c->present = 0;
         }
         if (c->present)
@@ -2780,7 +2892,7 @@ VkrContext *vkr_create(void)
         if (vkCreateDevice(c->phys, &di, NULL, &c->dev) != VK_SUCCESS) {
 #if defined(__SWITCH__)
             if (!c->present) goto fail;
-            fprintf(stderr, "[VKR] no device with VK_KHR_swapchain: frames read back for the CPU presenter\n");
+            vk_say("[VKR] no device with VK_KHR_swapchain: frames read back for the CPU presenter\n");
             c->present = 0;
             nd = 0;
             if (c->custom_border)
@@ -2815,14 +2927,15 @@ VkrContext *vkr_create(void)
         if (f == 0) {
             const char *e = getenv("RECOMP_VKR_VCACHE");
             c->vc_on = !(e && *e == '0');
-            fprintf(stderr, "[VKR] vertex spans %s (RECOMP_VKR_VCACHE%s)\n",
+            vk_say("[VKR] vertex spans %s (RECOMP_VKR_VCACHE%s)\n",
                     c->vc_on ? "kept between frames, 24 MB a slot" : "copied at every draw",
                     c->vc_on ? "=0: copied at every draw" : "");
         }
         if (!make_buffer(c, VKR_BUF_BYTES + (c->vc_on ? VKR_VC_BYTES : 0u), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
                          | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
                          | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
-                         | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &fr->buf, &fr->buf_mem, &map))
+                         | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                         | VK_BUFFER_USAGE_TRANSFER_SRC_BIT /* XboxNX: texture uploads */, &fr->buf, &fr->buf_mem, &map))
             goto fail;
         fr->buf_map = (uint8_t *)map;
     }
@@ -2855,7 +2968,7 @@ VkrContext *vkr_create(void)
                     break;
                 }
             }
-            fprintf(stderr, "[VKR] GPU profiler %s: frames over %.1f ms\n",
+            vk_say("[VKR] GPU profiler %s: frames over %.1f ms\n",
                     c->prof_thr > 0 ? "on" : "failed", c->prof_thr);
         }
     }
@@ -2889,9 +3002,9 @@ VkrContext *vkr_create(void)
             }
         }
         if (!c->has_stencil)
-            fprintf(stderr, "[VKR] no depth-stencil format: stencil ignored\n");
+            vk_say("[VKR] no depth-stencil format: stencil ignored\n");
         else
-            fprintf(stderr, "[VKR] depth buffer: %s\n", c->depth_fmt == VK_FORMAT_D24_UNORM_S8_UINT
+            vk_say("[VKR] depth buffer: %s\n", c->depth_fmt == VK_FORMAT_D24_UNORM_S8_UINT
                     ? "D24S8, the Xbox's own (4 bytes a pixel)" : "D32S8 (32-bit float depth and stencil)");
     }
     if (!getenv("H2VK_NO_OCCLUSION")) {
@@ -2905,7 +3018,7 @@ VkrContext *vkr_create(void)
         for (k = 0; c->oq_on && k < VKR_FRAMES; k++)
             if (vkCreateQueryPool(c->dev, &oqi, NULL, &c->fr[k].oq) != VK_SUCCESS)
                 c->oq_on = 0;
-        fprintf(stderr, "[VKR] visibility tests: %s\n", !c->oq_on ? "off (every test counts as visible)"
+        vk_say("[VKR] visibility tests: %s\n", !c->oq_on ? "off (every test counts as visible)"
                 : c->oq_precise ? "occlusion queries, pixel counts" : "occlusion queries, any/none only");
     }
     {
@@ -2924,7 +3037,7 @@ VkrContext *vkr_create(void)
                 c->samples = (VkSampleCountFlagBits)n;
                 break;
             }
-        fprintf(stderr, "[VKR] MSAA %ux%s\n", (unsigned)c->samples,
+        vk_say("[VKR] MSAA %ux%s\n", (unsigned)c->samples,
                 c->samples == VK_SAMPLE_COUNT_1_BIT ? " (off)" : "");
     }
     pthread_mutex_init(&c->lock, NULL);
@@ -2960,16 +3073,16 @@ VkrContext *vkr_create(void)
         const char *e = getenv("RECOMP_MBLUR_TAGS");
         c->tags = c->scene && c->dual_src && !(e && *e == '0');
         if (c->scene)
-            fprintf(stderr, "[VKR] rider tags %s\n", c->tags ? "on" : c->dual_src ? "off" : "off (no dualSrcBlend)");
+            vk_say("[VKR] rider tags %s\n", c->tags ? "on" : c->dual_src ? "off" : "off (no dualSrcBlend)");
     }
 #if defined(__SWITCH__)
-    fprintf(stderr, "[VKR] presentation: %s\n", c->present
+    vk_say("[VKR] presentation: %s\n", c->present
             ? "Vulkan swapchain from the first frame (RECOMP_VK_PRESENT=0: read back for the CPU presenter)"
             : "frames read back for the CPU presenter");
 #endif
     return c;
 fail:
-    fprintf(stderr, "[VKR] init failed\n");
+    vk_say("[VKR] init failed\n");
     free(c);
     return NULL;
 }
@@ -3148,7 +3261,7 @@ static int tex_pool_on(VkrContext *c)
     if (c->tex_pool < 0) {
         const char *e = getenv("RECOMP_VKR_TEX_POOL");
         c->tex_pool = !(e && *e == '0');
-        fprintf(stderr, "[VKR] texture memory %s\n", c->tex_pool
+        vk_say("[VKR] texture memory %s\n", c->tex_pool
                 ? "from 32 MB blocks (RECOMP_VKR_TEX_POOL=0: one allocation per texture)"
                 : "one allocation per texture (RECOMP_VKR_TEX_POOL=0)");
     }
@@ -3275,7 +3388,7 @@ static void tex_free_all(VkrContext *c)
         free(t);
     }
     free(c->texs);
-    c->texs = NULL; c->ntexs = c->captexs = 0; c->tex_bytes = 0; c->white = NULL; c->white_cube = NULL;
+    c->texs = NULL; c->ntexs = c->captexs = 0; c->tex_bytes = 0; c->white = NULL; c->white_cube = NULL; c->white_vol = NULL;
     free(c->hidx);
     c->hidx = NULL; c->hcap = 0;
 }
@@ -3326,7 +3439,7 @@ static void tex_evict_old(VkrContext *c, uint32_t age)
     uint32_t i, k = 0, freed = 0;
     for (i = 0; i < c->ntexs; i++) {
         VkrTex *t = c->texs[i];
-        if (t != c->white && t != c->white_cube && c->flip_serial - t->last_use > age) {
+        if (t != c->white && t != c->white_cube && t != c->white_vol && c->flip_serial - t->last_use > age) {
             tex_free_one(c, t);
             freed++;
         } else
@@ -3408,6 +3521,8 @@ void vkr_destroy(VkrContext *c)
     for (int i = 0; i < c->npipes; i++) {
         if (c->pipes[i]->pipe)
             vkDestroyPipeline(c->dev, c->pipes[i]->pipe, NULL);
+        else if (c->pipes[i]->built)    /* XboxNX: compiled ahead and never drawn with */
+            vkDestroyPipeline(c->dev, c->pipes[i]->built, NULL);
         free(c->pipes[i]);
     }
     free(c->pipes);
@@ -3471,6 +3586,7 @@ void vkr_destroy(VkrContext *c)
     c->surf = VK_NULL_HANDLE;
 #endif
     vkDestroyDevice(c->dev, NULL);
+    dbg_stop(c);
     vkDestroyInstance(c->inst, NULL);
     free(c);
 }
@@ -3651,7 +3767,7 @@ int vkr_set_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
     } else if (c->crt) {
         static int said;
         if (!said++)
-            fprintf(stderr, "[VKR] CRT needs an internal resolution above the guest's (RECOMP_RES)\n");
+            vk_say("[VKR] CRT needs an internal resolution above the guest's (RECOMP_RES)\n");
     }
     for (f = 0; f < VKR_FRAMES; f++) {
         if (!make_buffer_ex(c, (VkDeviceSize)w * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -3666,7 +3782,7 @@ int vkr_set_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
         }
     }
     if (c->scale != 1.0f || c->scale_x != 1.0f)
-        fprintf(stderr, "[VKR] internal resolution %ux%u (x%.2f/x%.2f of %ux%u)%s\n", c->sw, c->sh,
+        vk_say("[VKR] internal resolution %ux%u (x%.2f/x%.2f of %ux%u)%s\n", c->sw, c->sh,
                 c->scale_x, c->scale, w, h, c->squeeze2d != 1.0f ? ", widescreen" : "");
     c->recording = c->in_pass = c->color_valid = 0;
     return 1;
@@ -3743,7 +3859,7 @@ static void prof_report(VkrContext *c, int slot)
         passes += fr->npass;
         if (total > mx) mx = total;
         if (nf == 120) {
-            fprintf(stderr, "[GPUPROF] 120 frames: GPU avg %.2f ms, max %.2f ms, %.1f passes\n",
+            vk_say("[GPUPROF] 120 frames: GPU avg %.2f ms, max %.2f ms, %.1f passes\n",
                     sum / nf, mx, (double)passes / nf);
             sum = mx = 0; nf = passes = 0;
         }
@@ -3767,11 +3883,11 @@ static void prof_report(VkrContext *c, int slot)
             }
         }
     }
-    fprintf(stderr, "[GPUPROF] frame GPU %.1f ms, %u draws, target %ux%u; top draws:\n",
+    vk_say("[GPUPROF] frame GPU %.1f ms, %u draws, target %ux%u; top draws:\n",
             total, n - 2, c->sw, c->sh);
     for (k = 0; k < 8 && top[k] > 0; k++) {
         const VkrProfDraw *m = &fr->meta[top[k]];
-        fprintf(stderr, "[GPUPROF]   #%d %.2f ms %s n %u %s blend %u %X/%X eq %X mask %X"
+        vk_say("[GPUPROF]   #%d %.2f ms %s n %u %s blend %u %X/%X eq %X mask %X"
                 " stages %05X final0 %08X alpha %X tex %ux%u %ux%u clip %ux%u psize %.1f%s\n",
                 top[k], (double)(ts[top[k]] - ts[top[k] - 1]) * c->ts_period / 1e6,
                 m->topo == 2 ? "points" : m->topo == 1 ? "lines" : "tris", m->nidx,
@@ -3817,7 +3933,7 @@ static void prof_report(VkrContext *c, int slot)
                           tg[b].w, tg[b].h, tg[b].ms, tg[b].n);
             tg[b].n = 0;
         }
-        fprintf(stderr, "%s | opaque %.2f ms, blended %.2f, points %.2f, between passes %.2f\n",
+        vk_say("%s | opaque %.2f ms, blended %.2f, points %.2f, between passes %.2f\n",
                 line, opaque, blended, pts, between);
     }
 }
@@ -4025,7 +4141,7 @@ static int begin_cmd(VkrContext *c)
             if (pthread_cond_timedwait(&c->freed, &c->lock, &ts) == ETIMEDOUT && c->fr[c->cur].busy) {
                 waited += 2;
                 if (waited <= 10 || waited % 30 == 0)
-                    fprintf(stderr, "[VKR] executor: frame slot %d still in use after %u s"
+                    vk_say("[VKR] executor: frame slot %d still in use after %u s"
                             " (not yet read back and released)\n", c->cur, waited);
             }
         }
@@ -4214,7 +4330,7 @@ int vkr_use_zeta(VkrContext *c, uint32_t key)
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        fprintf(stderr, "[VKR] depth buffer for zeta %08X: %ux%u\n", key, c->sw, c->sh);
+        vk_say("[VKR] depth buffer for zeta %08X: %ux%u\n", key, c->sw, c->sh);
     }
     z = &c->zeta[slot];
     z->last_use = c->flip_serial;
@@ -4419,14 +4535,14 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
                 static uint32_t said;
                 if (said != key) {
                     said = key;
-                    fprintf(stderr, "[VKR] offscreen target %08X %ux%u: all %d taken, its draws are lost\n",
+                    vk_say("[VKR] offscreen target %08X %ux%u: all %d taken, its draws are lost\n",
                             key, w, h, VKR_OFF_MAX);
                 }
                 return 0;
             }
             end_pass(c);
             o = &c->off[slot];
-            fprintf(stderr, "[VKR] offscreen target %08X (unused for %u frames) freed for %08X\n",
+            vk_say("[VKR] offscreen target %08X (unused for %u frames) freed for %08X\n",
                     o->key, c->flip_serial - o->last_use, key);
             vkDestroyImageView(c->dev, o->color_view, NULL);
             vkDestroyImage(c->dev, o->color, NULL);
@@ -4459,7 +4575,7 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        fprintf(stderr, "[VKR] offscreen target %08X %ux%u on the GPU at %ux%u\n", key, w, h, o->sw, o->sh);
+        vk_say("[VKR] offscreen target %08X %ux%u on the GPU at %ux%u\n", key, w, h, o->sw, o->sh);
         if (slot == c->noff)
             c->noff++;
         off_index(c);
@@ -5105,13 +5221,15 @@ VkrTex *vkr_tex_create_3d(VkrContext *c, uint64_t key, uint32_t w, uint32_t h, u
 }
 
 /* The fallbacks a draw binds where a stage has nothing of that kind. */
-static int ensure_white(VkrContext *c)
+static int ensure_white(VkrContext *c, int vol)
 {
     static const uint32_t white[6] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
                                       0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
     if (!c->white && !(c->white = vkr_tex_create(c, 0x77686974ull, 1, 1, white)))
         return 0;
     if (!c->white_cube && !(c->white_cube = vkr_tex_create_cube(c, 0x77686963ull, 1, white)))
+        return 0;
+    if (vol && !c->white_vol && !(c->white_vol = vkr_tex_create_3d(c, 0x77686976ull, 1, 1, 1, white, 0)))
         return 0;
     return 1;
 }
@@ -5123,7 +5241,7 @@ int vkr_has_bc7(VkrContext *c)
         vkGetPhysicalDeviceFormatProperties(c->phys, VK_FORMAT_BC7_UNORM_BLOCK, &fp);
         c->bc7 = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
         if (!c->bc7)
-            fprintf(stderr, "[VKR] this GPU cannot sample BC7: no HD textures\n");
+            vk_say("[VKR] this GPU cannot sample BC7: no HD textures\n");
     }
     return c->bc7;
 }
@@ -5151,7 +5269,7 @@ static int bc_ok(VkrContext *c, VkFormat f)
     if (known[i] < 0) {
         vkGetPhysicalDeviceFormatProperties(c->phys, f, &fp);
         known[i] = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
-        fprintf(stderr, "[VKR] BC%d textures %s\n", i + 1,
+        vk_say("[VKR] BC%d textures %s\n", i + 1,
                 known[i] ? "sampled natively (the game's DXT blocks uploaded as they are)"
                          : "not supported: decoded on the CPU");
     }
@@ -5302,7 +5420,7 @@ static int vkr_dedup(VkrContext *c)
 {
     if (c->dedup < 0) {
         c->dedup = getenv("RECOMP_VKR_NO_DEDUP") == NULL;
-        fprintf(stderr, "[VKR] redundant draw-state filter %s\n", c->dedup ? "on" : "off");
+        vk_say("[VKR] redundant draw-state filter %s\n", c->dedup ? "on" : "off");
     }
     return c->dedup;
 }
@@ -5345,6 +5463,10 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
     VkDescriptorImageInfo di[4];
     VkCompareOp dop;
     int ds_same;
+    /* XboxNX: what texc/texv must be in this shader: the interpreter (pipe_kind
+     * 1: the volume shader still compiling) reads cubes there */
+    const int vol = st->vol == 1 && !c->pipe_kind && c->white_vol;
+    const VkrTex *none = vol ? c->white_vol : c->white_cube;
 
     if (!vkr_dedup(c) || !b->valid) {
         memset(b, 0, sizeof *b);
@@ -5437,6 +5559,11 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
     for (k = 0; k < 4; k++) {
         VkrTex *t = st->tex[k] ? st->tex[k] : c->white;
         int is_cube = (t->flags & VKR_TEX_CUBE) != 0;
+        /* XboxNX v0.20.18: used by this frame. Only vkr_tex_find marked it, and a
+         * caller that remembers its textures does not ask again: one drawn in
+         * every frame was freed as old (tex_evict_old) with the GPU still reading
+         * it -- on the Switch an MMU fault, and nothing is drawn after it. */
+        t->last_use = c->flip_serial;
         /* h2nx: a cube map goes to the stage's cube binding (texc), the
          * white 2D texture to its 2D one, and the other way round */
         di[k].sampler = get_sampler(c, st->addr_u[k], st->addr_v[k], 0, st->linear[k], st->border[k]);
@@ -5445,7 +5572,7 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
         di[k].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         dc[k].sampler = is_vol ? get_sampler(c, st->addr_u[k], st->addr_v[k], st->addr_w[k], st->linear[k], st->border[k])
                                : get_sampler(c, 3, 3, 0, st->linear[k], 0);   /* clamped: a cube's edges are seamless */
-        dc[k].imageView = is_cube || is_vol ? t->view : c->white_cube->view;
+        dc[k].imageView = (is_cube && !vol) || (is_vol && vol) ? t->view : none->view;
         dc[k].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         if (di[k].sampler != b->di[k].sampler || di[k].imageView != b->di[k].imageView
             || dc[k].sampler != b->dc[k].sampler || dc[k].imageView != b->dc[k].imageView)
@@ -5536,7 +5663,7 @@ int vkr_draw(VkrContext *c, const VkrVertex *v, uint32_t nverts,
 
     pipe = get_pipeline(c, st, 0);
     if (!pipe) return 0;
-    if ((!c->white || !c->white_cube) && !ensure_white(c))
+    if ((!c->white || !c->white_cube || (st->vol == 1 && !c->white_vol)) && !ensure_white(c, st->vol == 1))
         return 0;
     if (!begin_cmd(c)) return 0;
     begin_pass(c);
@@ -5791,7 +5918,7 @@ static int draw_vsh_any(VkrContext *c, const float *in, uint32_t nverts, uint32_
     if (!pipe) return 0;
     if (light_waits(c, st, nidx))
         return 1;
-    if ((!c->white || !c->white_cube) && !ensure_white(c))
+    if ((!c->white || !c->white_cube || (st->vol == 1 && !c->white_vol)) && !ensure_white(c, st->vol == 1))
         return 0;
     if (!begin_cmd(c)) return 0;
     begin_pass(c);
@@ -5985,7 +6112,7 @@ int vkr_set_display_xy(VkrContext *c, uint32_t win_w, uint32_t win_h, float scal
         c->scale = scale;
         c->scale_x = scale_x;
         if (c->color && c->w && c->h && !vkr_set_target(c, c->w, c->h, c->zmax))
-            fprintf(stderr, "[VKR] display: the %.2fx target could not be made\n", scale);
+            vk_say("[VKR] display: the %.2fx target could not be made\n", scale);
         changed = 1;
     }
 #if defined(__SWITCH__)
@@ -6001,7 +6128,7 @@ int vkr_set_display_xy(VkrContext *c, uint32_t win_w, uint32_t win_h, float scal
         vkDestroySwapchainKHR(c->dev, c->swap, NULL);
         c->swap = VK_NULL_HANDLE;
         rc = nwindowSetDimensions(nwindowGetDefault(), win_w, win_h);
-        fprintf(stderr, "[VKR] display: window %ux%u%s\n", win_w, win_h,
+        vk_say("[VKR] display: window %ux%u%s\n", win_w, win_h,
                 rc ? " (refused: the swapchain keeps its size)" : "");
         c->pr_recreate = 1;
         changed = 1;
@@ -6310,7 +6437,7 @@ static int make_speedlines(VkrContext *c)
         c->sl_pipe = VK_NULL_HANDLE;
         return 0;
     }
-    fprintf(stderr, "[VKR] boost speed lines ready (SSX3NX_BOOST_LINES)\n");
+    vk_say("[VKR] boost speed lines ready (SSX3NX_BOOST_LINES)\n");
     return 1;
 }
 
@@ -6334,7 +6461,7 @@ void vkr_speedlines(VkrContext *c, float strength, float t, float fx, float fy)
     if (!c->sl_tried) {
         c->sl_tried = 1;
         if (!make_speedlines(c))
-            fprintf(stderr, "[VKR] boost speed lines: pipeline failed, off\n");
+            vk_say("[VKR] boost speed lines: pipeline failed, off\n");
     }
     if (!c->sl_pipe)
         return;
@@ -6595,7 +6722,7 @@ static int tube_ready(VkrContext *c, VkFormat out)
         return 0;
     if (!c->tube.ok || c->tube.fin_fmt != out) {
         c->tube.ok = tube_build(c, out) ? 1 : -1;
-        fprintf(stderr, "[TUBE] the picture as a tube television shows it: %s\n",
+        vk_say("[TUBE] the picture as a tube television shows it: %s\n",
                 c->tube.ok > 0 ? "on" : "could not be made, left out");
     }
     return c->tube.ok > 0;
@@ -6674,7 +6801,7 @@ static void tube_record(VkrContext *c, VkImageView srcv, uint32_t sw, uint32_t s
             c->tube.sum += (double)(t[1] - t[0]) * (double)c->tube.ts_period / 1e6;
             c->tube.n++;
             if (++c->tube.frames == 600) {
-                fprintf(stderr, "[TUBE] %.2f ms of the GPU a frame, %ux%u\n", c->tube.ms / c->tube.frames, W, H);
+                vk_say("[TUBE] %.2f ms of the GPU a frame, %ux%u\n", c->tube.ms / c->tube.frames, W, H);
                 c->tube.ms = 0.0;
                 c->tube.frames = 0;
             }
@@ -6846,7 +6973,7 @@ static int pr_make_swap(VkrContext *c)
             said = 1;
             for (k = 0; k < nm && o + 4 < sizeof buf; k++)
                 o += (size_t)snprintf(buf + o, sizeof buf - o, "%d ", (int)modes[k]);
-            fprintf(stderr, "[VKR] surface: images %u..%u, present modes %s(0 immediate, 1 mailbox, 2 fifo,"
+            vk_say("[VKR] surface: images %u..%u, present modes %s(0 immediate, 1 mailbox, 2 fifo,"
                     " 3 fifo relaxed); asking for %u images, mode %d\n",
                     caps.minImageCount, caps.maxImageCount, buf, n, (int)ci.presentMode);
         }
@@ -6925,7 +7052,7 @@ static int pr_make_pipe(VkrContext *c)
     vs = shader(c, crt_vert_spv, crt_vert_spv_len);
     fs = shader(c, present_frag_spv, present_frag_spv_len);
     if (!vs || !fs) {
-        fprintf(stderr, "[VKR] present shader modules failed\n");
+        vk_say("[VKR] present shader modules failed\n");
         if (vs) vkDestroyShaderModule(c->dev, vs, NULL);
         if (fs) vkDestroyShaderModule(c->dev, fs, NULL);
         return 0;
@@ -6973,7 +7100,7 @@ static int pr_make_res(VkrContext *c)
 static int pr_start(VkrContext *c)
 {
     if (!xbox_FramebufferHandOver()) {
-        fprintf(stderr, "[VKR] the CPU presenter did not release the window: frames read back\n");
+        vk_say("[VKR] the CPU presenter did not release the window: frames read back\n");
         c->present = 0;
         return 0;
     }
@@ -6981,11 +7108,11 @@ static int pr_start(VkrContext *c)
         pr_destroy_swap(c);
         xbox_FramebufferTakeBack();
         c->present = 0;
-        fprintf(stderr, "[VKR] swapchain setup failed: back to the CPU presenter (frames read back)\n");
+        vk_say("[VKR] swapchain setup failed: back to the CPU presenter (frames read back)\n");
         return 0;
     }
     c->pr_on = 1;
-    fprintf(stderr, "[VKR] frames go straight to the screen: swapchain %ux%u, %u images, format %d, FIFO\n",
+    vk_say("[VKR] frames go straight to the screen: swapchain %ux%u, %u images, format %d, FIFO\n",
             c->swap_ext.width, c->swap_ext.height, c->swap_n, (int)c->swap_fmt);
     return 1;
 }
@@ -7000,7 +7127,7 @@ static void pr_stop(VkrContext *c)
     c->present = 0;
     c->pr_stop = 0;
     xbox_FramebufferTakeBack();
-    fprintf(stderr, "[VKR] presents keep failing: back to the CPU presenter (frames read back)\n");
+    vk_say("[VKR] presents keep failing: back to the CPU presenter (frames read back)\n");
 }
 
 /* XboxNX: the window back to the app (its menu, its log), the frames done;
@@ -7326,7 +7453,7 @@ int vkr_flip_submit(VkrContext *c)
                 fr->pcmd = VK_NULL_HANDLE;
                 split = 0;
                 s_split = 0;
-                fprintf(stderr, "[VKR] no second command buffer: frames and their copy to the screen in one submit\n");
+                vk_say("[VKR] no second command buffer: frames and their copy to the screen in one submit\n");
             }
         }
         if (split) {
@@ -7468,7 +7595,7 @@ int vkr_flip_submit(VkrContext *c)
         static int on = -1;
         if (on < 0) on = getenv("RECOMP_VKR_STATS") != NULL;
         if (on)
-            fprintf(stderr, "[VSHPROG] 600 flips: %llu draws with a compiled vertex program, %llu interpreted\n",
+            vk_say("[VSHPROG] 600 flips: %llu draws with a compiled vertex program, %llu interpreted\n",
                     (unsigned long long)c->vs_prog_draws, (unsigned long long)c->vs_interp_draws);
         c->vs_prog_draws = c->vs_interp_draws = 0;
     }
@@ -7476,7 +7603,7 @@ int vkr_flip_submit(VkrContext *c)
         static int on = -1;
         if (on < 0) on = getenv("RECOMP_VKR_STATS") != NULL;
         if (on)
-            fprintf(stderr, "[VCACHE] 600 flips: %llu spans drawn from kept copies (%.1f MB not copied),"
+            vk_say("[VCACHE] 600 flips: %llu spans drawn from kept copies (%.1f MB not copied),"
                     " %llu copied (%.1f MB), %llu full checks; region %.1f / %.1f MB used\n",
                     (unsigned long long)c->vc_hits, (double)c->vc_saved / 1048576.0,
                     (unsigned long long)c->vc_copies, (double)c->vc_copied / 1048576.0,
@@ -7494,15 +7621,15 @@ int vkr_flip_submit(VkrContext *c)
         ups += n; if (n > upmax) upmax = n;
         if (++frames == 60) {
             if (on && ups)
-                fprintf(stderr, "[UPLOADS] 60 flips: %llu textures created, at most %u in one frame\n",
+                vk_say("[UPLOADS] 60 flips: %llu textures created, at most %u in one frame\n",
                         (unsigned long long)ups, upmax);
             if (on)
-                fprintf(stderr, "[VKR] 60 flips: draws with specialized combiners %u, interpreted while those compile %u"
+                vk_say("[VKR] 60 flips: draws with specialized combiners %u, interpreted while those compile %u"
                         " (%u of them left out); %u pipelines from the cache so far\n",
                         c->n_draw_spec, c->n_draw_interp, c->n_draw_waits, c->pipe_cache_hits);
             c->n_draw_spec = c->n_draw_interp = c->n_draw_waits = 0;
             if (on && (c->mcopy_n || c->mcopy_reused))
-                fprintf(stderr, "[VKR] 60 flips: frame copied for sampling %u times, copy reused %u times\n",
+                vk_say("[VKR] 60 flips: frame copied for sampling %u times, copy reused %u times\n",
                         c->mcopy_n, c->mcopy_reused);
             c->mcopy_n = c->mcopy_reused = 0;
             ups = 0; upmax = 0; frames = 0;
@@ -7522,7 +7649,7 @@ int vkr_flip_submit(VkrContext *c)
 #endif
         static unsigned npurge;
         if (npurge++ < 20 || npurge % 100 == 0)
-            fprintf(stderr, "[VKR] texture cache dropped (#%u): %.0f MB in %u textures%s\n", npurge,
+            vkr_say_state(c, "before the drop"), vk_say("[VKR] texture cache dropped (#%u): %.0f MB in %u textures%s\n", npurge,
                     (double)c->tex_bytes / 1048576.0, c->ntexs, c->purge_req ? " (requested)" : "");
         c->purge_req = 0;
         vkDeviceWaitIdle(c->dev);

@@ -112,7 +112,8 @@ void diag_full(const Runner *r, const char *why)
     const HwStats *h = hw_stats();
     const SwStats *s = sw_stats();
     fprintf(f, "\n======== %s ========\n", why);
-    fprintf(f, "gráfica: %s\n", gpu_info());
+    fprintf(f, "gráfica: %s · se cayó y se abrió otra vez %u veces\n", gpu_info(), gpu_stats()->lost);
+    gpu_log_save(NULL); /* vulkan.txt al día */
     fprintf(f, "funciones del kernel sin hacer que llamó:");
     for (unsigned o = 0; o < K_ORDINAL_MAX; o++) {
         if (r->counts[o] && !r->k->impl[o] && !by_runner(o)) {

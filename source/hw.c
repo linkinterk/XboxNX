@@ -854,6 +854,7 @@ static void cap_flip(Kernel *k)
         if (st) {
             sw_state_get(st);
             cap_write("cuadro_estado.bin", st, ss);
+            gpu_log_save(NULL); /* vulkan.txt al día */
             free(st);
             if (g_cap.state != 2) {
                 free(g_cap.ram);

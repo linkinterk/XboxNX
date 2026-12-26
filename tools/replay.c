@@ -62,6 +62,11 @@ static void color_clear(uint32_t flags)
 
 static void *g_estado;
 
+static uint8_t *g_antes_fin;
+static void *g_antes_est;
+static CapRec *g_antes_rec;
+static size_t g_antes_n;
+
 int main(int argc, char **argv)
 {
     if (argc < 4) {
@@ -149,7 +154,57 @@ int main(int argc, char **argv)
     /* v0.18.77: REPETIR=n el cuadro n veces (para medir el camino del juego ya
      * con todo compilado: la primera vuelta no cuenta) */
     int reps = getenv("REPETIR") ? atoi(getenv("REPETIR")) : 1;
+    /* v0.20.18: ANTES="ram estado cuadro vueltas;...": otras capturas primero, en
+     * la misma gráfica (entrar a un nivel viniendo de otro) */
+    char *antes = getenv("ANTES") ? strdup(getenv("ANTES")) : NULL;
+    if (antes) {
+        uint8_t *ram_f = malloc(RAM);
+        void *est_f = g_estado;
+        CapRec *rec_f = rec;
+        size_t n_f = n;
+        memcpy(ram_f, g_ram, RAM);
+        g_antes_fin = ram_f;
+        g_antes_est = est_f;
+        g_antes_rec = rec_f;
+        g_antes_n = n_f;
+    }
+    int antes_quedan = 0;
     for (int rep = 0; rep < (reps > 0 ? reps : 1); rep++) {
+    if (antes && !antes_quedan) {
+        char a[3][400];
+        int v = 1;
+        if (sscanf(antes, "%399s %399s %399s %d", a[0], a[1], a[2], &v) == 4) {
+            FILE *x = fopen(a[0], "rb");
+            if (!x || fread(g_ram, 1, RAM, x) != RAM) return 1;
+            fclose(x);
+            g_estado = malloc(sw_state_size());
+            x = fopen(a[1], "rb");
+            if (!x || fread(g_estado, 1, sw_state_size(), x) != sw_state_size()) return 1;
+            fclose(x);
+            x = fopen(a[2], "rb");
+            fseek(x, 0, SEEK_END);
+            n = (size_t)ftell(x) / sizeof(CapRec);
+            fseek(x, 0, SEEK_SET);
+            rec = malloc(n * sizeof(CapRec) + 1);
+            if (fread(rec, sizeof(CapRec), n, x) != n) return 1;
+            fclose(x);
+            antes_quedan = v;
+            fprintf(stderr, "== antes: %s, %d vueltas\n", a[2], v);
+            antes = strchr(antes, ';');
+            antes = antes ? antes + 1 : "";
+        } else {
+            memcpy(g_ram, g_antes_fin, RAM);
+            g_estado = g_antes_est;
+            rec = g_antes_rec;
+            n = g_antes_n;
+            antes = NULL;
+            fprintf(stderr, "== la captura\n");
+        }
+    }
+    if (antes_quedan) {
+        antes_quedan--;
+        rep--;
+    }
     struct timespec rt0, rt1;
 #ifdef REPLAY_CALLGRIND
     if (rep == reps - 4) { /* medir solo las últimas vueltas (todo ya compilado) */

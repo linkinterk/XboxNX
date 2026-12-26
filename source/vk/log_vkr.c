@@ -1,5 +1,6 @@
-/* XboxNX: log_msg del núcleo Vulkan (vkr.c), a stderr (el registro de la app). */
+/* XboxNX: log_msg del núcleo Vulkan (vkr.c), a vulkan.txt (vk_log.h). */
 #include "log_vkr.h"
+#include "vk_log.h"
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -7,13 +8,13 @@ void log_msg(int level, const char *cat, const char *fmt, ...)
 {
     static const char *const lv[] = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "CRIT"};
     va_list ap;
+    char b[512];
     if (level < LOG_INFO)
         return;
-    fprintf(stderr, "[%s %s] ", cat, level >= 0 && level <= LOG_CRITICAL ? lv[level] : "?");
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
-    fputc('\n', stderr);
+    (level >= LOG_ERROR ? vk_say_error : vk_say)("[%s %s] %s\n", cat, level <= LOG_CRITICAL ? lv[level] : "?", b);
 }
 
 /* Lo que vkr.c toma del toolkit de h2nx (xboxrecomp), para XboxNX. */

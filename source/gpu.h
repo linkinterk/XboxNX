@@ -171,6 +171,7 @@ bool gpu_present_ui(const uint32_t *rgba, int w, int h);
 
 typedef struct GpuStats {
     unsigned draws, fallbacks, uploads, flushes, surfaces, textures;
+    unsigned lost; /* v0.20.18: veces que la gráfica se cayó y se abrió otra vez */
     unsigned vs_draws, vs_progs, vs_bad, vs_cached, vs_saved, vs_const_vec;
     unsigned vs_known, vs_pre; /* vertex shaders guardados en la SD de otras veces y cuántos ya se compilaron por adelantado */
     unsigned zp_reports, zp_zero, zp_blind; /* v0.22.7: informes de visibilidad escritos, con 0 y sin medir */
@@ -247,6 +248,9 @@ void gpu_direct(bool on);
 void gpu_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h);
 /* El recuadro de arriba a la izquierda (GPU_OV_W x GPU_OV_H, RGBA con alfa), o NULL. */
 void gpu_overlay(const uint32_t *rgba);
+/* v0.20.18: lo que dijo la gráfica (Vulkan) hasta ahora, a path; NULL: a
+ * switch/XboxNX/vulkan.txt. Sin Vulkan no hace nada. */
+void gpu_log_save(const char *path);
 
 /* Olvidar todas las superficies y texturas (otra ejecución, o la RAM cambió por otro lado). */
 void gpu_reset(void);

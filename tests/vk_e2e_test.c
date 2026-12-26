@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "gpu.h"
 #include "nv2a_sw.h"
+#include "vk/vkr.h"
 #define W 640
 #define H 480
 #define RAM (64u << 20)
@@ -251,6 +252,43 @@ static void mapas(void)
 }
 
 /* con un argumento: el programa ya quedó guardado por la corrida anterior */
+/* v0.20.18: una textura que se dibuja en todos los cuadros no se suelta por vieja
+ * (se soltaba a los 1800 cuadros aunque la gráfica la estuviera usando: en la
+ * Switch eso la tumba, y queda la pantalla negra con el juego andando) */
+static void en_uso(void)
+{
+    const uint32_t FD = 0x03400000u;
+    for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + FD))[i] = 0xFF00FFFFu;
+    unsigned antes = 0;
+    for (int k = 0; k < 3900; k++) {
+        if (k == 2) gpu_flush_surface(FA), antes = gpu_stats()->uploads; /* con lo anterior ya hecho */
+        quad(FA, FD, 0, 0, 8, 8, 0, false);
+        gpu_flush_surface_async(FA), gpu_end_frame();
+    }
+    gpu_flush_surface(FA);
+    printf("la misma textura 3900 cuadros: subida %u veces más\n", gpu_stats()->uploads - antes);
+    CHECK(gpu_stats()->uploads == antes);
+}
+
+/* v0.20.18: si la gráfica se cae, se abre otra vez y sigue dibujando igual */
+static void caida(void)
+{
+    const uint32_t FD = 0x03400000u, *pant = (uint32_t *)(void *)(ram + FA);
+    static uint32_t ref[W * H];
+    unsigned mal = 0, van = gpu_stats()->lost;
+    for (int k = 0; k < 6; k++) {
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u + (uint32_t)k, 0xF);
+        quad(FA, FD, 50, 50, 300, 300, 0, k & 1);
+        gpu_flush_surface(FA);
+        if (k == 0 || k == 1) memcpy(ref, pant, sizeof ref);
+        else for (int i = 0; i < W * H; i++) mal += (pant[i] & 0xFFFFFF) != ((i % W >= 50 && i % W < 300 && i / W >= 50 && i / W < 300) ? ref[W * 100 + 100] & 0xFFFFFF : (uint32_t)k);
+        if (k == 1 || k == 3) vkr_test_lose();
+        gpu_end_frame();
+    }
+    printf("caídas: %u, píxeles mal %u\n", gpu_stats()->lost - van, mal);
+    CHECK(gpu_stats()->lost - van == 2 && !mal && gpu_enabled());
+}
+
 int main(int argc, char **argv)
 {
     static uint32_t a[W * H], b[W * H];
@@ -444,6 +482,8 @@ int main(int argc, char **argv)
     unsigned progs = gpu_stats()->vs_progs;
     relieves();
     mapas();
+    en_uso();
+    caida();
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);
     CHECK(progs == 1 && gpu_stats()->vs_known >= (unsigned)(argc > 1));
     gpu_exit();

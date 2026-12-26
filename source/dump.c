@@ -2,6 +2,7 @@
  * XboxNX — volcado del estado (botón − en el registro de la ejecución).
  */
 #include "dump.h"
+#include "gpu.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -219,6 +220,8 @@ bool dump_state(const Runner *r, const XDisc *disc, const char *dir, char *msg, 
     crash_step("volcado: el texto");
     text(f, r);
     fclose(f);
+    snprintf(path, sizeof(path), "%s/vulkan.txt", dir); /* v0.20.18 */
+    gpu_log_save(path);
     crash_step("volcado: la RAM y las páginas");
     if (!write_file(dir, "ram.bin", vm->ram, VM_RAM_SIZE) ||
         !write_file(dir, "paginas.bin", vm->pt, (size_t)(1u << 20) * sizeof(uint32_t))) {

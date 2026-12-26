@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.18
+
+- **Pantalla negra con el juego andando** (con Vulkan): una textura que se dibujaba en todos los cuadros se soltaba «por vieja», a los 10 segundos con mucha memoria en uso o al minuto con poca, mientras el chip todavía la leía. En la Switch eso tumba la gráfica, y desde ahí no se dibuja nada más. Pasa en pantallas que no usan superficies aparte, como las de carga y algunos menús. Es la causa más probable de la pantalla negra al entrar a un juego de Conker.
+- **Si la gráfica se cae, se abre otra vez sola** y el juego sigue. Lo que estaba dibujado aparte (mapas de luz) queda gris hasta que el juego lo dibuje de nuevo.
+- **`vulkan.txt`**: lo que dicen XboxNX y el controlador cuando la gráfica falla, y cuánta memoria usa. Antes esos mensajes se perdían.
+- Un dibujo con textura 3D, mientras se compilaba su programa, la leía como mapa de cubo.
+
 ## 0.20.17
 
 - **Los colores de arcoíris del bar de Conker** (con Vulkan): cada objeto con brillo lee un mapa de luz de 32x32 que el juego dibuja una vez y sigue usando en los cuadros siguientes. XboxNX guardaba 16 superficies a la vez y el bar usa más de 26: soltaba mapas que todavía hacían falta y en su lugar se leía lo que hubiera en la RAM. Ahora guarda 128. Con el cupo lleno también se perdían dibujos, como algunas sombras.

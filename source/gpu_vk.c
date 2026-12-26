@@ -27,6 +27,7 @@
 #include "vsh_spv.h"
 #include "vsh_xform.h"
 #include "gfx.h"
+#include "vk/vk_log.h"
 #include "vk/vkr.h"
 
 #include <math.h>
@@ -70,7 +71,7 @@ static void note_front(uint32_t pa)
         memmove(s_front, s_front + 1, 7 * sizeof s_front[0]);
         s_front[7] = pa;
     }
-    fprintf(stderr, "[VK] superficie de pantalla %08X\n", pa);
+    vk_say("[VK] superficie de pantalla %08X\n", pa);
 }
 
 /* ------------------------------------------------- la pantalla directa */
@@ -182,7 +183,8 @@ static void collect(void)
     vkr_frame_release(V, slot);
 }
 
-bool gvk_direct_ready(void) { return V && s_direct_on && vkr_present_possible(V); }
+static volatile int s_reviving; /* cerrada un momento (revive): que nadie más tome la ventana */
+bool gvk_direct_ready(void) { return s_direct_on && (s_reviving || (V && vkr_present_possible(V))); }
 bool gvk_direct_failed(void) { return s_lost != 0; }
 bool gvk_direct_live(void) { return s_live != 0; }
 
@@ -237,9 +239,53 @@ bool gvk_init(GpuStats *st)
     if (!V) {
         return false;
     }
-    fprintf(stderr, "[VK] vkr listo\n");
+    vk_say("[VK] vkr listo\n");
     vs_load();
     return true;
+}
+
+/* v0.20.18: la gráfica se cayó (el controlador lo dice una vez y desde ahí no
+ * dibuja nada más: pantalla negra con el juego andando). Se cierra y se abre otra
+ * vez; las texturas y los programas salen de la RAM y de la SD. Lo que estaba
+ * dibujado en superficies (sombras, mapas de luz) se pierde hasta que el juego
+ * lo dibuje de nuevo. Cada caída deja en la Switch la memoria de la anterior sin
+ * soltar (el controlador no sabe si el chip todavía la usa), así que si se cae
+ * sin parar no se insiste: el dibujo pasa al procesador. */
+#define CAIDAS_MAX 4
+static void forget_all(void);
+static void vs_again(void);
+static uint64_t ns_now(void);
+static uint64_t s_caida_t[CAIDAS_MAX];
+static unsigned s_caidas;
+
+static void revive(void)
+{
+    uint64_t t = ns_now();
+    vkr_say_state(V, "se cayó");
+    vk_say_error("[VK] la gráfica se cayó en el cuadro %u (van %u): se abre otra vez\n", (unsigned)s_frame, s_caidas + 1);
+    bool stop = s_caidas >= CAIDAS_MAX && t - s_caida_t[s_caidas % CAIDAS_MAX] < 60000000000ull;
+    s_caida_t[s_caidas++ % CAIDAS_MAX] = t;
+    g_st->lost++;
+    s_pend = -1; /* ese cuadro ya no sale */
+    s_reviving = 1;
+    __sync_synchronize();
+    vkr_present_release(V);
+    vkr_destroy(V);
+    V = NULL;
+    forget_all();
+    if (!stop) {
+        V = vkr_create();
+    }
+    if (!V) {
+        s_live = 0;
+        s_lost = 1; /* main.c muestra la RAM, que dibuja el procesador */
+        s_reviving = 0;
+        vk_say_error("[VK] %s: dibuja el procesador\n", stop ? "se cae sin parar" : "no abrió");
+        return;
+    }
+    vs_again();
+    s_reviving = 0;
+    vk_say_error("[VK] lista otra vez en %u ms\n", (unsigned)((ns_now() - t) / 1000000u));
 }
 
 /* v0.20.9: al salir de la app. Antes no se cerraba nada: los hilos de vkr y la
@@ -250,10 +296,20 @@ void gvk_exit(void)
         return;
     }
     collect();
+    vkr_say_state(V, "al salir");
     vkr_present_release(V);
     s_live = 0;
     vkr_destroy(V);
     V = NULL;
+    vk_log_save(NULL);
+}
+
+void gvk_log_save(const char *path)
+{
+    if (V && !s_reviving) {
+        vkr_say_state(V, "ahora");
+    }
+    vk_log_save(path);
 }
 
 void gvk_set_ram(uint8_t *ram, uint32_t size)
@@ -270,6 +326,7 @@ static uint64_t hash64(const uint8_t *p, size_t n, uint64_t h);
 typedef struct {
     uint32_t pa, bytes, frame;
     uint64_t h;
+    bool lost; /* v0.20.18: se perdió con la gráfica (revive) y el juego no la ha dibujado otra vez */
 } Marca;
 static Marca s_marca[512];
 
@@ -322,7 +379,7 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint
             s_w = nw;
             s_h = nh;
             s_zmax = zmax;
-            fprintf(stderr, "[VK] destino principal %ux%u\n", nw, nh);
+            vk_say("[VK] destino principal %ux%u\n", nw, nh);
         } else if (zmax != s_zmax) {
             vkr_set_main_zmax(V, zmax);
             s_zmax = zmax;
@@ -342,6 +399,7 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint
             m->bytes = (uint32_t)w * (uint32_t)h * 2; /* las hay de 16 bits */
             m->h = marca_hash(pa, m->bytes);
             m->frame = s_frame;
+            m->lost = false;
         }
         s_off_pa = pa;
         s_off_frame = s_frame;
@@ -413,6 +471,7 @@ static VkrTex *texture_for(const GpuTex *t)
     if (!t->w || !t->h || t->w > 4096 || t->h > 4096) {
         return NULL;
     }
+    bool lost = false;
     if (!t->linear) { /* v0.20.17: ¿sigue siendo la superficie que se dibujó? Una vez por cuadro */
         Marca *k = marca(t->addr, false);
         if (k && k->frame != s_frame) {
@@ -422,6 +481,7 @@ static VkrTex *texture_for(const GpuTex *t)
                 vkr_offscreen_forget(V, t->addr);
             }
         }
+        lost = k && k->bytes && k->lost;
     }
     /* v0.22.4: la pantalla misma como textura (el menú de Halo 2, el
      * resplandor): lo dibujado hasta ahora. Antes salía el primer cuadro de esa
@@ -455,6 +515,12 @@ static VkrTex *texture_for(const GpuTex *t)
                 return ot;
             }
         }
+    }
+    if (lost && !t->cube && !t->depth) { /* en la RAM solo hay basura: gris hasta que lo dibuje */
+        static const uint32_t gris = 0xFF808080u;
+        const uint64_t key = 0x677269730001ull;
+        VkrTex *g = vkr_tex_find(V, key);
+        return g ? g : vkr_tex_create_ex(V, key, 1, 1, &gris, 0);
     }
     uint32_t gen = vkr_tex_gen(V);
     uint32_t slot = (t->addr * 2654435761u ^ t->fmt * 40503u ^ t->w ^ t->h << 12) % TEX_MEMO;
@@ -771,6 +837,28 @@ static uint64_t vs_key_of(const uint32_t *w, unsigned n)
     return h | 1;
 }
 
+static void vs_register(VsProg *p)
+{
+    size_t len = 0;
+    unsigned consts = 0;
+    uint32_t *spv = vsh_spv(&p->prog, &len, &p->mask, &consts);
+    if (spv) {
+        p->idx = vkr_vsh_register(V, (uint32_t)(p->key ^ p->key >> 32), spv, len, consts);
+        free(spv);
+    }
+}
+
+/* los que ya se conocían, en la gráfica recién abierta */
+static void vs_again(void)
+{
+    for (unsigned i = 0; i < s_nvs; i++) {
+        if (s_vs[i].idx >= 0) {
+            s_vs[i].idx = -1;
+            vs_register(&s_vs[i]);
+        }
+    }
+}
+
 static VsProg *vs_add(uint64_t key, const uint32_t *w, unsigned n)
 {
     if (s_nvs >= VS_MAX) {
@@ -786,13 +874,7 @@ static VsProg *vs_add(uint64_t key, const uint32_t *w, unsigned n)
     }
     s_vsh[i] = (uint16_t)s_nvs;
     if (nv2a_vsh_parse_program(&p->prog, w, n) == NV2AVPR_SUCCESS) {
-        size_t len = 0;
-        unsigned consts = 0;
-        uint32_t *spv = vsh_spv(&p->prog, &len, &p->mask, &consts);
-        if (spv) {
-            p->idx = vkr_vsh_register(V, (uint32_t)(key ^ key >> 32), spv, len, consts);
-            free(spv);
-        }
+        vs_register(p);
     }
     if (p->idx >= 0) {
         g_st->vs_progs++;
@@ -831,7 +913,7 @@ static void vs_load(void)
     if (!ok) { /* cortado a medias: se empieza otra vez */
         remove(vs_file());
     }
-    fprintf(stderr, "[VK] %u vertex programs guardados\n", s_nvs);
+    vk_say("[VK] %u vertex programs guardados\n", s_nvs);
 }
 
 static void vs_save(const uint32_t *w, uint32_t n)
@@ -854,7 +936,7 @@ static void vs_save(const uint32_t *w, uint32_t n)
 
 int gvk_vs_state(uint64_t key)
 {
-    if (!V || s_vs_off) {
+    if ((!V && !s_reviving) || s_vs_off) {
         return 2;
     }
     VsProg *p = vs_find(key);
@@ -1176,14 +1258,14 @@ static void show_main(uint32_t pa)
     }
     if (!s_live) {
         s_live = 1;
-        fprintf(stderr, "[VK] pantalla directa\n");
+        vk_say("[VK] pantalla directa\n");
     }
     /* entre cuadros: la escala y el tamaño de la ventana (rehace el destino) */
     if (a_scale != s_want_scale || a_w != s_win_w || a_h != s_win_h) {
         a_scale = s_want_scale, a_w = s_win_w, a_h = s_win_h;
         collect();
         if (vkr_set_display(V, a_w, a_h, (float)a_scale)) {
-            fprintf(stderr, "[VK] escala %ux, ventana %ux%u\n", a_scale, a_w, a_h);
+            vk_say("[VK] escala %ux, ventana %ux%u\n", a_scale, a_w, a_h);
         }
     }
 }
@@ -1267,8 +1349,30 @@ void gvk_query_poll(void)
     }
 }
 
+/* todo lo que se recordaba de la gráfica que ya no está */
+static void forget_all(void)
+{
+    s_w = s_h = s_pitch = 0;
+    s_zmax = 0;
+    s_off_pa = s_off_frame = 0;
+    a_scale = a_w = a_h = 0;
+    for (unsigned i = 0; i < 512; i++) {
+        s_marca[i].lost = s_marca[i].bytes != 0;
+    }
+    memset(s_memo, 0, sizeof s_memo);
+    memset(&s_self, 0, sizeof s_self);
+    s_vsc_gen++;
+}
+
 void gvk_end_frame(void)
 {
+    const char *e = getenv("XBOXNX_VK_CAERSE"); /* pruebas: se cae en ese cuadro */
+    if (V && e && (unsigned)atoi(e) == s_frame) {
+        vkr_test_lose();
+    }
+    if (V && vkr_lost()) {
+        revive();
+    }
     s_frame++;
     gvk_query_poll();
 }
