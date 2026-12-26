@@ -191,7 +191,9 @@ jobs:
           {
             echo '**Instalar:** copia `XboxNX_vulkan.nro` a `sd:/switch/` y tu ISO a `sd:/xbox/`. Ábrelo desde el Homebrew Menu manteniendo R al abrir un juego. No hace falta nada más.'
             echo
-            echo '**Para jugar en línea:** `Preparar_Insignia.html` es una guía que se abre en el navegador de la computadora: explica cómo crear tu propia consola y tu cuenta, y prepara los archivos.'
+            echo '**Para jugar entre consolas en el mismo Wi-Fi (System Link):** no hace falta cuenta ni EEPROM. En el menú (− y +) > Red, elige System Link en cada consola y vuelve a abrir el juego.'
+            echo
+            echo '**Para jugar en línea (Xbox Live, con Insignia):** `Preparar_Insignia.html` es una guía que se abre en el navegador de la computadora: explica cómo crear tu propia consola y tu cuenta, y prepara los archivos.'
             echo
             echo '`XboxNX.nro` es la de OpenGL, por si la otra falla. Los `.elf` son para depurar.'
             echo

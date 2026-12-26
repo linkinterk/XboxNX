@@ -90,9 +90,17 @@ En el menú, pestaña **Red**. Vale al volver a abrir el juego.
 
 ### System Link
 
-Todas las consolas en la misma red Wi-Fi. Usa el mismo formato que
-[h2nx](https://github.com/dukeflywalker/h2nx) (tramas en UDP, puerto 30740). Las
-consolas tienen que llevar la misma versión del juego.
+Para jugar entre consolas cercanas. **No pide cuenta, EEPROM ni Insignia**, y no hay que
+preparar nada:
+
+1. En cada consola: **− y +** → **Red** → **Red del Xbox: System Link (Wi-Fi)**.
+2. Vuelve a abrir el juego.
+3. Dentro del juego, entra a su opción de System Link.
+
+Todas en el mismo Wi-Fi, con el mismo juego y la misma opción en **Red**: con Insignia, Halo 2 va
+en la versión 1.5, y en System Link, en la del disco, y así no se ven entre ellas. *Experimental.*
+
+Usa el mismo formato que [h2nx](https://github.com/dukeflywalker/h2nx) (tramas en UDP, puerto 30740).
 
 ### Insignia (Xbox Live)
 
