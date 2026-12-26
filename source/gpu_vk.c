@@ -362,11 +362,29 @@ static Marca *marca(uint32_t pa, bool nueva)
 
 /* ------------------------------------------------------------ destino */
 
+/* cuántos dibujos van en un envío, a lo sumo (un cuadro normal no llega) */
+static uint32_t part_size(void)
+{
+    static uint32_t n;
+    if (!n) {
+        const char *e = getenv("XBOXNX_VK_PARTE"); /* pruebas */
+        n = e && atoi(e) > 0 ? (uint32_t)atoi(e) : 6000;
+    }
+    return n;
+}
+
 static uint32_t s_off_pa, s_off_frame; /* la última superficie puesta */
 static bool use_target(uint32_t pa, uint32_t pitch, bool swz, int w, int h, uint32_t zeta, float zmax)
 {
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
         return false;
+    }
+    if (vkr_heavy(V, part_size())) { /* v0.20.20: un cuadro enorme (cargando un nivel), por partes */
+        collect();
+        vkr_split(V);
+        if (g_st->splits++ % 500 == 0) {
+            vk_say("[VK] cuadro %u: es demasiado para un envío, va por partes (van %u)\n", (unsigned)s_frame, g_st->splits);
+        }
     }
     if (is_front(pa) && !swz && w >= 320 && h >= 240) {
         vkr_offscreen_done(V);

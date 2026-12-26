@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.20
+
+- **Conker: la pantalla negra y el cierre al entrar a un juego** (con Vulkan). Al cargar un nivel, Conker hace unos 85 000 dibujos sin mostrar un cuadro, y XboxNX los juntaba todos en un solo envío de 128 MB: se perdían dibujos y la gráfica de la Switch se caía. Ahora un cuadro así va por partes. Lo que decía la 0.20.18 (una textura soltada antes de tiempo) era una falla de verdad, pero no la causa de esto.
+- **En tu GitHub queda solo lo último**: cada envío reemplaza al anterior, sin historia que ocupe espacio.
+- **La captura de un cuadro también va a tu GitHub**, comprimida. Con Insignia encendido no, porque la RAM llevaría datos de tu cuenta.
+- También va el informe de Atmosphère cuando XboxNX se cierra sin aviso, sin los volcados de la pila.
+
 ## 0.20.19
 
 - **Los registros se pueden mandar solos a tu GitHub**, sin sacar archivos de la tarjeta: a un repositorio privado tuyo, con un token limitado que pones en `github_token.txt` (los pasos, en el README). Salen al abrir XboxNX, con lo que dejó la vez anterior aunque se haya cerrado por un error; cuando un juego se detiene; y desde el menú, pestaña Sistema. Solo registros de texto: nunca la EEPROM, las claves, la RAM, los volcados ni las partidas. Sin ese archivo no se manda nada.

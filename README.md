@@ -131,8 +131,12 @@ XboxNX manda lo que haya cambiado al abrirse (lo que dejó la vez anterior, tamb
 cerró por un error), cuando un juego se detiene, y al pedirlo en el menú, pestaña
 **Sistema**. Si no hay red, sale la próxima vez.
 
-Van solo los registros de texto de la tabla de arriba. **Nunca** la EEPROM, las claves, la
-cuenta, los volcados, la RAM, las partidas ni la ISO; en `red.txt` se tapa la mitad de cada
+En el repositorio queda **solo lo último**: cada envío reemplaza al anterior, sin historia.
+
+Van los registros de texto de la tabla de arriba, en `registros.txt`, y la última captura de
+un cuadro si haces una (− y L3 al jugar, o en el menú). La captura lleva la RAM del juego,
+así que **con Insignia encendido no se manda**. **Nunca** van la EEPROM, las claves, la
+cuenta, los volcados enteros, las partidas ni la ISO; en `red.txt` se tapa la mitad de cada
 dirección IP. Si el repositorio es público no se manda nada, y los tokens clásicos
 (`ghp_...`), que abren toda la cuenta, no se aceptan. No le pases el token a nadie.
 

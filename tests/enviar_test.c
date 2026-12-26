@@ -36,7 +36,7 @@ static void espera(void)
 {
     while (env_estado() == ENV_ENVIANDO) usleep(5000);
 }
-/* lo que recibió el servidor: cuántos, y el texto del último */
+/* cuántas veces cambió la rama, y el texto que tiene ahora */
 static int recibidos(char *o, size_t n)
 {
     FILE *f = fopen("build-test/github/cuantos", "r");
@@ -46,7 +46,7 @@ static int recibidos(char *o, size_t n)
         fclose(f);
     }
     o[0] = 0;
-    f = fopen("build-test/github/ultimo", "rb");
+    f = fopen("build-test/github/arbol/registros.txt", "rb");
     if (f) {
         o[fread(o, 1, n - 1, f)] = 0;
         fclose(f);
@@ -76,6 +76,11 @@ int main(int argc, char **argv)
         c[env_sin_ip(c, 7)] = 0;
         CHECK(!strcmp(c, "7.7.x.x"));
     }
+    {
+        char t[] = "Exception Info:\n    X[00]: 0000001234ABCDEF\nStack Dump:   00 01 02 03 04 05 06 07 08 09\n    00000012 de ad be ef de ad be ef de ad\n  Backtrace: XboxNX + 0x12\n";
+        t[env_sin_bytes(t, strlen(t))] = 0;
+        CHECK(!strcmp(t, "Exception Info:\n    X[00]: 0000001234ABCDEF\n  Backtrace: XboxNX + 0x12\n"));
+    }
     if (argc < 2) {
         printf(fails ? "%d fallas\n" : "todo bien (enviar, sin red)\n", fails);
         return fails != 0;
@@ -101,7 +106,9 @@ int main(int argc, char **argv)
     espera();
     CHECK(env_estado() == ENV_LISTO);
     printf("%s\n", texto());
-    CHECK(recibidos(o, sizeof(o)) == n0 + 1 && !hay("por_enviar.txt"));
+    CHECK(recibidos(o, sizeof(o)) == n0 + 2 && !hay("por_enviar.txt")); /* el que estrena el repositorio, y el envío */
+    CHECK(access("build-test/github/arbol/vieja.txt", F_OK) != 0); /* lo que no es nuestro se quita */
+    n0++;
     CHECK(strstr(o, "pc +0x123") && strstr(o, "mmu fault") && strstr(o, "34.56.x.x:3074") && !strstr(o, "78.90"));
     CHECK(!strstr(o, "SECRETO") && !strstr(o, "github_pat_"));
 
@@ -111,7 +118,19 @@ int main(int argc, char **argv)
     pon("diagnostico.txt", "se detuvo\n");
     CHECK(env_enviar("cambió uno"));
     espera();
-    CHECK(recibidos(o, sizeof(o)) == n0 + 2 && strstr(o, "se detuvo") && !strstr(o, "mmu fault") && strstr(o, "cambió uno"));
+    CHECK(recibidos(o, sizeof(o)) == n0 + 2 && strstr(o, "se detuvo") && strstr(o, "mmu fault") && strstr(o, "cambió uno")); /* van todos: solo queda el último */
+    CHECK(strstr(o, "diagnostico.txt · 10 bytes") && strstr(o, "· nuevo ========\nse detuvo"));
+
+    /* la captura de un cuadro: se suma, y los registros siguen */
+    mkdir(D "cap", 0777);
+    pon("cap/cuadro.bin", "EL-CUADRO");
+    pon("cap/cuadro_ram.bin", "LA-RAM");
+    pon("cap/cuadro_estado.bin", "EL-ESTADO");
+    CHECK(env_captura(D "cap"));
+    espera();
+    CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == n0 + 3 && strstr(o, "se detuvo"));
+    CHECK(system("test \"$(zcat build-test/github/arbol/captura_ram.bin.gz)$(zcat build-test/github/arbol/captura_cuadro.bin.gz)$(zcat build-test/github/arbol/captura_estado.bin.gz)\" = LA-RAMEL-CUADROEL-ESTADO") == 0);
+    n0++;
 
     modo("caido"); /* sin red: queda guardado, y sale con lo siguiente */
     pon("vulkan.txt", "antes de cerrarse\n");
@@ -124,6 +143,7 @@ int main(int argc, char **argv)
     env_init(D, "9.9.9");
     espera();
     CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == n0 + 3 && strstr(o, "antes de cerrarse") && strstr(o, "otro cierre") && !hay("por_enviar.txt"));
+    CHECK(access("build-test/github/arbol/captura_ram.bin.gz", F_OK) == 0); /* la captura de antes sigue */
 
     static const struct { const char *modo, *dice; } M[] = {{"publico", "es público"}, {"401", "venció"}, {"sin_repo", "no llega"}, {"sin_permiso", "Contents"}};
     for (size_t i = 0; i < sizeof(M) / sizeof(M[0]); i++) {
@@ -137,11 +157,10 @@ int main(int argc, char **argv)
         printf("%s: %s\n", M[i].modo, texto());
         CHECK(env_estado() == ENV_ERROR && strstr(texto(), M[i].dice) && hay("por_enviar.txt") && recibidos(o, sizeof(o)) == n0 + 3);
     }
-    modo("repetido"); /* el nombre ya existe: con otro */
-    CHECK(env_enviar("nombre repetido"));
-    espera();
-    CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == n0 + 4 && strstr(o, "caso 0") && strstr(o, "caso 3"));
     modo("");
+    CHECK(env_enviar("ya con permiso"));
+    espera();
+    CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == n0 + 4 && strstr(o, "caso 3") && !strstr(o, "caso 0"));
 
     char *g = malloc(3 << 20); /* uno grande: el principio y el final */
     memset(g, 'a', 3 << 20);
@@ -151,7 +170,7 @@ int main(int argc, char **argv)
     env_enviar("grande"), env_enviar("dos seguidas"), env_enviar("tres");
     espera();
     recibidos(o, sizeof(o));
-    CHECK(strstr(o, "PRIMERA") && strstr(o, "ULTIMA") && strstr(o, "KB que no se mandan") && strlen(o) < 600u << 10);
+    CHECK(strstr(o, "PRIMERA") && strstr(o, "ULTIMA") && strstr(o, "KB que no se mandan") && strlen(o) < 620u << 10);
 
     modo("lento"); /* salir en medio: corta pronto y no pierde nada */
     pon("vulkan.txt", "al salir\n");

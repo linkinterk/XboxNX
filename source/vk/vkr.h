@@ -163,6 +163,11 @@ uint32_t vkr_tex_flags(const VkrTex *t);
  * vkr_destroy and vkr_create. vkr_test_lose: as if it had, for the tests.
  * vkr_say_state: memory, textures and targets, to vulkan.txt. */
 int vkr_lost(void);
+/* XboxNX v0.20.20: a frame too large for one submit (see vkr.c): 1 with `work`
+ * draws or more recorded, or the vertex buffer filling up; and send that part.
+ * The caller has no frame submitted and not released. */
+int vkr_heavy(const VkrContext *c, uint32_t work);
+int vkr_split(VkrContext *c);
 void vkr_test_lose(void);
 void vkr_say_state(const VkrContext *c, const char *why);
 uint32_t vkr_tex_generation(VkrContext *c);   /* changes when all textures were freed */

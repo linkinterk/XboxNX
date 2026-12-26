@@ -289,6 +289,25 @@ static void caida(void)
     CHECK(gpu_stats()->lost - van == 2 && !mal && gpu_enabled());
 }
 
+/* v0.20.20: 76800 dibujos sin mostrar un cuadro (Conker, al cargar un nivel):
+ * ninguno se pierde, y ningún envío pasa del tamaño que la Switch aguanta */
+static void carga(void)
+{
+    const uint32_t FC = 0x02800000u, FD = 0x03400000u, *pant = (uint32_t *)(void *)(ram + FA);
+    for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + FD))[i] = 0xFF3366CCu;
+    unsigned van = gpu_stats()->splits, caen = gpu_stats()->lost;
+    gpu_clear_color(FC, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+    for (int y = 0; y < H; y += 2)
+        for (int x = 0; x < W; x += 2) quad(FC, FD, x, y, x + 2, y + 2, 0, false);
+    gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+    quad(FA, FC, 0, 0, W, H, 0, false);
+    gpu_flush_surface(FA), gpu_end_frame();
+    int mal = 0;
+    for (int i = 0; i < W * H; i++) mal += (pant[i] & 0xFFFFFF) != 0x3366CC;
+    printf("76800 dibujos en un cuadro: %d píxeles mal, en %u partes\n", mal, gpu_stats()->splits - van + 1);
+    CHECK(!mal && gpu_stats()->splits - van >= 10 && gpu_stats()->lost == caen);
+}
+
 int main(int argc, char **argv)
 {
     static uint32_t a[W * H], b[W * H];
@@ -484,6 +503,7 @@ int main(int argc, char **argv)
     mapas();
     en_uso();
     caida();
+    carga();
     printf("8 mallas de %d vértices: hilo del juego %.2f ms -> %.2f ms; hilo de la GPU %.2f -> %.2f ms\n", (GX + 1) * (GY + 1), cpu / 1e6, gpu / 1e6, busy_c / 1e6, busy_g / 1e6);
     CHECK(progs == 1 && gpu_stats()->vs_known >= (unsigned)(argc > 1));
     gpu_exit();

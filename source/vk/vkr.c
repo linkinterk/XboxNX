@@ -216,6 +216,7 @@ typedef struct {
     uint8_t *rbh_map;
     int rbh_noncoherent;
     int busy;                       /* submitted, read-back not released yet */
+    int split;                      /* XboxNX: part of a frame (vkr_split): nobody reads it back */
     /* RECOMP_VKR_GPUPROF: a timestamp after every draw of the frame */
     VkQueryPool qp;
     uint32_t nq;
@@ -455,6 +456,7 @@ struct VkrContext {
     uint8_t *buf_map;
     uint32_t buf_used;
     uint32_t upload_serial;         /* bumped whenever buf_used restarts */
+    uint32_t work;                  /* XboxNX: draws and passes recorded since the last submit (vkr_heavy) */
     uint64_t dyn_key;               /* h2nx: vkr_dyn_set's texture now (0: none) */
     uint32_t dyn_next, dyn_extra;
 
@@ -3676,7 +3678,47 @@ static int flush_wait(VkrContext *c)
     c->up_tex = c->up_hd = c->up_draw = 0;
     c->up_full_said = 0;
     c->upload_serial++;
+    c->work = 0;
     return 1;
+}
+
+/* XboxNX v0.20.20: a frame goes to the GPU at its flip. Loading a level, Conker
+ * bakes its light maps with 85000 draws and no flip: one submit of 128 MB of
+ * commands, that filled the vertex buffer (draws lost) and that the Switch's
+ * driver could not pass on ("native submission pressure", then the device lost
+ * and a black screen from there on). A frame that large goes in parts: this one
+ * is submitted, and the recording goes on in the next slot, which is waited for
+ * if the GPU still has it. The caller releases the frames it was reading first
+ * (a slot not released would never be free). 0: could not. */
+int vkr_heavy(const VkrContext *c, uint32_t work)
+{
+    return c->recording && (c->work >= work || c->buf_used > VKR_BUF_BYTES / 4 * 3);
+}
+
+static void gt_end(VkrContext *c);
+static int begin_cmd(VkrContext *c);
+int vkr_split(VkrContext *c)
+{
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkCommandBuffer list[2];
+    int slot = c->cur;
+    if (!c->recording)
+        return 1;
+    end_pass(c);
+    gt_end(c);
+    CK(vkEndCommandBuffer(c->cmd));
+    c->recording = 0;
+    si.commandBufferCount = submit_list(c, slot, c->cmd, list); si.pCommandBuffers = list;
+    CK(vkQueueSubmit(c->queue, 1, &si, c->fence));
+    c->fr[slot].split = 1;
+    use_frame(c, (slot + 1) % VKR_FRAMES);
+    c->fr[c->cur].qreset = 0;
+    c->buf_used = 0;
+    c->up_tex = c->up_hd = c->up_draw = 0;
+    c->up_full_said = 0;
+    c->upload_serial++;
+    c->work = 0;
+    return begin_cmd(c);                /* at once: a target may be in use, and leaving it records */
 }
 
 void vkr_offscreen_done(VkrContext *c);
@@ -4119,6 +4161,12 @@ static int begin_cmd(VkrContext *c)
     unsigned long long sw0;
     if (c->recording) return 1;
     sw0 = g_rpz_on && c->fr[c->cur].busy ? rpz_now_h() : 0;
+    if (c->fr[c->cur].split) {              /* XboxNX: only the GPU still has it */
+        VkrFrame *fr = &c->fr[c->cur];
+        CK(wait_fence_logged(c, fr->fence, "part of a frame", c->cur));
+        __atomic_store_n(&fr->oq_done, __atomic_load_n(&fr->oq_serial, __ATOMIC_RELAXED), __ATOMIC_RELEASE);
+        fr->split = 0;
+    }
     /* The frame's previous use must be rendered and read back. */
     pthread_mutex_lock(&c->lock);
     if (c->fr[c->cur].busy && pace_on()) {
@@ -4224,6 +4272,7 @@ static void begin_pass(VkrContext *c)
     VkRect2D sc = {{0, 0}, {c->sw, c->sh}};   /* render area: the whole target */
     if (c->in_pass) return;
     c->fr[c->cur].npass++;
+    c->work += 4;
     if (c->cur_off < 0)
         c->main_gen++;
     ca.imageView = c->color_view; ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -5468,6 +5517,7 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
     const int vol = st->vol == 1 && !c->pipe_kind && c->white_vol;
     const VkrTex *none = vol ? c->white_vol : c->white_cube;
 
+    c->work++;
     if (!vkr_dedup(c) || !b->valid) {
         memset(b, 0, sizeof *b);
         b->valid = 1;
@@ -7591,6 +7641,7 @@ int vkr_flip_submit(VkrContext *c)
     c->up_tex = c->up_hd = c->up_draw = 0;
     c->up_full_said = 0;
     c->upload_serial++;
+    c->work = 0;
     if (c->flip_serial % 600 == 599 && (c->vs_prog_draws || c->vs_interp_draws)) {
         static int on = -1;
         if (on < 0) on = getenv("RECOMP_VKR_STATS") != NULL;

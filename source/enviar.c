@@ -1,8 +1,12 @@
 /* v0.20.19: los registros a un repositorio privado de GitHub (enviar.h).
  *
  * Lo que se junta va primero a por_enviar.txt: si no hay red o se cierra la app,
- * sale la próxima vez. enviados.txt guarda la firma de cada archivo, para mandar
- * solo los que cambiaron. */
+ * sale la próxima vez. enviados.txt guarda la firma de cada archivo: si ninguno
+ * cambió, no se manda nada.
+ *
+ * v0.20.20: en el repositorio queda solo lo último. Cada envío es un commit sin
+ * padre que reemplaza al anterior (blobs, árbol, commit y la rama a la fuerza):
+ * no se junta historia, y GitHub borra lo que ya nadie usa. */
 #include "enviar.h"
 
 #include <curl/curl.h>
@@ -14,6 +18,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <zlib.h>
 #ifdef __SWITCH__
 #include <switch.h>
 #endif
@@ -25,14 +30,16 @@ static const char *const k_files[] = {
     "cierre.txt",      "cierre.txt.ant",  "caja_negra_anterior.txt", "caja_negra.txt", "vulkan.txt", "vulkan_anterior.txt",
     "diagnostico.txt", "parada.txt",      "resumen.txt",             "perfil.txt",     "salida.txt", "gpu.txt",
     "gpu_fallo.txt",   "pantalla.txt",    "reinicios.txt",           "red.txt",        "ajustes.txt",
+    "cierre_atmosphere.txt",
 };
 #define NFILES (sizeof(k_files) / sizeof(k_files[0]))
 #define HEAD_MAX (96u << 10)   /* de un archivo grande, el principio... */
 #define TAIL_MAX (416u << 10)  /* ... y lo último */
-#define PEND_MAX (4u << 20)
+#define PEND_MAX (16u << 20)
 
 static struct {
-    char dir[200], version[24], token[260], repo[120];
+    char dir[200], version[24], token[260], repo[120], rama[64];
+    char cap[256]; /* la carpeta de la captura que falta mandar (con lock) */
     char texto[200];
     atomic_int estado, stop, otra;
     atomic_uint cambios;
@@ -114,6 +121,44 @@ size_t env_sin_ip(char *p, size_t n)
         } else {
             p[o++] = p[i++];
         }
+    }
+    return o;
+}
+
+/* El informe de Atmosphère, sin los volcados de la pila: las líneas con ocho
+ * bytes seguidos en hexadecimal ("00 1A 2B ..."). */
+size_t env_sin_bytes(char *p, size_t n)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        unsigned run = 0, best = 0;
+        while (e < n && p[e] != '\n') {
+            e++;
+        }
+        for (size_t k = i; k < e;) {
+            size_t t = k;
+            while (t < e && ((p[t] >= '0' && p[t] <= '9') || ((p[t] | 32) >= 'a' && (p[t] | 32) <= 'f'))) {
+                t++;
+            }
+            if (t - k == 2 && (t == e || p[t] == ' ' || p[t] == '\r')) {
+                run++;
+                best = run > best ? run : best;
+                k = t + 1;
+            } else {
+                run = 0;
+                while (k < e && p[k] != ' ') {
+                    k++;
+                }
+                k++;
+            }
+        }
+        size_t end = e < n ? e + 1 : e;
+        if (best < 8) {
+            memmove(p + o, p + i, end - i);
+            o += end - i;
+        }
+        i = end;
     }
     return o;
 }
@@ -224,7 +269,8 @@ static void hora(char *o, size_t n, const char *fmt, time_t t)
     strftime(o, n, fmt, &tm);
 }
 
-/* Lo que cambió desde la última vez, a por_enviar.txt. Devuelve cuántos. */
+/* Todos los registros a por_enviar.txt, si alguno cambió desde la última vez.
+ * Devuelve cuántos cambiaron. */
 static int junta(const char *por)
 {
     char p[256], when[40];
@@ -261,28 +307,28 @@ static int junta(const char *por)
         }
         if (!strcmp(k_files[i], "red.txt")) {
             c.n = env_sin_ip(c.p, c.n);
+        } else if (!strcmp(k_files[i], "cierre_atmosphere.txt")) {
+            c.n = env_sin_bytes(c.p, c.n);
         }
         act_sha256(c.p, c.n, sha);
         for (int k = 0; k < 8; k++) {
             snprintf(hx + k * 2, 3, "%02x", sha[k]);
         }
-        if (strcmp(hx, sent[i]) != 0) {
-            when[0] = 0;
-            if (st.st_mtime > 0) {
-                hora(when, sizeof(when), " · %Y-%m-%d %H:%M:%S", st.st_mtime);
-            }
-            if (addf(&b, "\n======== %s · %ld bytes%s ========\n", k_files[i], (long)st.st_size, when) && add(&b, c.p, c.n) && add(&b, "\n", 1)) {
-                memcpy(sent[i], hx, sizeof(hx));
-                n++;
-            }
+        bool nuevo = strcmp(hx, sent[i]) != 0;
+        when[0] = 0;
+        if (st.st_mtime > 0) {
+            hora(when, sizeof(when), " · %Y-%m-%d %H:%M:%S", st.st_mtime);
+        }
+        if (addf(&b, "\n======== %s · %ld bytes%s%s ========\n", k_files[i], (long)st.st_size, when, nuevo ? " · nuevo" : "") &&
+            add(&b, c.p, c.n) && add(&b, "\n", 1) && nuevo) {
+            memcpy(sent[i], hx, sizeof(hx));
+            n++;
         }
         free(c.p);
     }
     if (n) {
-        struct stat st;
         path_of(p, sizeof(p), "por_enviar.txt");
-        bool mas = stat(p, &st) == 0 && st.st_size > 0 && (size_t)st.st_size + b.n <= PEND_MAX;
-        f = fopen(p, mas ? "ab" : "wb");
+        f = fopen(p, "wb");
         bool ok = f && fwrite(b.p, 1, b.n, f) == b.n;
         if (f && fclose(f) != 0) {
             ok = false;
@@ -318,8 +364,8 @@ static int progreso(void *u, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_
     return atomic_load(&E.stop);
 }
 
-/* body NULL: GET; si no, PUT. El código de HTTP, o 0 si no hubo respuesta. */
-static long pide(CURL *c, const char *path, const char *body, size_t n, Buf *out)
+/* body NULL: GET. El código de HTTP, o 0 si no hubo respuesta. */
+static long pide(CURL *c, const char *metodo, const char *path, const char *body, size_t n, Buf *out)
 {
     char url[400], auth[300];
     long code = 0;
@@ -358,7 +404,7 @@ static long pide(CURL *c, const char *path, const char *body, size_t n, Buf *out
     if (body) {
         curl_easy_setopt(c, CURLOPT_POSTFIELDS, body);
         curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)n);
-        curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, "PUT");
+        curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, metodo);
     }
     CURLcode r = curl_easy_perform(c);
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
@@ -380,7 +426,7 @@ static bool sin_red(void)
 static bool busca_repo(CURL *c, Buf *o)
 {
     char user[60], path[160];
-    long r = pide(c, "/user", NULL, 0, o);
+    long r = pide(c, "GET", "/user", NULL, 0, o);
     const char *v = r == 200 ? js_val(o->p, "login") : NULL;
     if (!r) {
         return sin_red();
@@ -394,7 +440,7 @@ static bool busca_repo(CURL *c, Buf *o)
         return false;
     }
     snprintf(path, sizeof(path), "/repos/%s/%s", user, ENV_REPO);
-    r = pide(c, path, NULL, 0, o);
+    r = pide(c, "GET", path, NULL, 0, o);
     if (!r) {
         return sin_red();
     }
@@ -409,69 +455,221 @@ static bool busca_repo(CURL *c, Buf *o)
         return false;
     }
     snprintf(E.repo, sizeof(E.repo), "%s/%s", user, ENV_REPO);
+    v = js_val(o->p, "default_branch");
+    if (!v || sscanf(v, "\"%63[A-Za-z0-9._/-]\"", E.rama) != 1) {
+        snprintf(E.rama, sizeof(E.rama), "main");
+    }
     return true;
+}
+
+/* GitHub dijo que no: qué falta. */
+static bool no_pudo(long r)
+{
+    if (!r) {
+        return sin_red();
+    }
+    E.repo[0] = 0; /* la próxima vez se mira otra vez */
+    cambia(ENV_ERROR, r == 403 || r == 404 ? "Registros: al token le falta el permiso Contents: Read and write" :
+           r == 401 ? "Registros: GitHub no acepta el token (¿venció?)" : "Registros: GitHub contestó con un error (%ld)", r);
+    return false;
+}
+
+/* los nombres que puede haber en el repositorio; lo demás se quita */
+#define NOM_REG "registros.txt"
+static const char *const k_nombres[] = {NOM_REG, "captura_cuadro.bin.gz", "captura_ram.bin.gz", "captura_estado.bin.gz"};
+#define NNOM (sizeof(k_nombres) / sizeof(k_nombres[0]))
+
+static bool sha_de(const char *j, const char *key, char o[41])
+{
+    const char *v = j ? js_val(j, key) : NULL;
+    return v && sscanf(v, "\"%40[0-9a-f]\"", o) == 1 && strlen(o) == 40;
+}
+
+/* Sube un archivo; su firma de git a sha. */
+static long sube_uno(CURL *c, const void *p, size_t n, Buf *o, char sha[41])
+{
+    static const char ini[] = "{\"encoding\":\"base64\",\"content\":\"";
+    char path[180];
+    size_t h = sizeof(ini) - 1;
+    char *b = malloc(h + (n + 2) / 3 * 4 + 3);
+    if (!b) {
+        return 507;
+    }
+    memcpy(b, ini, h);
+    size_t k = h + env_base64(p, n, b + h);
+    memcpy(b + k, "\"}", 3);
+    snprintf(path, sizeof(path), "/repos/%s/git/blobs", E.repo);
+    long r = pide(c, "POST", path, b, k + 2, o);
+    free(b);
+    return r == 201 && !sha_de(o->p, "sha", sha) ? 502 : r;
+}
+
+/* El repositorio queda con lo que hay en nuevo[] (los que tienen firma) y, de
+ * los demás de k_nombres, con el que ya tenía. Sin historia. */
+static bool publica(CURL *c, Buf *o, char nuevo[NNOM][41])
+{
+    char path[260], sha[41];
+    Buf b = {0};
+    snprintf(path, sizeof(path), "/repos/%s/git/trees/%s", E.repo, E.rama);
+    long r = pide(c, "GET", path, NULL, 0, o);
+    if (r != 200) {
+        return no_pudo(r);
+    }
+    addf(&b, "{\"tree\":[");
+    bool coma = false;
+    for (size_t i = 0; i < NNOM; i++) {
+        char k[60];
+        const char *q = NULL;
+        if (!nuevo[i][0]) {
+            snprintf(k, sizeof(k), "\"%s\"", k_nombres[i]);
+            q = strstr(o->p, k);
+        }
+        if (nuevo[i][0] || sha_de(q, "sha", sha)) {
+            addf(&b, "%s{\"path\":\"%s\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"%s\"}", coma ? "," : "", k_nombres[i],
+                 nuevo[i][0] ? nuevo[i] : sha);
+            coma = true;
+        }
+    }
+    addf(&b, "]}");
+    snprintf(path, sizeof(path), "/repos/%s/git/trees", E.repo);
+    r = pide(c, "POST", path, b.p, b.n, o);
+    bool ok = r == 201 && sha_de(o->p, "sha", sha);
+    if (ok) {
+        char when[40];
+        hora(when, sizeof(when), "%Y-%m-%d %H:%M:%S", time(NULL));
+        b.n = 0;
+        addf(&b, "{\"message\":\"XboxNX %s, %s\",\"tree\":\"%s\",\"parents\":[]}", E.version, when, sha);
+        snprintf(path, sizeof(path), "/repos/%s/git/commits", E.repo);
+        r = pide(c, "POST", path, b.p, b.n, o);
+        ok = r == 201 && sha_de(o->p, "sha", sha);
+    }
+    if (ok) {
+        b.n = 0;
+        addf(&b, "{\"sha\":\"%s\",\"force\":true}", sha);
+        snprintf(path, sizeof(path), "/repos/%s/git/refs/heads/%s", E.repo, E.rama);
+        r = pide(c, "PATCH", path, b.p, b.n, o);
+        ok = r == 200;
+    }
+    free(b.p);
+    return ok || no_pudo(r);
+}
+
+/* Un repositorio recién creado no tiene ni una rama: se le pone un archivo. */
+static bool estrena(CURL *c, Buf *o)
+{
+    char path[260];
+    snprintf(path, sizeof(path), "/repos/%s/git/trees/%s", E.repo, E.rama);
+    long r = pide(c, "GET", path, NULL, 0, o);
+    if (r == 200) {
+        return true;
+    }
+    if (r != 404 && r != 409) {
+        return no_pudo(r);
+    }
+    static const char b[] = "{\"message\":\"XboxNX\",\"content\":\"WGJveE5YCg==\"}";
+    snprintf(path, sizeof(path), "/repos/%s/contents/" NOM_REG, E.repo);
+    r = pide(c, "PUT", path, b, sizeof(b) - 1, o);
+    return r == 201 || no_pudo(r);
+}
+
+/* un archivo entero, comprimido (gzip) */
+static bool comprime(const char *path, Buf *b)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+    enum { K = 1 << 18 };
+    unsigned char *in = malloc(K), *out = malloc(K);
+    z_stream z = {0};
+    bool ok = in && out && deflateInit2(&z, 3, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK;
+    bool abierto = ok;
+    for (int fin = 0; ok && !fin;) {
+        z.next_in = in;
+        z.avail_in = (unsigned)fread(in, 1, K, f);
+        fin = z.avail_in < K;
+        do {
+            z.next_out = out;
+            z.avail_out = K;
+            deflate(&z, fin ? Z_FINISH : Z_NO_FLUSH);
+            ok = add(b, out, K - z.avail_out) && !atomic_load(&E.stop);
+        } while (ok && z.avail_out == 0);
+    }
+    if (abierto) {
+        deflateEnd(&z);
+    }
+    free(in);
+    free(out);
+    fclose(f);
+    return ok;
 }
 
 static bool sube(void)
 {
-    char p[256], name[80], path[260];
+    char p[256], cap[256], sha[NNOM][41];
     struct stat st;
-    Buf b = {0}, o = {0};
+    Buf reg = {0}, o = {0};
+    memset(sha, 0, sizeof(sha));
+    pthread_mutex_lock(&E.lock);
+    memcpy(cap, E.cap, sizeof(cap));
+    pthread_mutex_unlock(&E.lock);
     path_of(p, sizeof(p), "por_enviar.txt");
-    if (stat(p, &st) != 0 || st.st_size <= 0) {
+    bool hay = stat(p, &st) == 0 && st.st_size > 0 && (size_t)st.st_size <= PEND_MAX;
+    if (!hay && !cap[0]) {
         return true;
     }
-    FILE *f = fopen(p, "rb");
-    size_t n = (size_t)st.st_size;
-    char *raw = f && n <= PEND_MAX + (1u << 20) ? malloc(n) : NULL;
-    bool ok = raw && fread(raw, 1, n, f) == n;
-    if (f) {
-        fclose(f);
-    }
-    char *b64 = ok ? malloc((n + 2) / 3 * 4 + 1) : NULL;
-    ok = b64 != NULL;
-    if (ok) {
-        size_t k = env_base64(raw, n, b64);
-        ok = addf(&b, "{\"message\":\"Registros de XboxNX %s\",\"content\":\"", E.version) && add(&b, b64, k) && add(&b, "\"}", 2);
-    }
-    free(raw);
-    free(b64);
-    if (!ok) {
-        free(b.p);
-        cambia(ENV_ERROR, "Registros: no alcanzó la memoria para mandarlos");
-        return false;
+    if (hay) {
+        FILE *f = fopen(p, "rb");
+        reg.p = f ? malloc((size_t)st.st_size) : NULL;
+        reg.n = reg.p ? fread(reg.p, 1, (size_t)st.st_size, f) : 0;
+        if (f) {
+            fclose(f);
+        }
+        if (reg.n != (size_t)st.st_size) {
+            free(reg.p);
+            cambia(ENV_ERROR, "Registros: no se pudo leer por_enviar.txt");
+            return false;
+        }
     }
     CURL *c = act_red() ? curl_easy_init() : NULL;
-    ok = c ? E.repo[0] || busca_repo(c, &o) : sin_red();
-    if (ok) {
-        long r = 0;
-        for (int i = 0; i < 3; i++) { /* 422: ya hay uno con ese nombre */
-            hora(name, sizeof(name), "%Y-%m-%d/%H-%M-%S", time(NULL));
-            snprintf(path, sizeof(path), "/repos/%s/contents/%s_v%s%s.txt", E.repo, name, E.version, i == 0 ? "" : i == 1 ? "_b" : "_c");
-            r = pide(c, path, b.p, b.n, &o);
-            if (r != 422 && r != 409) {
-                break;
-            }
-        }
-        ok = r == 201 || r == 200;
-        if (!r) {
-            sin_red();
-        } else if (!ok) {
-            E.repo[0] = 0; /* la próxima vez se mira otra vez */
-            cambia(ENV_ERROR, r == 403 || r == 404 ? "Registros: al token le falta el permiso Contents: Read and write" :
-                   r == 401 ? "Registros: GitHub no acepta el token (¿venció?)" : "Registros: GitHub contestó con un error (%ld)", r);
-        }
+    bool ok = c ? E.repo[0] || busca_repo(c, &o) : sin_red();
+    ok = ok && estrena(c, &o);
+    if (ok && hay) {
+        long r = sube_uno(c, reg.p, reg.n, &o, sha[0]);
+        ok = r == 201 || no_pudo(r);
     }
+    free(reg.p);
+    static const char *const partes[] = {"cuadro.bin", "cuadro_ram.bin", "cuadro_estado.bin"};
+    for (size_t i = 0; ok && cap[0] && i < 3; i++) { /* la captura de un cuadro */
+        char q[320];
+        Buf z = {0};
+        snprintf(q, sizeof(q), "%s/%s", cap, partes[i]);
+        cambia(ENV_ENVIANDO, "Enviando la captura a tu GitHub (%u de 3)...", (unsigned)i + 1);
+        if (comprime(q, &z)) {
+            long r = sube_uno(c, z.p, z.n, &o, sha[1 + i]);
+            ok = r == 201 || no_pudo(r);
+        } else if (atomic_load(&E.stop)) {
+            ok = false;
+        }
+        free(z.p);
+    }
+    ok = ok && publica(c, &o, sha);
     if (c) {
         curl_easy_cleanup(c);
     }
-    free(b.p);
     free(o.p);
-    if (ok) {
+    if (ok && hay) {
         remove(p);
 #ifdef __SWITCH__
         fsdevCommitDevice("sdmc");
 #endif
+    }
+    if (ok && cap[0]) {
+        pthread_mutex_lock(&E.lock);
+        if (!strcmp(cap, E.cap)) {
+            E.cap[0] = 0;
+        }
+        pthread_mutex_unlock(&E.lock);
     }
     return ok;
 }
@@ -529,6 +727,7 @@ void env_init(const char *dir, const char *version)
     char p[256], l[300] = "";
     atomic_store(&E.stop, 0);
     E.repo[0] = 0;
+    E.cap[0] = 0;
     snprintf(E.dir, sizeof(E.dir), "%s", dir);
     snprintf(E.version, sizeof(E.version), "%s", version);
     path_of(p, sizeof(p), "github_token.txt");
@@ -585,6 +784,17 @@ bool env_enviar(const char *por)
     snprintf(E.por2, sizeof(E.por2), "%s", por);
     E.juntar = true;
     return lanza();
+}
+
+bool env_captura(const char *dir)
+{
+    if (!E.hay) {
+        return false;
+    }
+    pthread_mutex_lock(&E.lock);
+    snprintf(E.cap, sizeof(E.cap), "%s", dir);
+    pthread_mutex_unlock(&E.lock);
+    return env_enviar("una captura");
 }
 
 void env_exit(void)

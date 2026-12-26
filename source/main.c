@@ -41,7 +41,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.19"
+#define APP_VER   "0.20.20"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -138,6 +138,8 @@ static Runner g_run;
 static void estado_linea(char *o, unsigned n);
 const char *g_app_version = APP_VER;
 static int g_cap_seen;
+static char g_cap_path[256]; /* v0.20.20: dónde va la captura en curso */
+static bool g_ram_live;      /* la RAM del juego puede llevar datos de la cuenta de Xbox Live */
 
 static void load_into_memory(void);
 
@@ -414,6 +416,7 @@ static void load_into_memory(void)
         /* v0.23.0: con Insignia, otro disco duro: la EEPROM y las claves de tu
          * consola cambian la firma de las partidas, y las tuyas no se tocan */
         bool live = net_mode() == NET_LIVE && kernel_live_ready(HDD_ROOT);
+        g_ram_live = net_mode() == NET_LIVE;
         kio_set_media(&g_kernel, &g_game.disc, live ? HDD_ROOT "_live" : HDD_ROOT);
         game_use_xbe(&g_game, NULL, NULL);
         if (relaunch_apply()) {
@@ -1024,6 +1027,7 @@ static bool capture_start(void)
     }
     mkdir(g_cap_dir, 0777);
     hw_capture_arm(g_cap_dir);
+    snprintf(g_cap_path, sizeof(g_cap_path), "%s", g_cap_dir);
     g_cap_t = armGetSystemTick();
     return true;
 }
@@ -1689,7 +1693,8 @@ int main(int argc, char **argv)
                     bool vok = dump_game(&g_run, &g_game, g_cards[g_ui.sel].file, "sdmc:/switch/XboxNX/volcados", vdir,
                                          sizeof(vdir), g_ui.toast, sizeof(g_ui.toast));
                     /* y el cuadro siguiente entero, para repetirlo en la PC */
-                    hw_capture_arm(vok || vdir[0] ? vdir : "sdmc:/switch/XboxNX/volcado");
+                    snprintf(g_cap_path, sizeof(g_cap_path), "%s", vok || vdir[0] ? vdir : "sdmc:/switch/XboxNX/volcado");
+                    hw_capture_arm(g_cap_path);
                     hw_pfifo_hold(false);
                     g_cap_seen = 1;
                     dirty = true;
@@ -1795,8 +1800,11 @@ int main(int argc, char **argv)
                 int cs = hw_capture_state();
                 if (cs != g_cap_seen) {
                     g_cap_seen = cs;
+                    /* v0.20.20: con Insignia no: la RAM lleva la identidad de la consola */
+                    bool va = cs == 3 && !g_ram_live && env_captura(g_cap_path);
                     snprintf(g_ui.toast, sizeof(g_ui.toast), "%s",
                              cs == 2 ? "Capturando un cuadro entero... (sigue corriendo, puede tardar)"
+                             : va ? "Cuadro capturado, y va a tu GitHub (tarda un poco)"
                              : cs == 3 ? "Cuadro capturado: cuadro.bin y cuadro_ram.bin, en la carpeta del volcado"
                              : cs < 0 ? "No se pudo capturar el cuadro" : "Esperando el próximo cuadro para capturarlo...");
                 }
