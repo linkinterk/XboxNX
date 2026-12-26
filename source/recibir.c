@@ -11,6 +11,7 @@
 #include "recibir.h"
 #include "disc.h"
 #include "recibir_pagina.h"
+#include "insignia_pagina.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -48,7 +49,7 @@
 #define COLA 65536u    /* lo último que ya está, para saber si es el mismo archivo */
 
 enum { C_LIBRE, C_WEB, C_FTP };
-enum { W_LEE, W_CUERPO, W_ESPERA, W_MANDA, W_CIERRA };
+enum { W_LEE, W_CUERPO, W_CHICO, W_ESPERA, W_MANDA, W_CIERRA };
 enum { D_NADA, D_LISTA, D_SUBE, D_ESPERA };
 
 typedef struct Sub {
@@ -85,6 +86,9 @@ typedef struct Con {
     size_t nout, pout;
     Sub *sub;
     uint64_t falta;                   /* del cuerpo */
+    uint8_t *chico;                   /* v0.20.33: un dato de Insignia, que cabe en la memoria */
+    size_t nchico;
+    char dato[32];
     /* FTP */
     int pfd, dfd, que;
     char *lista;
@@ -97,7 +101,7 @@ static struct {
     bool on;
     _Atomic bool quit;
     pthread_t th;
-    char dir[256], version[24];
+    char dir[256], version[24], insignia[256];
     int web, ftp;
     Con con[NCON];
     Sub sub[NSUB];
@@ -665,7 +669,9 @@ static void con_libera(Con *c)
     cierra(&c->dfd);
     free(c->out);
     free(c->lista);
+    free(c->chico);
     c->out = c->lista = NULL;
+    c->chico = NULL;
     c->sub = NULL;
     c->tipo = C_LIBRE;
 }
@@ -927,6 +933,115 @@ static void cabecera(const char *in, const char *k, char *o, size_t cap)
     }
 }
 
+/* ---- v0.20.33: los datos de Insignia ---- */
+
+/* Cuánto mide el dato que se llama así; 0: ese nombre no va. */
+static size_t dato_mide(const char *n)
+{
+    if (!strcmp(n, "eeprom_live.bin")) {
+        return 256;
+    }
+    if (!strcmp(n, "cuenta_live.bin")) {
+        return 8192;
+    }
+    return strlen(n) == 19 && !strncmp(n, "claves_", 7) && strspn(n + 7, "0123456789ABCDEF") == 8 && !strcmp(n + 15, ".bin") ? 288 : 0;
+}
+
+/* El nuevo en su lugar, y el que había, al lado con .anterior. */
+static bool dato_pone(const char *n, const uint8_t *b, size_t t)
+{
+    char p[300], v[312], x[312];
+    snprintf(p, sizeof(p), "%s/%s", R.insignia, n);
+    snprintf(v, sizeof(v), "%s.anterior", p);
+    snprintf(x, sizeof(x), "%s.tmp", p);
+    FILE *f = fopen(x, "wb");
+    bool ok = f && fwrite(b, 1, t, f) == t;
+    ok = f && fclose(f) == 0 && ok;
+    uint64_t m;
+    if (ok && mide(p, &m)) {
+        remove(v);
+        ok = rename(p, v) == 0;
+    }
+    ok = ok && rename(x, p) == 0;
+    if (!ok) {
+        remove(x);
+    }
+    if (ok && t == 8192) { /* el disco de Insignia ya tenía una cuenta: que tome la nueva */
+        snprintf(p, sizeof(p), "%s/hdd_live/raw-partition0.bin", R.insignia);
+        snprintf(v, sizeof(v), "%s.anterior", p);
+        if (mide(p, &m)) {
+            remove(v);
+            rename(p, v);
+        }
+    }
+    return ok;
+}
+
+static void dato_llego(Con *c)
+{
+    bool ok = dato_pone(c->dato, c->chico, c->nchico);
+    memset(c->chico, 0, c->nchico);
+    free(c->chico);
+    c->chico = NULL;
+    if (ok) {
+        pthread_mutex_lock(&R.mx);
+        R.info.datos++;
+        pthread_mutex_unlock(&R.mx);
+        responde(c, 200, "application/json", "{}", 2);
+    } else {
+        responde_err(c, 500, "No se pudo guardar en la tarjeta SD");
+    }
+}
+
+static void web_insignia(Con *c, const char *u, char *q, bool post, size_t cab)
+{
+    char v[64], n[64], j[96];
+    if (!post && !strcmp(u, "/insignia")) {
+        responde(c, 200, "text/html", k_insignia, sizeof(k_insignia) - 1);
+        return;
+    }
+    if (!R.insignia[0]) { /* solo con su pantalla abierta en la consola */
+        responde_err(c, 404, "En la consola abre Red, Preparar Insignia");
+        return;
+    }
+    if (!post && !strcmp(u, "/insignia/estado")) { /* solo los nombres: lo que dicen no sale de la consola */
+        Texto t = {0};
+        json(R.version, j, sizeof(j));
+        pon(&t, "{\"version\":\"%s\",\"hay\":[", j);
+        DIR *d = opendir(R.insignia);
+        struct dirent *e;
+        while (d && (e = readdir(d))) {
+            if (dato_mide(e->d_name)) {
+                pon(&t, "%s\"%.40s\"", t.b[t.n - 1] != '[' ? "," : "", e->d_name);
+            }
+        }
+        if (d) {
+            closedir(d);
+        }
+        pon(&t, "]}");
+        responde(c, 200, "application/json", t.b, t.n);
+        free(t.b);
+        return;
+    }
+    size_t t = post && !strcmp(u, "/insignia/pon") && consulta(q, "n", n, sizeof(n)) ? dato_mide(n) : 0;
+    cabecera(c->in, "Content-Length", v, sizeof(v));
+    if (!t || strtoull(v, NULL, 10) != t || !(c->chico = malloc(t))) {
+        responde_err(c, 400, "Eso no es un dato de Insignia");
+        return;
+    }
+    snprintf(c->dato, sizeof(c->dato), "%.31s", n);
+    size_t ya = c->nin - cab;
+    ya = ya > t ? t : ya;
+    memcpy(c->chico, c->in + cab, ya);
+    memset(c->in + cab, 0, c->nin - cab);
+    c->nchico = t;
+    c->falta = t - ya;
+    c->fase = W_CHICO;
+    if (!c->falta) {
+        dato_llego(c);
+    }
+}
+
 static void web_pide(Con *c, size_t cab)
 {
     char v[64], n[REC_NOMBRE], crudo[REC_NOMBRE * 2], err[120], j[REC_NOMBRE * 6];
@@ -954,6 +1069,10 @@ static void web_pide(Con *c, size_t cab)
             responde_err(c, 403, "Eso solo se puede desde la página de XboxNX");
             return;
         }
+    }
+    if (!strncmp(u2, "/insignia", 9)) {
+        web_insignia(c, u2, q, post, cab);
+        return;
     }
     if (!post && !strcmp(u2, "/estado")) {
         Texto t = {0};
@@ -1248,6 +1367,20 @@ static void paso_web(Con *c, bool lee)
         if (!c->falta || fallo) {
             sub_fin(c->sub, !c->falta && c->sub->recibido == c->sub->total);
             c->fase = W_ESPERA;
+        }
+        break;
+    case W_CHICO:
+        if (lee) {
+            ssize_t r = recv(c->fd, c->chico + c->nchico - c->falta, (size_t)c->falta, 0);
+            if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                con_corta(c);
+                return;
+            }
+            c->falta -= r > 0 ? (uint64_t)r : 0;
+            c->visto = r > 0 ? ahora() : c->visto;
+            if (!c->falta) {
+                dato_llego(c);
+            }
         }
         break;
     case W_ESPERA:
@@ -1553,7 +1686,7 @@ static void *trabajo(void *arg)
     return arg;
 }
 
-bool recibir_abre(const char *dir, const char *version)
+bool recibir_abre(const char *dir, const char *version, const char *insignia)
 {
     if (R.on) {
         return true;
@@ -1563,6 +1696,7 @@ bool recibir_abre(const char *dir, const char *version)
 #endif
     snprintf(R.dir, sizeof(R.dir), "%s", dir);
     snprintf(R.version, sizeof(R.version), "%s", version);
+    snprintf(R.insignia, sizeof(R.insignia), "%s", insignia ? insignia : "");
     mkdir(dir, 0777);
     memset(&R.info, 0, sizeof(R.info));
     R.ip_visto[0] = 0;

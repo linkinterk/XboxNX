@@ -5,6 +5,7 @@
 #ifndef XBOXNX_UI_H
 #define XBOXNX_UI_H
 
+#include "kernel.h"
 #include "recibir.h"
 #include "game.h"
 #include "loader.h"
@@ -29,7 +30,7 @@ typedef struct UiCard {
     char error[128];
 } UiCard;
 
-typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR } UiScreen;
+typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA } UiScreen;
 
 /* v0.20.0: el menú encima del juego (main.c llena las filas). */
 #define UI_MENU_TABS 6
@@ -81,6 +82,9 @@ typedef struct UiState {
     int ver_sel, ver_first;  /* v0.20.16: la pantalla de versiones */
     bool ver_ask;            /* A otra vez para confirmar */
     RecInfo rec;             /* v0.20.30: la pantalla de pasar juegos */
+    LiveHay hay;             /* v0.20.33: los datos de Insignia que ya están */
+    bool insignia_on;        /* la red ya está en Insignia */
+    bool album;              /* abierto desde el Álbum: poca memoria */
     char last_crash[240];    /* el cierre de la vez anterior (cierre.txt) */
     /* pruebas */
     const ProbeResult *probe;

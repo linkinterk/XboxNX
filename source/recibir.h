@@ -38,12 +38,17 @@ typedef struct RecInfo {
     char ip[24];           /* "": sin red */
     char error[96];
     uint64_t libre;        /* en la tarjeta */
+    unsigned datos;        /* v0.20.33: cuántos datos de Insignia llegaron */
     int n;
     RecItem item[REC_ITEMS]; /* lo último, primero */
 } RecInfo;
 
-/* Empieza a atender; dir: donde quedan los juegos. */
-bool recibir_abre(const char *dir, const char *version);
+/* Empieza a atender; dir: donde quedan los juegos.
+ * insignia (v0.20.33): la carpeta de XboxNX, o NULL. Con ella, la página
+ * /insignia puede dejar ahí la EEPROM, la cuenta y las claves del usuario
+ * (solo esos nombres y tamaños; lo que había queda con .anterior). Nunca se
+ * puede leer nada de eso por la red. */
+bool recibir_abre(const char *dir, const char *version, const char *insignia);
 bool recibir_abierto(void);
 void recibir_info(RecInfo *o);
 /* Deja de atender (lo que estaba a medias queda guardado). Devuelve cuántos juegos llegaron. */

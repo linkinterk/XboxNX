@@ -2285,6 +2285,72 @@ static void draw_recibir(const UiState *s)
     bottom_bar(k, 2);
 }
 
+/* ---- v0.20.33: preparar Insignia ---- */
+
+static void draw_insignia(const UiState *s)
+{
+    const RecInfo *r = &s->rec;
+    char t[160];
+    top_bar(s, "Preparar Insignia (Xbox Live)  ·  cada quien con su propia consola y su cuenta");
+    int x = 40, w = 600, y = 104, h = BOTBAR_Y - 20 - y;
+    gfx_rrect(x, y, w, h, 20, C_SURF);
+    gfx_text(x + 28, y + 24, 22, C_ON, "En una computadora, en el mismo Wi-Fi, abre:");
+    gfx_rrect(x + 28, y + 66, w - 56, 84, 18, r->ip[0] ? C_GREEN_BG : C_WARN_BG);
+    if (r->ip[0]) {
+        snprintf(t, sizeof(t), "%s:%d/insignia", r->ip, REC_WEB);
+        gfx_text_center(x + 28, w - 56, y + 90, 34, C_GREEN, t);
+    } else {
+        gfx_text_center(x + 28, w - 56, y + 94, 24, C_WARN, "Sin Wi-Fi: conecta la consola a Internet");
+    }
+    static const char *const l[] = {"Esa página explica todo paso a paso, con los enlaces oficiales:",
+                                    "·  generar tu EEPROM y registrarla en Insignia con xemu",
+                                    "·  crear tu cuenta de Xbox Live", "·  sacar de xemu los tres datos y mandarlos aquí"};
+    for (int i = 0; i < 4; i++) {
+        gfx_text_fit(x + 28, y + 178 + i * 32, 19, w - 56, i ? C_ON : C_ON_VAR, l[i]);
+    }
+    gfx_rect(x + 28, y + 326, w - 56, 1, C_OUTLINE);
+    gfx_text_fit(x + 28, y + 346, 18, w - 56, C_ON_VAR, "¿Está en otra red? Baja en ella Preparar_Insignia.html, de");
+    gfx_text_fit(x + 28, y + 372, 18, w - 56, C_ON, "github.com/linkinterk/XboxNX/releases");
+    gfx_text_fit(x + 28, y + 398, 18, w - 56, C_ON_VAR, "y copia a la SD la carpeta que te guarda.");
+    gfx_text_fit(x + 28, y + 456, 17, w - 56, C_WARN, "No le pases estos archivos a nadie: son tu consola y tu cuenta.");
+
+    x = 660, w = UI_W - 40 - x;
+    const LiveHay *q = &s->hay;
+    const struct {
+        int st;
+        const char *n, *si, *no, *mal;
+    } f[] = {{q->eeprom, "EEPROM", "Está, y es válida", "Falta: es la identidad de tu consola", "Está, pero no es una EEPROM de Xbox válida"},
+             {q->cuenta, "Cuenta de Xbox Live", "Está", "Falta: se crea en el menú de Xbox, en xemu", "Está, pero sin ninguna cuenta"},
+             {q->claves, "Claves del juego", q->halo2 ? "Están las de Halo 2" : "Están, pero no las de Halo 2", "Faltan: salen de xemu con el juego abierto",
+              "El archivo no mide lo que debe"}};
+    bool todo = true;
+    for (int i = 0; i < 3; i++) {
+        int fy = y + i * 108;
+        bool ok = f[i].st == 1;
+        todo &= ok;
+        gfx_rrect(x, fy, w, 96, 18, C_SURF);
+        gfx_circle(x + 48, fy + 48, 22, ok ? C_GREEN_BG : f[i].st < 0 ? C_ERROR_BG : C_SURF_TOP);
+        gfx_text_center(x + 26, 44, fy + 37, 19, ok ? C_GREEN : f[i].st < 0 ? C_ERROR : C_ON_VAR, ok ? "OK" : f[i].st < 0 ? "!" : "–");
+        gfx_text(x + 88, fy + 20, 22, C_ON, f[i].n);
+        gfx_text_fit(x + 88, fy + 52, 18, w - 110, ok ? C_GREEN : f[i].st < 0 ? C_ERROR : C_ON_VAR, ok ? f[i].si : f[i].st < 0 ? f[i].mal : f[i].no);
+    }
+    int ay = y + 3 * 108;
+    gfx_rrect(x, ay, w, h - 3 * 108, 18, todo ? C_GREEN_BG : C_SURF);
+    if (todo) {
+        gfx_text(x + 28, ay + 24, 22, C_GREEN, "Está todo");
+        gfx_text_fit(x + 28, ay + 60, 18, w - 56, C_ON, s->insignia_on ? "Insignia está encendida. Abre Halo 2 y entra a Xbox Live." : "Pulsa A para encender Insignia. Luego abre Halo 2");
+        gfx_text_fit(x + 28, ay + 88, 18, w - 56, C_ON, s->insignia_on ? "La primera vez pide una actualización: acéptala." : "y entra a Xbox Live.");
+        gfx_text_fit(x + 28, ay + 130, 17, w - 56, C_ON_VAR, "Para la campaña, apágala en el menú: Red.");
+    } else {
+        gfx_text_fit(x + 28, ay + 24, 19, w - 56, C_ON, "Aquí se ve cómo van llegando.");
+        gfx_text_fit(x + 28, ay + 56, 18, w - 56, C_ON_VAR, "Van en sd:/switch/XboxNX. Para jugar solo, o en");
+        gfx_text_fit(x + 28, ay + 82, 18, w - 56, C_ON_VAR, "System Link, no hace falta ninguno.");
+    }
+    Hint k[] = {{"A", "Encender Insignia"}, {"B", "Volver"}, {"+", "Salir"}};
+    int skip = todo && !s->insignia_on ? 0 : 1;
+    bottom_bar(k + skip, 3 - skip);
+}
+
 /* ---- etapas del proyecto ---- */
 
 typedef struct Stage {
@@ -2378,7 +2444,11 @@ void ui_draw(const UiState *s)
             char e[200]; /* v0.20.19: el envío de registros */
             uint32_t ec = env_estado() == ENV_ERROR ? C_WARN : env_estado() == ENV_LISTO ? C_GREEN : C_ON_VAR;
             env_texto(e, sizeof(e));
-            if (s->last_crash[0]) {
+            if (s->album) { /* v0.20.33: así no alcanza la memoria para jugar */
+                gfx_rrect(20, BOTBAR_Y - 64, UI_W - 40, 56, 12, C_WARN_BG);
+                gfx_text_fit(36, BOTBAR_Y - 58, 17, UI_W - 72, C_WARN, "XboxNX se abrió desde el Álbum: así no alcanza la memoria y los juegos no arrancan.");
+                gfx_text_fit(36, BOTBAR_Y - 34, 17, UI_W - 72, C_ON, "Sal, y abre el Homebrew Menu manteniendo R al abrir cualquier juego de la consola.");
+            } else if (s->last_crash[0]) {
                 gfx_rrect(20, BOTBAR_Y - 64, UI_W - 40, 56, 12, C_SURF_HI);
                 gfx_text_fit(36, BOTBAR_Y - 58, 15, 400, C_GREEN, "La vez anterior XboxNX se cerró (cierre.txt.ant):");
                 gfx_text_fit(460, BOTBAR_Y - 58, 15, UI_W - 496, ec, e);
@@ -2395,6 +2465,7 @@ void ui_draw(const UiState *s)
     case UI_STAGES: draw_stages(s); break;
     case UI_VERSIONS: draw_versions(s); break;
     case UI_RECIBIR: draw_recibir(s); break;
+    case UI_INSIGNIA: draw_insignia(s); break;
     }
     if (s->menu && !(s->screen == UI_RUN && s->run_screen)) {
         draw_menu(s); /* v0.20.22: el mismo menú, de configuración (en el juego lo dibuja draw_run) */

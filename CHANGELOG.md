@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.33
+
+- **Funciona con solo copiar el `.nro`.** Vulkan y la pantalla directa vienen encendidos: ya no hay que crear archivos ni buscarlos en el menú. Si Vulkan se cierra al abrir, la vez siguiente XboxNX usa OpenGL y lo avisa.
+- **Preparar Insignia, paso a paso** (menú → Red, en la biblioteca). Cada quien con su propia consola y su propia cuenta: una guía con los enlaces oficiales para generar la EEPROM, registrarla y crear la cuenta de Xbox Live en una computadora, con xemu. La misma página saca de xemu los tres datos que hacen falta y los manda a la consola, o los guarda en un `.zip` para copiarlos a la SD. La consola dice cuáles están, cuáles faltan y si sirven.
+- La guía también viene aparte: `Preparar_Insignia.html`, que se abre con cualquier navegador, y [docs/INSIGNIA.md](docs/INSIGNIA.md).
+- Para quien lo abre por primera vez: el idioma del Xbox es el de la Switch, y el reloj y los cuadros vienen en los valores con que se probó Halo 2 (1 ns, saltar hasta 2 cuadros si la gráfica va atrasada). A quien ya lo usaba no le cambia nada.
+- Si se abre desde el Álbum, avisa que así no alcanza la memoria y cómo abrirlo.
+
 ## 0.20.32
 
 - **Tocar la pantalla al jugar ya no muestra los datos** ni saca del juego sin querer. Quien los quiera ver: menú (− y +) → General → "Datos al tocar la pantalla: Sí". El menú se sigue pudiendo tocar.

@@ -140,10 +140,21 @@ int main(int argc, char **argv)
         r->item[4] = (RecItem){.nombre = "Otro.iso", .total = 3000000000ull, .hecho = 1200000000ull, .estado = REC_MAL, .nota = "La tarjeta SD está llena"};
         ui_draw(&s);
         save(argv[3], "24_pasando");
+        s.screen = UI_INSIGNIA; /* v0.20.33 */
+        s.hay = (LiveHay){.eeprom = 1, .cuenta = 0, .claves = -1};
+        ui_draw(&s);
+        save(argv[3], "26_insignia_falta");
+        s.hay = (LiveHay){1, 1, 1, true};
+        ui_draw(&s);
+        save(argv[3], "27_insignia");
         s.screen = UI_LIBRARY;
         s.ncards = 0;
         ui_draw(&s);
         save(argv[3], "25_sin_juegos");
+        s.album = true;
+        ui_draw(&s);
+        save(argv[3], "28_album");
+        s.album = false;
     }
     s.screen = UI_LIBRARY;
     s.ncards = 5;

@@ -1,5 +1,5 @@
 /* v0.20.30: el servidor de "Pasar juegos", para tests/recibir_test.py.
- * Uso: recibir_test carpeta puerto_web puerto_ftp tope_de_trozo fat32
+ * Uso: recibir_test carpeta puerto_web puerto_ftp tope_de_trozo fat32 [carpeta_de_insignia]
  * Contesta a cada línea de la entrada con lo que vería la pantalla; "fin" cierra. */
 #include "../source/recibir.h"
 #include <stdio.h>
@@ -13,7 +13,7 @@ int main(int argc, char **argv)
         return 2;
     }
     recibir_prueba(atoi(argv[2]), atoi(argv[3]), strtoull(argv[4], NULL, 0), atoi(argv[5]) != 0);
-    if (!recibir_abre(argv[1], "prueba")) {
+    if (!recibir_abre(argv[1], "prueba", argc > 6 ? argv[6] : NULL)) {
         return 1;
     }
     while (fgets(l, sizeof(l), stdin) && strncmp(l, "fin", 3)) {

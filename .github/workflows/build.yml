@@ -56,7 +56,8 @@ jobs:
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/sound_test tests/sound_test.c source/sound.c source/estira.c source/apu/vp/resample.c -lm && ASAN_OPTIONS=detect_leaks=0 ./build-test/sound_test
           python3 tools/pagina.py --revisa
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/recibir_test tests/recibir_test.c source/recibir.c source/disc.c -lpthread && timeout 200 python3 tests/recibir_test.py ./build-test/recibir_test # v0.20.30
-          sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev zlib1g-dev
+          sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev zlib1g-dev qemu-utils
+          python3 tests/insignia_datos.py build-test/insignia && node tests/insignia_test.mjs build-test/insignia # v0.20.33
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/act_test tests/actualizar_test.c source/actualizar.c -lcurl -lpthread && ./build-test/act_test
           mkdir -p build-test/registros build-test/github
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -DENV_PRUEBA -Isource -o build-test/env_test tests/enviar_test.c source/enviar.c source/actualizar.c -lcurl -lz -lpthread
@@ -186,8 +187,11 @@ jobs:
           v=$(sed -n 's/^APP_VERSION[[:space:]]*:=[[:space:]]*//p' Makefile)
           echo "v=$v" >> "$GITHUB_OUTPUT"
           test -f salida/XboxNX_vulkan.nro
+          cp web/insignia.html salida/Preparar_Insignia.html
           {
-            echo '**Instalar:** copia `XboxNX_vulkan.nro` a `sd:/switch/` y tu ISO a `sd:/xbox/`. Ábrelo desde el Homebrew Menu manteniendo R al abrir un juego. La primera vez, enciende Vulkan y la pantalla directa en el menú (− y +) > Pantalla.'
+            echo '**Instalar:** copia `XboxNX_vulkan.nro` a `sd:/switch/` y tu ISO a `sd:/xbox/`. Ábrelo desde el Homebrew Menu manteniendo R al abrir un juego. No hace falta nada más.'
+            echo
+            echo '**Para jugar en línea:** `Preparar_Insignia.html` es una guía que se abre en el navegador de la computadora: explica cómo crear tu propia consola y tu cuenta, y prepara los archivos.'
             echo
             echo '`XboxNX.nro` es la de OpenGL, por si la otra falla. Los `.elf` son para depurar.'
             echo
@@ -206,5 +210,6 @@ jobs:
           files: |
             salida/XboxNX_vulkan.nro
             salida/XboxNX.nro
+            salida/Preparar_Insignia.html
             salida/XboxNX_vulkan.elf
             salida/XboxNX.elf

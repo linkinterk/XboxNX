@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.32"
+#define APP_VER   "0.20.33"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -151,7 +151,9 @@ static void load_into_memory(void);
 /* El tiempo virtual por instrucción (Y en el registro): 2 ns es un
  * Pentium III de 733 MHz; más, y el juego avanza más por cada instrucción
  * (sus esperas activas terminan antes) aunque crea tener una CPU lenta. */
-static unsigned g_nspi = 8; /* 8 ns: con lo que el juego corre más rápido (Y lo cambia; se guarda) */
+/* v0.20.33: de serie 1 ns, con lo que Halo 2 da más cuadros desde que el JIT
+ * es rápido y nunca va más rápido que un Xbox (era 8, de cuando iba a 6 FPS) */
+static unsigned g_nspi = 1;
 
 /* Los ajustes que se recuerdan entre arranques (sdmc:/switch/XboxNX/ajustes.txt). */
 #define AJUSTES "sdmc:/switch/XboxNX/ajustes.txt"
@@ -195,10 +197,36 @@ static void ajustes_guardar(void)
     }
 }
 
+/* v0.20.33: la primera vez, el idioma de la Switch */
+static unsigned idioma_switch(void)
+{
+    u64 code = 0;
+    SetLanguage l = SetLanguage_ENUS;
+    if (R_SUCCEEDED(setInitialize())) {
+        if (R_SUCCEEDED(setGetSystemLanguage(&code))) {
+            setMakeLanguage(code, &l);
+        }
+        setExit();
+    }
+    switch (l) {
+    case SetLanguage_JA: return 2;
+    case SetLanguage_DE: return 3;
+    case SetLanguage_FR: case SetLanguage_FRCA: return 4;
+    case SetLanguage_ES: case SetLanguage_ES419: return 5;
+    case SetLanguage_IT: return 6;
+    case SetLanguage_KO: return 7;
+    case SetLanguage_ZHCN: case SetLanguage_ZHTW: case SetLanguage_ZHHANS: case SetLanguage_ZHHANT: return 8;
+    case SetLanguage_PT: case SetLanguage_PTBR: return 9;
+    default: return 1;
+    }
+}
+
 static void ajustes_leer(void)
 {
     FILE *f = fopen(AJUSTES, "r");
     if (!f) {
+        g_lang = idioma_switch();
+        hw_set_frameskip(3); /* hasta 2 cuadros sin dibujar, y solo si la gráfica va atrasada */
         return;
     }
     char line[64];
@@ -1139,7 +1167,7 @@ static void ver_versiones(void)
  * la red con la pantalla abierta, y mientras la consola no se duerme. */
 static void pasar_juegos(void)
 {
-    recibir_abre(GAMES_DIR, APP_VER);
+    recibir_abre(GAMES_DIR, APP_VER, NULL);
     recibir_info(&g_ui.rec);
     appletSetAutoSleepDisabled(true);
     g_ui.screen = UI_RECIBIR;
@@ -1153,6 +1181,17 @@ static void pasar_juegos_fin(void)
     if (n) {
         scan_games();
     }
+}
+
+/* v0.20.33: los datos de Insignia de cada quien, con su guía */
+static void preparar_insignia(void)
+{
+    recibir_abre(GAMES_DIR, APP_VER, "sdmc:/switch/XboxNX");
+    recibir_info(&g_ui.rec);
+    g_ui.hay = kernel_live_hay(HDD_ROOT);
+    g_ui.insignia_on = net_mode() == NET_LIVE;
+    appletSetAutoSleepDisabled(true);
+    g_ui.screen = UI_INSIGNIA;
 }
 
 static int menu_step(int v, int d, int step, int lo, int hi)
@@ -1372,6 +1411,13 @@ static void menu_build(int act)
             MENU_VAL(menu_add("Estado", false, false), "%s", st);
         }
         MENU_VAL(menu_add("Xbox Live", false, false), "%.70s", kernel_live_info());
+        r = menu_add("Preparar Insignia, paso a paso", g_ui.screen == UI_LIBRARY, true); /* v0.20.33 */
+        MENU_VAL(r, g_ui.screen == UI_LIBRARY ? "pulsa A" : "en la biblioteca");
+        if (HIT && act == 2 && g_ui.screen == UI_LIBRARY) {
+            menu_close();
+            preparar_insignia();
+            break;
+        }
         snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s",
                  net_mode() == NET_LIVE ? "Vale al volver a abrir el juego. Insignia usa su propio disco: tu campaña no se toca."
                                         : "Vale al volver a abrir el juego.");
@@ -1575,7 +1621,25 @@ int main(int argc, char **argv)
             rename(DIR_APP "vulkan.txt", DIR_APP "vulkan_anterior.txt");
         }
     }
+#ifdef XBOXNX_VULKAN
+    /* v0.20.33: Vulkan y la pantalla directa vienen encendidos: la primera vez
+     * con esta versión se crean los dos archivos (después manda el menú). Si la
+     * vez pasada se cerró al iniciar la gráfica con Vulkan, esta vez OpenGL. */
+    if (!opt_file("vulkan_de_serie.txt")) {
+        opt_file_set("vulkan_de_serie.txt", true);
+        opt_file_set("vulkan_render.txt", true);
+        opt_file_set("vulkan_directo.txt", true);
+    }
+#endif
     bool probar = gpu_check_previous(forzar);
+#ifdef XBOXNX_VULKAN
+    if (!probar && opt_file("vulkan_render.txt")) {
+        opt_file_set("vulkan_render.txt", false);
+        remove(GPU_FALLO);
+        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), "Vulkan se cerró al abrir. Esta vez se usa OpenGL, más lento. Para volver a probar: menú, Pantalla, Dibujar con Vulkan.");
+        probar = true;
+    }
+#endif
     if (probar) {
         g_gpu_log = fopen(GPU_LOG, "w");
         gpu_log = gpu_log_line;
@@ -1654,11 +1718,18 @@ int main(int argc, char **argv)
     g_ui.cards = g_cards;
     g_ui.probe = &g_probe;
     scan_games();
+    AppletType at = appletGetAppletType(); /* v0.20.33 */
+    g_ui.album = at != AppletType_Application && at != AppletType_SystemApplication;
+    char aviso_vk[sizeof(g_ui.last_crash)];
+    snprintf(aviso_vk, sizeof(aviso_vk), "%s", g_ui.last_crash);
     if (crash_last(g_ui.last_crash, sizeof(g_ui.last_crash))) {
         remove("sdmc:/switch/XboxNX/cierre.txt.ant");
         rename("sdmc:/switch/XboxNX/cierre.txt", "sdmc:/switch/XboxNX/cierre.txt.ant");
     }
     cierre_anterior(); /* después de cierre.txt: si hubo, ese manda */
+    if (aviso_vk[0]) {
+        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), "%s", aviso_vk);
+    }
     env_init(DIR_APP, APP_VER); /* v0.20.19: con github_token.txt, los registros de la vez anterior a tu GitHub */
     bool dirty = true;
     { /* v0.20.16: ¿hay una versión nueva en GitHub? En otro hilo; sin Internet, nada */
@@ -1727,7 +1798,7 @@ int main(int argc, char **argv)
                     k |= hint_button(b, right);
                     tx = ty = -1; /* ya se usó */
                 }
-                if ((k & pm) == pm && g_ui.screen == UI_RECIBIR) {
+                if ((k & pm) == pm && (g_ui.screen == UI_RECIBIR || g_ui.screen == UI_INSIGNIA)) {
                     k = 0; /* v0.20.30: mientras se pasan juegos, no */
                 } else if ((k & pm) == pm) {
                     g_ui.menu = true;
@@ -2076,6 +2147,29 @@ int main(int argc, char **argv)
             } else if (armTicksToNs(ya - visto) > 500000000ull) {
                 visto = ya;
                 recibir_info(&g_ui.rec);
+                dirty = true;
+            }
+            break;
+        }
+        case UI_INSIGNIA: { /* v0.20.33 */
+            static u64 visto;
+            static unsigned datos;
+            u64 ya = armGetSystemTick();
+            if (k & HidNpadButton_B) {
+                pasar_juegos_fin();
+                dirty = true;
+            } else if ((k & HidNpadButton_A) && g_ui.hay.eeprom == 1 && g_ui.hay.cuenta == 1 && g_ui.hay.claves == 1) {
+                net_set_mode(NET_LIVE);
+                ajustes_guardar();
+                g_ui.insignia_on = true;
+                dirty = true;
+            } else if (armTicksToNs(ya - visto) > 500000000ull) {
+                visto = ya;
+                recibir_info(&g_ui.rec);
+                if (datos != g_ui.rec.datos) {
+                    datos = g_ui.rec.datos;
+                    g_ui.hay = kernel_live_hay(HDD_ROOT);
+                }
                 dirty = true;
             }
             break;

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preparar Insignia para XboxNX</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#121212;color:#e6e6e6;font:17px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 16px 70px}
+header{display:flex;gap:14px;align-items:center;margin-bottom:18px}
+.nx{width:52px;height:52px;flex:none;border-radius:12px;background:linear-gradient(#4a9a50,#1b5e20);display:grid;place-items:center;font-weight:700;color:#fff}
+h1{font-size:23px;margin:0;line-height:1.25}
+h2{font-size:19px;margin:34px 0 10px}
+p{margin:0 0 10px}
+a{color:#81c784}
+.gris{color:#b4b8bc}
+code{background:#2b2b2b;border-radius:6px;padding:2px 7px;overflow-wrap:anywhere}
+ol{padding:0;margin:0;list-style:none;counter-reset:n}
+ol>li{background:#1f1f1f;border-radius:16px;padding:16px 18px 8px 62px;margin-bottom:12px;position:relative;counter-increment:n}
+ol>li:before{content:counter(n);position:absolute;left:16px;top:15px;width:32px;height:32px;border-radius:50%;background:#23392a;color:#81c784;display:grid;place-items:center;font-weight:700}
+ol b{color:#fff}
+.caja{background:#1f1f1f;border-radius:16px;padding:16px 18px;margin-bottom:12px}
+.ojo{background:#3a3320;color:#ffe08a}
+#zona{display:block;text-align:center;border:2px dashed #4a6b4d;border-radius:18px;padding:30px 16px;background:#1a211b;cursor:pointer;margin-bottom:14px}
+#zona.sobre,#zona:hover,#zona:focus-within{border-color:#81c784;background:#203024}
+#zona b{display:block;font-size:21px;color:#81c784}
+#zona input{position:absolute;opacity:0;width:1px;height:1px}
+.dato{display:flex;gap:14px;background:#1f1f1f;border-radius:14px;padding:13px 16px;margin-bottom:10px}
+.dato i{font-style:normal;width:28px;height:28px;flex:none;border-radius:50%;display:grid;place-items:center;background:#333;color:#b4b8bc;font-weight:700}
+.dato.si i{background:#2e7d32;color:#fff}.dato.no i{background:#5a2a2a;color:#ef9a9a}
+.dato div{min-width:0;overflow-wrap:anywhere}
+button{font:inherit;color:#fff;background:#2e7d32;border:0;border-radius:12px;padding:12px 20px;cursor:pointer;margin:6px 10px 0 0}
+button.otro{background:#333}
+button:disabled{opacity:.4;cursor:default}
+#dice{margin-top:14px;font-weight:600}
+.bien{color:#81c784}.mal{color:#ef9a9a}
+</style>
+</head>
+<body>
+<main>
+<header><div class="nx">NX</div><div><h1>Preparar Insignia (Xbox Live) para XboxNX</h1><span class="gris" id="sub">Guía y programa para pasar tu cuenta a la Nintendo Switch</span></div></header>
+
+<div class="caja">
+<p><a href="https://insignia.live" target="_blank" rel="noopener">Insignia</a> es el reemplazo gratis de Xbox Live para la Xbox original. Cada persona necesita <b>su propia consola registrada y su propia cuenta</b>: XboxNX no trae ninguna. Se crean una sola vez en una computadora, con el emulador xemu, y después se pasan a la Switch con esta página.</p>
+<p class="gris">Para jugar la campaña no hace falta nada de esto.</p>
+</div>
+
+<h2>Lo que vas a usar</h2>
+<div class="caja">
+<p><b>Se bajan de sus páginas oficiales, gratis:</b></p>
+<p>· <a href="https://xemu.app" target="_blank" rel="noopener">xemu</a>, el emulador de Xbox para computadora<br>
+· <a href="https://github.com/insignia-live/setup-assistant-releases/releases" target="_blank" rel="noopener">Insignia Setup Assistant</a>, el archivo <code>Insignia-Setup.iso</code><br>
+· <a href="https://eeprom.xboxarchive.org" target="_blank" rel="noopener">Xbox EEPROM Editor</a>, la página para generar tu EEPROM a mano (xemu también la hace solo)</p>
+<p><b>Salen de tu propia Xbox y de tu disco:</b></p>
+<p>· Los archivos que pide xemu para arrancar: la ROM de arranque (MCPX) y la BIOS. <a href="https://xemu.app/docs/required-files/" target="_blank" rel="noopener">xemu explica cuáles son</a><br>
+· Un disco duro de Xbox con <b>el menú oficial de Microsoft</b>, porque ahí se crea la cuenta. El que ofrece xemu no lo trae<br>
+· Tu ISO de Halo 2</p>
+<p class="gris">Son de Microsoft: por eso no están aquí ni hay enlaces para bajarlos.</p>
+</div>
+
+<h2>Crear la consola y la cuenta</h2>
+<ol>
+<li><p><b>Pide tu código.</b> En <a href="https://insignia.live" target="_blank" rel="noopener">insignia.live</a> pon tu correo y pulsa el botón para recibir el código de suscripción. Es gratis y llega al correo.</p></li>
+<li><p><b>Prepara xemu.</b> En <code>Machine → Settings → System</code> elige tu MCPX, tu BIOS y tu disco duro. Deja <b>EEPROM</b> vacío: xemu genera una nueva, solo tuya, y la guarda como <code>eeprom.bin</code>.</p>
+<p class="gris">También puedes generarla en el <a href="https://eeprom.xboxarchive.org" target="_blank" rel="noopener">Xbox EEPROM Editor</a>: pulsa cada botón Generate, después Download EEPROM, y elige ese archivo en xemu. Si ya tienes una Xbox registrada en Insignia, usa el <code>eeprom.bin</code> de esa Xbox.</p>
+<p>En <code>Network</code> enciende la red, en modo NAT. Cierra xemu y ábrelo otra vez.</p></li>
+<li><p><b>Registra la consola.</b> En <code>Machine → Load Disc</code> abre <code>Insignia-Setup.iso</code> y elige <b>Register Xbox</b>. Después saca el disco y reinicia. Desde aquí no cambies la EEPROM: es la identidad que quedó registrada.</p></li>
+<li><p><b>Crea la cuenta.</b> En el menú de Xbox entra a <b>Xbox Live</b> y crea una cuenta nueva: tu gamertag, el código del paso 1 y el mismo correo. Si pide datos de pago, son de relleno: <b>no pongas una tarjeta de verdad</b>.</p>
+<p class="gris">¿Ya tienes cuenta? Usa Account Recovery, como dice <a href="https://insignia.live/guide/recover" target="_blank" rel="noopener">la guía de Insignia</a>.</p></li>
+<li><p><b>Pruébala ahí mismo.</b> Abre Halo 2 en xemu y entra a Xbox Live. Si en xemu no entra, en la Switch tampoco.</p></li>
+<li><p><b>Saca las claves del juego.</b> Con Halo 2 abierto en xemu, pulsa la tecla <code>`</code> (o <code>Debug → Monitor</code>), escribe esto y pulsa Enter:</p>
+<p><code id="orden">pmemsave 0 0x4000000 halo2.ram</code> <button class="otro" id="copia" style="padding:4px 12px;margin:0">Copiar</button></p>
+<p class="gris">Guarda la memoria del Xbox en <code>halo2.ram</code>, en la carpeta de xemu. De ahí esta página saca solo las claves con que Halo 2 firma, que Insignia comprueba.</p></li>
+<li><p><b>Cierra xemu</b>, para que el disco duro quede guardado.</p></li>
+</ol>
+
+<h2>Pasar todo a la Switch</h2>
+<p>Elige los tres archivos juntos. <b>No se suben a Internet</b>: tu navegador lee aquí mismo solo lo necesario, menos de 9 KB.</p>
+<p class="gris">En <code>Machine → Settings → System</code> de xemu ves dónde están <code>eeprom.bin</code> y el disco duro. En Windows, <code>eeprom.bin</code> suele estar en <code>%APPDATA%\xemu\xemu</code>.</p>
+<label id="zona"><input type="file" id="f" multiple><b>Elige los tres archivos</b><span class="gris">eeprom.bin, el disco duro (.qcow2 o .img) y halo2.ram</span></label>
+<div class="dato" id="d_eeprom"><i>1</i><div><b>EEPROM</b><br><span class="gris">La identidad de tu consola</span></div></div>
+<div class="dato" id="d_cuenta"><i>2</i><div><b>Cuenta de Xbox Live</b><br><span class="gris">Sale del disco duro</span></div></div>
+<div class="dato" id="d_claves"><i>3</i><div><b>Claves del juego</b><br><span class="gris">Salen de halo2.ram</span></div></div>
+<button id="enviar" hidden disabled>Enviar a la consola</button><button id="guardar" class="otro" disabled>Guardar para copiar a mano</button>
+<p id="dice" role="status"></p>
+
+<h2>En la Switch</h2>
+<ol style="counter-reset:n">
+<li><p>Si guardaste los archivos, descomprime <code>XboxNX_Insignia.zip</code> y copia la carpeta <code>switch</code> a la raíz de la tarjeta SD. Si los enviaste, ya están en su lugar.</p></li>
+<li><p>En XboxNX: <b>+ y −</b> → <b>Red</b> → <b>Red del Xbox: Insignia</b>.</p></li>
+<li><p>Abre Halo 2 y entra a Xbox Live. La primera vez pide una actualización: acéptala. Se baja de Insignia y el juego se vuelve a abrir en la versión 1.5.</p></li>
+</ol>
+
+<div class="caja ojo">
+<p><b>No compartas estos archivos.</b> Son tu consola y tu cuenta: quien los tenga puede entrar como si fuera tú. Bórralos de la computadora cuando la Switch ya entre, en especial <code>halo2.ram</code>.</p>
+<p>No uses la misma consola en xemu y en la Switch a la vez. Y juega limpio: Insignia puede quitarle el acceso a quien quiera, y no hizo XboxNX ni lo respalda.</p>
+</div>
+</main>
+<script>
+'use strict';
+const $ = i => document.getElementById(i);
+const listo = { eeprom: null, cuenta: null, claves: null };
+let consola = null, titulo = '4D530064';
+
+/* ---- lo que hay dentro de cada archivo ---- */
+const lee = async (f, d, n) => new Uint8Array(await f.slice(d, d + n).arrayBuffer());
+const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+const u16 = (b, o) => b[o] | b[o + 1] << 8;
+const g32 = (b, o) => (b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]) >>> 0;
+const g64 = (b, o) => g32(b, o) * 4294967296 + g32(b, o + 4);
+const texto = (b, o, n) => String.fromCharCode(...b.slice(o, o + n));
+
+/* SHA-1 desde un estado (el del bloque de la clave ya hecho: van 64 bytes). */
+function sha1(st, d) {
+  const n = d.length, t = new Uint8Array(((n + 72) >> 6) * 64), h = st.slice(), w = new Array(80), bits = (n + 64) * 8;
+  t.set(d); t[n] = 128;
+  for (let i = 0; i < 4; i++) t[t.length - 1 - i] = bits >>> 8 * i;
+  const rol = (x, r) => x << r | x >>> 32 - r;
+  for (let o = 0; o < t.length; o += 64) {
+    for (let i = 0; i < 80; i++) w[i] = i < 16 ? g32(t, o + 4 * i) | 0 : rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    let [a, b, c, e, f] = h;
+    for (let i = 0; i < 80; i++) {
+      const q = i < 20 ? (b & c | ~b & e) + 0x5A827999 : i < 40 ? (b ^ c ^ e) + 0x6ED9EBA1 : i < 60 ? (b & c | b & e | c & e) + 0x8F1BBCDC : (b ^ c ^ e) + 0xCA62C1D6;
+      const x = rol(a, 5) + q + f + w[i] | 0;
+      f = e; e = c; c = rol(b, 30); b = a; a = x;
+    }
+    [a, b, c, e, f].forEach((x, i) => { h[i] = h[i] + x | 0; });
+  }
+  const r = new Uint8Array(20);
+  for (let i = 0; i < 20; i++) r[i] = h[i >> 2] >>> 24 - 8 * (i & 3);
+  return r;
+}
+function rc4(k, d) {
+  const s = Uint8Array.from({ length: 256 }, (_, i) => i), r = new Uint8Array(d.length);
+  for (let i = 0, j = 0; i < 256; i++) { j = j + s[i] + k[i % k.length] & 255;[s[i], s[j]] = [s[j], s[i]]; }
+  for (let n = 0, i = 0, j = 0; n < d.length; n++) { i = i + 1 & 255; j = j + s[i] & 255;[s[i], s[j]] = [s[j], s[i]]; r[n] = d[n] ^ s[s[i] + s[j] & 255]; }
+  return r;
+}
+/* Los mismos valores que source/ksys.c (de xemu). */
+const VERS = [
+  ['1.0', [0x72127625, 0x336472B9, 0xBE609BEA, 0xF55E226B, 0x99958DAC], [0x76441D41, 0x4DE82659, 0x2E8EF85E, 0xB256FACA, 0xC4FE2DE8]],
+  ['1.1 a 1.4', [0x39B06E79, 0xC9BD25E8, 0xDBC6B498, 0x40B4389D, 0x86BBD7ED], [0x9B49BED3, 0x84B430FC, 0x6B8749CD, 0xEBFE5FE5, 0xD96E7393]],
+  ['1.6', [0x8058763A, 0xF97D4E0E, 0x865A9762, 0x8A3D920D, 0x08995B2C], [0x01075307, 0xA2F1E037, 0x1186EEEA, 0x88DA9992, 0x168A5609]],
+  ['de desarrollo', [0x85F9E51A, 0xE04613D2, 0x6D86A50C, 0x77C32E3C, 0x4BD717A4], [0x5D7A9C6B, 0xE1922BEB, 0xB82CCDBC, 0x3137AB34, 0x486B52B3]]];
+function eepromVersion(e) {
+  for (const [n, a, b] of VERS) {
+    const mac = d => sha1(b, sha1(a, d)), sec = rc4(mac(e.slice(0, 20)), e.slice(20, 48));
+    if (mac(sec).every((x, i) => x === e[i])) return n;
+  }
+  return null;
+}
+
+/* El disco duro: entero (.img) o de xemu (.qcow2). Devuelve cómo leer de él. */
+async function disco(f) {
+  const h = await lee(f, 0, 112);
+  if (texto(h, 0, 3) !== 'QFI' || h[3] !== 0xFB) return (d, n) => lee(f, d, n);
+  const bits = g32(h, 20), v = g32(h, 4), cl = 2 ** bits;
+  if (g32(h, 32)) throw new Error('El disco está cifrado');
+  if (g64(h, 8)) throw new Error('Ese disco depende de otro archivo. Elige el disco principal de xemu');
+  if (v >= 3 && g32(h, 76) & 0x10) throw new Error('Ese formato de disco no se puede leer. Conviértelo: qemu-img convert -O raw disco.qcow2 disco.img');
+  const l1 = g64(h, 40), porL2 = cl / 8;
+  const grupo = async k => {
+    const a = await lee(f, l1 + 8 * Math.floor(k / porL2), 8);
+    const l2 = (g32(a, 0) & 0xFFFFFF) * 4294967296 + ((g32(a, 4) & 0xFFFFFE00) >>> 0);
+    if (!l2) return new Uint8Array(cl);
+    const e = await lee(f, l2 + 8 * (k % porL2), 8), alto = g32(e, 0), bajo = g32(e, 4);
+    if (alto & 0x40000000) { /* comprimido */
+      const x = 62 - (bits - 8), todo = BigInt(alto & 0x3FFFFFFF) << 32n | BigInt(bajo);
+      const en = Number(todo & (1n << BigInt(x)) - 1n), sec = Number(todo >> BigInt(x)) + 1;
+      if (v >= 3 && h[104] === 1) throw new Error('Ese disco está comprimido de otra forma. Conviértelo: qemu-img convert -O raw disco.qcow2 disco.img');
+      const z = f.slice(en, en - en % 512 + sec * 512).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), r = new Uint8Array(cl);
+      for (let n = 0; n < cl;) {
+        let q; try { q = await z.read(); } catch (x) { break; } /* sobra relleno al final */
+        if (q.done) break;
+        r.set(q.value.slice(0, cl - n), n); n += q.value.length;
+      }
+      return r;
+    }
+    const d = (alto & 0xFFFFFF) * 4294967296 + ((bajo & 0xFFFFFE00) >>> 0);
+    return !d || bajo & 1 ? new Uint8Array(cl) : lee(f, d, cl);
+  };
+  return async (d, n) => {
+    const r = new Uint8Array(n);
+    for (let i = 0; i < n;) {
+      const k = Math.floor((d + i) / cl), o = (d + i) % cl, g = (await grupo(k)).slice(o, o + n - i);
+      r.set(g, i); i += cl - o;
+    }
+    return r;
+  };
+}
+/* Las cuentas van en los sectores 12 a 19; se copian los 8 a 23, como en la consola. */
+function cuentas(b) {
+  let n = 0;
+  for (let s = 4; s < 12; s++) n += b.slice(s * 512, s * 512 + 512).some(x => x) ? 1 : 0;
+  return n;
+}
+
+/* La memoria de xemu con el juego abierto: el kernel (en 0x10000) dice dónde dejó sus claves. */
+async function claves(f) {
+  const k = await lee(f, 0x10000, 0x200000), pe = u32(k, 0x3C);
+  if (texto(k, 0, 2) !== 'MZ' || pe > k.length - 256 || texto(k, pe, 4) !== 'PE\0\0') return null;
+  const ex = u32(k, pe + 24 + 96), base = u32(k, ex + 16), tabla = u32(k, ex + 28), cuantas = u32(k, ex + 20);
+  const dato = (ord, n) => { /* 325 firma, 353 red local, 354 las 16 alternas */
+    const i = ord - base, o = i >= 0 && i < cuantas && tabla + 4 * i + 4 <= k.length ? u32(k, tabla + 4 * i) : 0;
+    if (!o || o + n > k.length) throw new Error('No se encontraron las claves en ese archivo');
+    return k.slice(o, o + n);
+  };
+  const r = new Uint8Array(288);
+  r.set(dato(353, 16), 0); r.set(dato(325, 16), 16); r.set(dato(354, 256), 32);
+  if (!r.slice(16, 32).some(x => x)) throw new Error('No había ningún juego abierto en xemu al guardarla. Abre Halo 2 y repite el paso 6');
+  /* qué juego era: su cabecera (XBEH), en alguna página */
+  const juegos = new Map();
+  for (let d = 0; d < Math.min(f.size, 0x8000000); d += 0x1000000) {
+    const m = await lee(f, d, 0x1000000);
+    for (let p = 0; p + 0x1000 <= m.length; p += 0x1000) {
+      if (u32(m, p) !== 0x48454258 || u32(m, p + 0x104) !== 0x10000) continue;
+      const c = u32(m, p + 0x118) - 0x10000;
+      if (c > 0 && c < 0xF80) juegos.set(u32(m, p + c + 8), String.fromCharCode(...Array.from({ length: 40 }, (_, i) => u16(m, p + c + 12 + 2 * i))).split('\0')[0]);
+    }
+  }
+  return { b: r, juegos };
+}
+
+/* ---- la página ---- */
+function pon(q, bien, t) {
+  const d = $('d_' + q);
+  d.className = 'dato ' + (bien ? 'si' : 'no');
+  d.querySelector('i').textContent = bien ? '✓' : '!';
+  d.querySelector('span').textContent = t;
+}
+function dice(t, c) { $('dice').textContent = t; $('dice').className = c || ''; }
+function mira() {
+  const n = Object.values(listo).filter(Boolean).length;
+  $('enviar').disabled = $('guardar').disabled = !n;
+  if (n) dice(n === 3 ? 'Está todo. Ahora pásalo a la consola.' : 'Falta' + (n === 2 ? ' uno.' : 'n dos.') + ' Puedes elegirlo aparte.', n === 3 ? 'bien' : '');
+}
+
+async function revisa(f) {
+  const h = await lee(f, 0, 4);
+  if (f.size === 256) {
+    const e = await lee(f, 0, 256), v = eepromVersion(e);
+    listo.eeprom = v ? e : null;
+    return pon('eeprom', !!v, v ? 'Bien: consola versión ' + v : f.name + ' no es una EEPROM de Xbox válida');
+  }
+  if (f.size === 288) { listo.claves = await lee(f, 0, 288); return pon('claves', true, 'Bien: ya estaban sacadas (' + f.name + ')'); }
+  if (f.size === 8192) {
+    const b = await lee(f, 0, 8192), n = cuentas(b);
+    listo.cuenta = n ? b : null;
+    return pon('cuenta', !!n, n ? 'Bien: ya estaba sacada (' + f.name + ')' : f.name + ' no tiene ninguna cuenta');
+  }
+  const qcow = texto(h, 0, 3) === 'QFI';
+  if (!qcow && f.size >= 0x210000 && f.size <= 0x8000000) {
+    try {
+      const c = await claves(f);
+      if (c) {
+        const ids = [...c.juegos.keys()], es = ids.includes(0x4D530064) ? 0x4D530064 : ids[0];
+        if (es) titulo = es.toString(16).toUpperCase().padStart(8, '0');
+        listo.claves = c.b;
+        return pon('claves', true, 'Bien: ' + (es ? c.juegos.get(es) || titulo : 'se toman como las de Halo 2') + (es && es !== 0x4D530064 ? '. Ojo: no es Halo 2' : ''));
+      }
+    } catch (x) { listo.claves = null; return pon('claves', false, x.message); }
+  }
+  let lector;
+  try {
+    lector = await disco(f);
+    if (texto(await lector(0x600, 4), 0, 4) !== 'BRFR') return dice(f.name + ' no es ninguno de los tres archivos.', 'mal');
+    const b = await lector(0x1000, 0x2000), n = cuentas(b);
+    listo.cuenta = n ? b : null;
+    pon('cuenta', !!n, n ? 'Bien: ' + (n === 1 ? 'una cuenta' : n + ' cuentas') + ' en el disco' : 'Ese disco no tiene ninguna cuenta. Créala en el paso 4 y cierra xemu');
+  } catch (x) { listo.cuenta = null; pon('cuenta', false, x.message || 'No se pudo leer ' + f.name); }
+}
+async function agrega(fs) {
+  dice('Leyendo...');
+  for (const f of fs) { try { await revisa(f); } catch (x) { dice('No se pudo leer ' + f.name, 'mal'); return; } }
+  if ($('dice').textContent === 'Leyendo...') dice('');
+  if (!$('dice').classList.contains('mal')) mira(); else $('enviar').disabled = $('guardar').disabled = !Object.values(listo).some(Boolean);
+}
+
+const archivos = () => [['eeprom_live.bin', listo.eeprom], ['cuenta_live.bin', listo.cuenta], ['claves_' + titulo + '.bin', listo.claves]].filter(x => x[1]);
+
+/* Un .zip sin comprimir, con las carpetas de la tarjeta. */
+function zip(lista) {
+  const tabla = Array.from({ length: 256 }, (_, n) => { for (let i = 0; i < 8; i++) n = n & 1 ? 0xEDB88320 ^ n >>> 1 : n >>> 1; return n; });
+  const partes = [], indice = [];
+  let en = 0;
+  const num = (...v) => { const r = []; for (const [n, x] of v) for (let i = 0; i < n; i++) r.push(x >>> 8 * i & 255); return Uint8Array.from(r); };
+  for (const [n, b] of lista) {
+    let c = -1;
+    for (const x of b) c = tabla[(c ^ x) & 255] ^ c >>> 8;
+    c = ~c >>> 0;
+    const nm = new TextEncoder().encode('switch/XboxNX/' + n), com = [[2, 20], [2, 0], [2, 0], [2, 0], [2, 0x5C21], [4, c], [4, b.length], [4, b.length], [2, nm.length], [2, 0]];
+    partes.push(num([4, 0x04034B50], ...com), nm, b);
+    indice.push(num([4, 0x02014B50], [2, 20], ...com, [2, 0], [2, 0], [2, 0], [4, 0], [4, en]), nm);
+    en += 30 + nm.length + b.length;
+  }
+  const largo = indice.reduce((s, x) => s + x.length, 0);
+  return new Blob([...partes, ...indice, num([4, 0x06054B50], [2, 0], [2, 0], [2, lista.length], [2, lista.length], [4, largo], [4, en], [2, 0])], { type: 'application/zip' });
+}
+
+$('guardar').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(zip(archivos()));
+  a.download = 'XboxNX_Insignia.zip';
+  a.click();
+  dice('Guardado: XboxNX_Insignia.zip. Descomprímelo y copia la carpeta "switch" a la raíz de la tarjeta SD.', 'bien');
+};
+$('enviar').onclick = async () => {
+  if (consola.hay.length && !confirm('En la consola ya hay datos de Insignia. ¿Reemplazarlos?\n\nLos de antes quedan guardados al lado, con .anterior al final.')) return;
+  $('enviar').disabled = true;
+  try {
+    for (const [n, b] of archivos()) {
+      const r = await fetch('/insignia/pon?n=' + n, { method: 'POST', headers: { 'X-XboxNX': '1' }, body: b }), j = await r.json();
+      if (!r.ok) throw new Error(j.mal);
+    }
+    dice('Listo: ya está en la consola. Sigue con los pasos de abajo.', 'bien');
+    estado();
+  } catch (x) { dice(x.message && x.message !== 'Failed to fetch' ? x.message : 'La consola no contesta: deja abierta la pantalla "Preparar Insignia".', 'mal'); }
+  $('enviar').disabled = false;
+};
+async function estado() {
+  if (!/^http/.test(location.protocol)) return;
+  try {
+    const r = await fetch('/insignia/estado', { cache: 'no-store' });
+    if (!r.ok) return;
+    consola = await r.json();
+    $('enviar').hidden = false;
+    $('sub').textContent = 'Conectado con la consola · XboxNX ' + consola.version;
+  } catch (x) { }
+}
+$('copia').onclick = () => {
+  const s = getSelection(), r = document.createRange();
+  r.selectNodeContents($('orden')); s.removeAllRanges(); s.addRange(r);
+  try { document.execCommand('copy'); $('copia').textContent = 'Copiado'; } catch (x) { }
+};
+$('f').onchange = e => { agrega([...e.target.files]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); $('zona').classList.add('sobre'); });
+addEventListener('dragleave', () => $('zona').classList.remove('sobre'));
+addEventListener('drop', e => { e.preventDefault(); $('zona').classList.remove('sobre'); agrega([...e.dataTransfer.files]); });
+estado();
+</script>
+</body>
+</html>

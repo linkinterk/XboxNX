@@ -1066,6 +1066,46 @@ bool kernel_live_ready(const char *hdd_root)
     return ok;
 }
 
+LiveHay kernel_live_hay(const char *hdd_root)
+{
+    static Kernel t; /* solo por hdd_root */
+    LiveHay h = {0};
+    char p[300];
+    struct stat st;
+    uint8_t *b = calloc(1, ACCT_SIZE + 1);
+    snprintf(t.hdd_root, sizeof(t.hdd_root), "%s", hdd_root);
+    static const struct {
+        const char *n;
+        int what;
+    } q[] = {{"eeprom_consola.bin", LIVE_EEPROM}, {"eeprom_live.bin", LIVE_EEPROM}, {"cuenta_live.bin", LIVE_ACCT}};
+    for (unsigned i = 0; b && i < sizeof(q) / sizeof(q[0]); i++) {
+        int *r = q[i].what == LIVE_EEPROM ? &h.eeprom : &h.cuenta;
+        eeprom_beside(&t, q[i].n, p, sizeof(p));
+        if (*r != 1 && stat(p, &st) == 0) {
+            *r = live_try(q[i].what, p, b, q[i].what == LIVE_EEPROM ? EEPROM_SIZE + 1 : ACCT_SIZE + 1) ? 1 : -1;
+        }
+    }
+    if (b) {
+        memset(b, 0, ACCT_SIZE + 1);
+        free(b);
+    }
+    eeprom_beside(&t, ".", p, sizeof(p));
+    DIR *d = opendir(p);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (strlen(e->d_name) == 19 && !strncasecmp(e->d_name, "claves_", 7) && !strcasecmp(e->d_name + 15, ".bin")) {
+            eeprom_beside(&t, e->d_name, p, sizeof(p));
+            bool ok = stat(p, &st) == 0 && st.st_size == (off_t)TITLE_KEYS;
+            h.claves = ok ? 1 : h.claves ? h.claves : -1;
+            h.halo2 |= ok && !strncasecmp(e->d_name + 7, "4D530064", 8);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return h;
+}
+
 static bool eeprom_console_load(Kernel *k)
 {
     char p[260];

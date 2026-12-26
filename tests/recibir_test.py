@@ -34,10 +34,11 @@ def fnv(b):
 
 
 class Consola:
-    def __init__(self, tope=0xFF000000, fat32=0):
+    def __init__(self, tope=0xFF000000, fat32=0, insignia=False):
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="recibir"))
         self.web, self.ftp = random.randint(20000, 40000), random.randint(40001, 60000)
-        self.p = subprocess.Popen([sys.argv[1], str(self.dir / "xbox"), str(self.web), str(self.ftp), str(tope), str(fat32)],
+        self.p = subprocess.Popen([sys.argv[1], str(self.dir / "xbox"), str(self.web), str(self.ftp), str(tope), str(fat32)] +
+                                  ([str(self.dir)] if insignia else []),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.dir /= "xbox"
         for _ in range(100):
@@ -238,6 +239,32 @@ c.corta("e.iso", A, 5000000)
 c.espera_medias("e.iso", len(A), 5000000)
 st, r = c.sube("e.iso", A, 5000000)
 bien(st == 200 and [x.name for x in c.dir.iterdir()] == ["e.iso"] and (c.dir / "e.iso").read_bytes() == A, "exFAT: %s" % r)
+
+# --- los datos de Insignia: solo con su pantalla abierta, solo esos, y nunca de vuelta
+bien(c.pide("GET", "/insignia")[0] == 200, "la guía siempre se ve")
+bien(c.pide("GET", "/insignia/estado")[0] == 404 and c.pide("POST", "/insignia/pon?n=eeprom_live.bin", bytes(256))[0] == 404, "cerrado")
+c.fin()
+c = Consola(insignia=True)
+S = c.dir.parent
+(S / "hdd_live").mkdir()
+(S / "hdd_live/raw-partition0.bin").write_bytes(b"viejo")
+D = {"eeprom_live.bin": random.randbytes(256), "cuenta_live.bin": random.randbytes(8192), "claves_4D530064.bin": random.randbytes(288)}
+bien(c.pide("GET", "/insignia/estado")[1]["hay"] == [], "nada todavía")
+for n, b in D.items():
+    bien(c.pide("POST", "/insignia/pon?n=" + n, b)[0] == 200 and (S / n).read_bytes() == b, n)
+bien(sorted(c.pide("GET", "/insignia/estado")[1]["hay"]) == sorted(D), "los tres")
+bien((S / "hdd_live/raw-partition0.bin.anterior").exists() and not (S / "hdd_live/raw-partition0.bin").exists(), "la cuenta nueva manda")
+bien(c.pide("POST", "/insignia/pon?n=eeprom_live.bin", bytes(256))[0] == 200 and (S / "eeprom_live.bin.anterior").read_bytes() == D["eeprom_live.bin"], "la de antes queda")
+for n, b in (("eeprom_live.bin", bytes(255)), ("ajustes.txt", bytes(256)), ("../x.bin", bytes(256)), ("claves_4d530064.bin", bytes(288)), ("claves_../../ab.bin", bytes(288))):
+    bien(c.pide("POST", "/insignia/pon?n=" + quote(n), b)[0] == 400, "no va: " + n)
+bien(c.pide("POST", "/insignia/pon?n=eeprom_live.bin", bytes(256), {})[0] == 403, "sin la cabecera")
+for u in ("/insignia/eeprom_live.bin", "/eeprom_live.bin", "/insignia/pon?n=eeprom_live.bin"):
+    bien(c.pide("GET", u)[0] in (400, 404), "no se lee: " + u)
+t = socket.create_connection(("127.0.0.1", c.web))  # llega de a poco
+t.sendall(b"POST /insignia/pon?n=cuenta_live.bin HTTP/1.1\r\nX-XboxNX: 1\r\nContent-Length: 8192\r\n\r\n" + b"a" * 1000)
+time.sleep(0.2)
+t.sendall(b"b" * 7192)
+bien(b"200 OK" in t.makefile("rb").read() and (S / "cuenta_live.bin").read_bytes() == b"a" * 1000 + b"b" * 7192, "de a poco")
 
 # --- rápido, y cerrar la pantalla a la mitad guarda lo que llegó
 G = iso(300, 3)

@@ -24,6 +24,8 @@ int main(int argc, char **argv)
     memset(b, 0x55, 256);
     put("build-test/sd/h2nx/eeprom_mala.bin", b, 256);
     CHECK(!kernel_live_ready(ROOT), "aceptó una EEPROM inválida");
+    LiveHay hay = kernel_live_hay(ROOT); /* v0.20.33 */
+    CHECK(hay.eeprom != 1 && !hay.cuenta && !hay.claves, "lo que hay, sin nada");
     CHECK(vm_init(&vm) && kernel_init(&k, &vm), "kernel");
     kio_set_media(&k, NULL, ROOT);
     CHECK(!kernel_net_identity(&k, false, mac) && !kernel_net_identity(&k, false, mac2), "identidad en System Link");
@@ -91,6 +93,8 @@ int main(int argc, char **argv)
     CHECK(!system("rm -rf build-test/sd/h2nx build-test/sd/XboxNX/hdd_live && cmp build-test/sd/XboxNX/eeprom_live.bin "
                   "build-test/eeprom_consola.bin && ! ls build-test/sd/XboxNX/*.tmp 2>/dev/null"), "la copia de la EEPROM");
     CHECK(kernel_live_ready(ROOT), "sin h2nx no hay EEPROM");
+    hay = kernel_live_hay(ROOT);
+    CHECK(hay.eeprom == 1 && hay.cuenta == 1 && hay.claves == 1 && hay.halo2, "lo que hay, con todo");
     kio_set_media(&k, NULL, ROOT "_live");
     CHECK(kernel_net_identity(&k, true, mac2) && !memcmp(mac2, e + 0x40, 6), "identidad sin h2nx");
     CHECK(strstr(kernel_live_info(), "claves bien") && strstr(kernel_live_info(), "cuenta bien"), "claves o cuenta sin h2nx");

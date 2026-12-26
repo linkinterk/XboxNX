@@ -32,7 +32,10 @@ Hace falta una Switch con Atmosphère y el Homebrew Menu.
 1. Descarga **`XboxNX_vulkan.nro`** de [Releases](../../releases/latest) y cópialo a `sd:/switch/`.
 2. Copia la ISO de tu juego (`.iso` o `.xiso`) a `sd:/xbox/`. Si la SD es FAT32, pártela en `juego.1.iso`, `juego.2.iso`... O pásala desde XboxNX, [por Wi-Fi](#pasar-juegos-por-wi-fi).
 3. Abre el Homebrew Menu **manteniendo R al abrir un juego** (no desde el Álbum: ahí no alcanza la memoria) y entra a XboxNX.
-4. La primera vez, dentro de un juego: menú > **Pantalla** > **Dibujar con Vulkan** y **Pantalla directa** en "sí". Cierra y vuelve a abrir XboxNX.
+4. Elige el juego y pulsa **A**.
+
+**No hace falta ningún otro archivo**: el `.nro` trae todo, y Vulkan viene encendido. La carpeta `sd:/switch/XboxNX/` la
+crea XboxNX. Las primeras partidas dan más tirones, mientras se preparan los efectos de cada escena; después quedan guardados.
 
 `XboxNX.nro` es la versión solo con OpenGL, por si la de Vulkan falla.
 
@@ -78,7 +81,7 @@ Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. Tambié
 - **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
-- **Red:** apagada, System Link o Insignia, y cómo va la conexión.
+- **Red:** apagada, System Link o Insignia, cómo va la conexión, y **Preparar Insignia, paso a paso**.
 - **Sistema:** idioma, región, EEPROM, vértices en la gráfica, versión, enviar los registros a tu GitHub, capturar un cuadro y guardar un volcado para depurar.
 
 ## Red
@@ -93,24 +96,16 @@ consolas tienen que llevar la misma versión del juego.
 
 ### Insignia (Xbox Live)
 
-[Insignia](https://insignia.live) es el reemplazo de Xbox Live para la Xbox
-original. Pide la identidad de **una consola tuya, ya registrada**. XboxNX no la
-inventa ni la reparte. Estos archivos van en `sd:/switch/XboxNX/`:
+[Insignia](https://insignia.live) es el reemplazo gratis de Xbox Live para la Xbox
+original. Cada persona usa **su propia consola y su propia cuenta**: XboxNX no trae
+ninguna. Se crean una vez en una computadora, con xemu, y se pasan a la Switch.
 
-| Archivo | Qué es |
-|---|---|
-| `eeprom_live.bin` | la EEPROM de tu consola (256 bytes) |
-| `claves_<TitleID>.bin` | las claves del juego, sacadas de tu propia BIOS (288 bytes: LAN, firma y alternas) |
-| `cuenta_live.bin` | los sectores 8 a 23 de tu disco, donde está tu cuenta (8 KB) |
+**[Guía paso a paso](docs/INSIGNIA.md)**, y la misma dentro de XboxNX: en la biblioteca,
+**+ y −** → **Red** → **Preparar Insignia, paso a paso**. *Experimental.*
 
-Si ya usas h2nx en línea en la misma SD, XboxNX los copia de ahí la primera vez, con
-tus perfiles de Halo 2. En la carpeta de h2nx solo lee.
-
-- **Halo 2 tiene que ser la versión 1.5.** Insignia la exige y la reparte: al iniciar sesión, elige «Obtener la actualización». Se usa tu disco original, sin cambios, y la actualización queda en `hdd_live/Partition1/TDATA/4d530064/$u`. *Experimental.* El arreglo del tranvía de la campaña es para la versión del disco: para la campaña, juega sin Insignia.
-- **Tus partidas de siempre no se tocan.** Insignia usa su propio disco (`hdd_live`), porque esas claves cambian la firma de las partidas.
-- Sin una EEPROM válida, nada sale a Internet.
-- **No compartas esos tres archivos ni los volcados** (`volcados/`): identifican tu consola y tu cuenta.
-- El registro `red.txt` no guarda contenidos, claves, serie ni MAC.
+- **Halo 2 tiene que ser la versión 1.5.** Insignia la exige y la reparte: al entrar a Xbox Live, acepta la actualización. Tu ISO queda igual.
+- **Tus partidas de siempre no se tocan.** Insignia usa su propio disco (`hdd_live`), porque las claves de tu consola cambian la firma de las partidas.
+- **No compartas la carpeta `sd:/switch/XboxNX/`** ni sus archivos de Insignia: son tu consola y tu cuenta. Para pasarle XboxNX a alguien, basta el `.nro`.
 
 ## Archivos en la SD
 
