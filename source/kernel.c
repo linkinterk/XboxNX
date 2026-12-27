@@ -10,7 +10,6 @@
 #include <string.h>
 
 #define K_STUBS     0x0F00u  /* stub de parada */
-#define K_TRAMPS    0x1000u  /* 8 bytes por ordinal */
 #define K_DATA      0x2000u  /* 0x40 bytes por dato exportado */
 #define K_DATA_SLOT 0x40u
 #define K_DATA_BIG  0xA000u  /* datos más grandes que una casilla */

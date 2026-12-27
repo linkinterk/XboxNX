@@ -39,28 +39,49 @@ int main(void)
     for (unsigned i = 0; i < sizeof(en) / sizeof(en[0]); i++) {
         imagen(0x4D530051u);
         CHECK(vm_write(&vm, en[i], k_cod, sizeof(k_cod)));
-        CHECK(parches_aplicar(&vm, BASE, SPAN) == 1);
+        CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 1);
         uint8_t r[22];
         CHECK(vm_read(&vm, en[i], r, sizeof(r)) && r[19] == 2);
         r[19] = 0x10;
         CHECK(!memcmp(r, k_cod, sizeof(r))); /* nada más cambió */
         CHECK(strstr(parches_nota(), "Conker"));
-        CHECK(parches_aplicar(&vm, BASE, SPAN) == 0); /* ya no es ese código */
+        CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0); /* ya no es ese código */
+    }
+    { /* v0.20.42: la copia del inicio: el código nuevo, al final del encabezado, si está vacío */
+        static const uint8_t cod[37] = {0x56, 0x57, 0x6A, 1, 0x8B, 0xF8, 0xE8, 9, 9, 9, 9, 0x83, 0xC4, 4, 0x8B, 0xF0, 0xE8, 0xFB, 0x0F, 0, 0,
+                                        0x6A, 3, 0xE8, 0xF4, 0x1F, 0, 0, 0x50, 0xE8, 0xEE, 0x2F, 0, 0, 0x85, 0xC0, 0x75};
+        static const uint8_t cero[80];
+        const uint32_t va = BASE + 0x5000, cv = BASE + 0x1000 - 80;
+        uint8_t r[37], c[80];
+        imagen(0x4D530051u);
+        CHECK(vm_write(&vm, va, cod, sizeof(cod)));
+        vm_wr32(&vm, BASE + 0x108, 0xE40);
+        CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0 && strstr(parches_nota(), "no tiene dónde ir")); /* ocupado */
+        CHECK(vm_read(&vm, va, r, sizeof(r)) && !memcmp(r, cod, sizeof(r)));
+        CHECK(vm_write(&vm, cv, cero, sizeof(cero)));
+        vm_wr32(&vm, BASE + 0x108, 0xFD0); /* el encabezado llega hasta ahí */
+        CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0);
+        vm_wr32(&vm, BASE + 0x108, 0xE40);
+        CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 1);
+        CHECK(vm_read(&vm, va, r, sizeof(r)) && va + 21 + vm_rd32(&vm, va + 17) == cv);
+        memcpy(r + 17, cod + 17, 4);
+        CHECK(!memcmp(r, cod, sizeof(r))); /* solo a dónde llama */
+        CHECK(vm_read(&vm, cv, c, sizeof(c)) && c[0] == 0x53 && c[7] == 0xE8 && cv + 12 + vm_rd32(&vm, cv + 8) == va + 21 + 0xFFB);
     }
     /* otro juego; apagado; dos veces; ninguna */
     imagen(0x4D530064u);
-    CHECK(vm_write(&vm, en[0], k_cod, sizeof(k_cod)) && parches_aplicar(&vm, BASE, SPAN) == 0 && *vm_host(&vm, en[0] + 19) == 0x10);
+    CHECK(vm_write(&vm, en[0], k_cod, sizeof(k_cod)) && parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0 && *vm_host(&vm, en[0] + 19) == 0x10);
     CHECK(!parches_nota()[0]);
     imagen(0x4D530051u);
     CHECK(vm_write(&vm, en[0], k_cod, sizeof(k_cod)));
     parches_on = false;
-    CHECK(parches_aplicar(&vm, BASE, SPAN) == 0 && *vm_host(&vm, en[0] + 19) == 0x10 && strstr(parches_nota(), "apagado"));
+    CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0 && *vm_host(&vm, en[0] + 19) == 0x10 && strstr(parches_nota(), "apagado"));
     parches_on = true;
     CHECK(vm_write(&vm, en[1], k_cod, sizeof(k_cod)));
-    CHECK(parches_aplicar(&vm, BASE, SPAN) == 0 && *vm_host(&vm, en[0] + 19) == 0x10 && *vm_host(&vm, en[1] + 19) == 0x10);
+    CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0 && *vm_host(&vm, en[0] + 19) == 0x10 && *vm_host(&vm, en[1] + 19) == 0x10);
     CHECK(strstr(parches_nota(), "más de una vez"));
     imagen(0x4D530051u);
-    CHECK(parches_aplicar(&vm, BASE, SPAN) == 0 && strstr(parches_nota(), "no está"));
+    CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0 && strstr(parches_nota(), "no está"));
     printf(fails ? "parches: %d fallas\n" : "parches: todo bien\n", fails);
     return fails != 0;
 }

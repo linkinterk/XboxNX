@@ -34,6 +34,7 @@ typedef struct KExport {
 } KExport;
 
 /* Dónde está cada cosa del kernel (área en K_VA). */
+#define K_TRAMPS    0x1000u  /* 8 bytes por ordinal */
 #define K_STUB_HLT     (K_VA + 0x0F00u)  /* hlt */
 #define K_STUB_RETURN  (K_VA + 0x0F08u)  /* el hilo volvió de su rutina: int 0x3F, 0x3FF */
 #define K_ORD_THREAD_RETURN 0x3FFu

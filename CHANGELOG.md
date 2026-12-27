@@ -2,6 +2,10 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.42
+
+- **Conker: el video del inicio que no se dejaba saltar** (parecía que el mando no funcionaba). Mientras corre ese video, el juego copia unos 130 MB a su espacio en el disco duro, y hasta que termina no hace caso a los botones; copiaba un pedazo de 128 KB por cuadro. En un Xbox pasa la primera vez que se abre, y otra vez si después se jugaron varios juegos más, porque comparten ese espacio. Ahora copia varios pedazos por cuadro, así que se puede saltar mucho antes. La ISO no se toca; con `sin_parches.txt` se apaga.
+
 ## 0.20.41
 
 - **Conker: se quedaba pegado al iniciar.** Mientras un juego carga, XboxNX hace que su reloj no se atrase; y cuando va adelantado, duerme la diferencia. Las dos cosas podían empujarse una a la otra: el rato dormido se le sumaba otra vez al reloj del juego, había que dormir de nuevo, y la parte del juego que carga no corría nunca. Ahora el reloj de la carga llega hasta la hora de verdad, y no más. Vale para cualquier juego que dibuje mucho mientras carga.

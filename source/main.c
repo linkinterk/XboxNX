@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.41"
+#define APP_VER   "0.20.42"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -330,7 +330,7 @@ static void start_run(void)
     }
     g_kernel.ns_per_instr = g_nspi;
     runner_boot(&g_run, &g_vm, &g_kernel, &g_load);
-    parches_aplicar(&g_vm, g_load.base, g_load.span); /* v0.20.27 */
+    parches_aplicar(&g_vm, g_load.base, g_load.span, kernel_data_va(&g_kernel, "KeTickCount")); /* v0.20.27 */
     g_run.verbose = g_game.other && strncasecmp(strrchr(g_kernel.boot_path, '\\') ? strrchr(g_kernel.boot_path, '\\') + 1 : "", "default.xbe", 11);
     diag_start("sdmc:/switch/XboxNX/diagnostico.txt", APP_VER, &g_game, &g_load); /* v0.20.12: salvo Halo 2 */
     sampler_set_status(estado_linea);

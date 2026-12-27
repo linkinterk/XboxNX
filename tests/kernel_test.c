@@ -18,6 +18,7 @@
 #include "../source/prof.h"
 #include "../source/dump.h"
 #include "diag.c" /* v0.20.12: aquí, para no cambiar las órdenes de compilar */
+#include "parches.c" /* v0.20.42: igual */
 
 /* v0.18.79: con el push buffer en su hilo (XBOXNX_PFIFO_HILO=1), cada escritura
  * espera a que el hilo termine lo pedido (las pruebas miran el resultado ya) */
@@ -1834,6 +1835,86 @@ static void sondeo_tests(void)
     printf("3j esperar a la GPU preguntando: se salta\n");
 }
 
+/* v0.20.42: el video del inicio de Conker. Cada cuadro llama una vez a la función
+ * de carga; aquí, una de mentira que termina un pedazo cada 3 ms. Con el parche,
+ * varios pedazos por cuadro, sin pasar de unos 8 ms, y nada cuando ya terminó. */
+static void copia_tests(void)
+{
+    const uint32_t EN = SCRATCH + 0x570, FALTA = SCRATCH + 0x574, T0 = SCRATCH + 0x578, CUADROS = SCRATCH + 0x57C, BASE = 0x10000u, IV = SCRATCH + 0x580, PEOR = SCRATCH + 0x588;
+    unsigned cuadros[2] = {0, 0}, peor[2] = {0, 0};
+    for (int con = 0; con < 2; con++) {
+        g_pc = 0;
+        const uint32_t tick = kernel_data_va(&k, "KeTickCount");
+        uint32_t botones = here();
+        b1(0xC3);
+        uint32_t cargar = here();                     /* si pasaron 3 ms desde la última: un pedazo menos */
+        b1(0xA1); d4(tick);
+        b1(0x2B); b1(0x05); d4(T0);                   /* sub eax, [t0] */
+        b1(0x83); b1(0xF8); b1(3);                    /* cmp eax, 3 */
+        b1(0x72); b1(25);                             /* jb fin */
+        b1(0x83); b1(0x3D); d4(FALTA); b1(0);         /* cmp dword [falta], 0 */
+        b1(0x74); b1(16);                             /* jz fin */
+        b1(0xFF); b1(0x0D); d4(FALTA);                /* dec dword [falta] */
+        b1(0xA1); d4(tick);
+        store_eax(T0);
+        b1(0xC3);
+        uint32_t gestor = here();
+        b1(0xB8); d4(0x1234); b1(0xC3);
+        uint32_t falta = here();                      /* (gestor, 3) stdcall */
+        b1(0xA1); d4(FALTA);
+        b1(0xC2); b1(8); b1(0);
+        uint32_t f = here();
+        b1(0x56); b1(0x57); b1(0x6A); b1(1); b1(0x8B); b1(0xF8);
+        b1(0xE8); d4(botones - (here() + 4));
+        b1(0x83); b1(0xC4); b1(4); b1(0x8B); b1(0xF0);
+        b1(0xE8); d4(cargar - (here() + 4));
+        b1(0x6A); b1(3);
+        b1(0xE8); d4(gestor - (here() + 4));
+        b1(0x50);
+        b1(0xE8); d4(falta - (here() + 4));
+        b1(0x85); b1(0xC0); b1(0x75); b1(6);          /* sigue copiando: no mira los botones */
+        b1(0xFF); b1(0x05); d4(EN);                   /* inc dword [en] */
+        b1(0x5F); b1(0x5E); b1(0xC3);
+        uint32_t main_va = here();
+        uint32_t cuadro = here();
+        b1(0xBB); d4(0x5A5A5A5A);                     /* mov ebx: que vuelva igual */
+        b1(0xFF); b1(0x05); d4(CUADROS);
+        b1(0x8B); b1(0x35); d4(tick);                 /* mov esi, [tick] */
+        b1(0xE8); d4(f - (here() + 4));
+        b1(0xA1); d4(tick);
+        b1(0x2B); b1(0xC6);                           /* sub eax, esi: lo que duró */
+        b1(0x3B); b1(0x05); d4(PEOR);                 /* cmp eax, [peor] */
+        b1(0x76); b1(5);                              /* jbe */
+        store_eax(PEOR);
+        b1(0x81); b1(0xFB); d4(0x5A5A5A5A);           /* cmp ebx */
+        b1(0x74); b1(1); b1(0xCC);                    /* je; int3 */
+        push(IV); push(0); push(0);
+        kcall("KeDelayExecutionThread");              /* el resto del cuadro: 20 ms */
+        b1(0x83); b1(0x3D); d4(EN); b1(3);            /* cmp dword [en], 3 */
+        b1(0x72); b1((uint8_t)(cuadro - (here() + 1))); /* jb cuadro */
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        CHECK(vm_alloc_at(&vm, BASE, 0x1000));
+        wr(BASE + 0x108, 0xE40), wr(BASE + 0x118, BASE + 0x180), wr(BASE + 0x188, 0x4D530051u);
+        CHECK(kernel_data_va(&k, "KeTickCount") == tick);
+        if (con) {
+            CHECK(parches_aplicar(&vm, BASE, CODE - BASE + sizeof(g_code), tick) == 1);
+        }
+        wr(EN, 0), wr(FALTA, 40), wr(T0, 0), wr(CUADROS, 0), wr(PEOR, 0), wr(IV, (uint32_t)-200000), wr(IV + 4, 0xFFFFFFFFu);
+        k.ns_per_instr = 1;
+        RunState st = RUN_ACTIVE;
+        for (int i = 0; i < 2000000 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 100000);
+        }
+        CHECK(st == RUN_SYSTEM_STOP && !rd(FALTA) && rd(EN) == 3);
+        cuadros[con] = rd(CUADROS), peor[con] = rd(PEOR);
+    }
+    printf("3l la copia del inicio de Conker: %u cuadros sin el parche, %u con él (la llamada más larga, %u y %u ms)\n", cuadros[0], cuadros[1], peor[0], peor[1]);
+    CHECK(cuadros[0] >= 40 && cuadros[1] * 2 < cuadros[0] && cuadros[1] >= 10);
+    CHECK(peor[1] >= 6 && peor[1] <= 11);
+}
+
 /* v0.20.41: el reloj del juego contra el de verdad.
  * a) cargando (miles de dibujos sin mostrar un cuadro) y con el juego por
  *    delante: el freno del vblank dormía lo que iba adelante, y el reloj de la
@@ -2285,6 +2366,9 @@ static void hw_tests(void)
                 for (int i = 0; i < 400 && hw_stats()->flips - f0 < 20; i++) {
                     k.now_ns += 4200000u;
                     hw_tick(&k);
+                    for (int w = 0; w < 200 && hw_pfifo_busy(); w++) { /* con su hilo: que llegue a la espera antes de seguir */
+                        hw_pfifo_wait(1000000u);
+                    }
                     if (hw_stats()->vblanks != vb) {
                         vb = hw_stats()->vblanks;
                         if (hw_stats()->flips - f0 > rd_) { /* hay uno por mostrar */
@@ -2702,6 +2786,7 @@ int main(int argc, char **argv)
     carga_tests();
     espera_pasada_tests();
     sondeo_tests();
+    copia_tests();
     if (argc > 1) {
         reloj_tests(argv[1]);
     }

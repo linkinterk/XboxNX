@@ -1105,7 +1105,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
     uint64_t rch = RDELTA(rc_hit, p_rch), rcm = RDELTA(rc_miss, p_rcm);
     p_rch = rc_hit, p_rcm = rc_miss;
     double tps = js.ticks_per_s ? (double)js.ticks_per_s : 1e9;
-    static char parche[160]; /* v0.20.27 */
+    static char parche[320]; /* v0.20.27 */
     FILE *f = fopen(SUM_FILE, started ? "a" : "w");
     if (f) {
         if (!started) {
