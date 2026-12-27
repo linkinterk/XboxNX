@@ -143,6 +143,10 @@ VkrTex *vkr_offscreen_tex8(VkrContext *c, uint32_t key, int order);
 /* XboxNX: a copy of offscreen target key as it is now, when it is the one being
  * drawn (a draw that reads its own target: Conker's shadow blur); else NULL. */
 VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key);
+/* XboxNX v0.20.49: the cube map whose faces are targets key[0..5], size x size, as
+ * they are now (the reflections of the cars in Need for Speed: Underground).
+ * NULL: none of them is a target. */
+VkrTex *vkr_offscreen_cube(VkrContext *c, const uint32_t key[6], uint32_t size);
 /* XboxNX: the game wrote its own data over target key: it is a texture again. */
 void vkr_offscreen_forget(VkrContext *c, uint32_t key);
 /* XboxNX: a volume, w x h x d texels slice after slice, with its mip chain. */

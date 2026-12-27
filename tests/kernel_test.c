@@ -1037,6 +1037,16 @@ static void io_tests(const char *iso)
         /* el disco: default.xbe en trozos al azar */
         XDiscFile xf;
         CHECK(xdisc_find(&disc, "default.xbe", &xf));
+        { /* v0.20.49: las carpetas se leen una vez */
+            extern unsigned xdisc_dirs_leidas;
+            XDiscFile nada;
+            unsigned n0 = xdisc_dirs_leidas;
+            for (int i = 0; i < 100; i++) {
+                CHECK(!xdisc_find(&disc, "no_esta.bin", &nada));
+                CHECK(xdisc_find(&disc, "DEFAULT.XBE", &nada) && nada.sector == xf.sector && nada.size == xf.size);
+            }
+            CHECK(xdisc_dirs_leidas == n0);
+        }
         uint32_t hx = create("\\??\\D:\\default.xbe", 0x80100000u, 1, 0x60, &st);
         CHECK(st == ST_SUCCESS);
         int badd = 0;
@@ -2323,11 +2333,13 @@ static void xmv_tests(void)
  * b) esperando al vblank en un bucle con una lectura de la SD en curso: el
  *    tiempo se quedaba casi quieto y el sonido sin datos (el menú de Halo 2).
  * c) v0.20.43: un video (xmv_color.inc) con el procesador ocupado: el juego va a
- *    la hora, no en cámara lenta. */
+ *    la hora, no en cámara lenta.
+ * d) v0.20.49: un logo que espera pidiendo la hora y poniendo la curva de brillo
+ *    en cada vuelta (Max Payne): el tiempo del juego no se atrasa. */
 static void reloj_tests(const char *iso)
 {
     const uint32_t KI = SCRATCH + 0x640, FIN = SCRATCH + 0x568, NISR = SCRATCH + 0x500;
-    for (int modo = 0; modo < 3; modo++) {
+    for (int modo = 0; modo < 5; modo++) { /* 4: como 3, con rdtsc */
         g_pc = 0;
         uint32_t isr = here();
         mov_mem_imm(0xFD600100u, 1);                 /* PCRTC_INTR_0: atendido */
@@ -2341,7 +2353,22 @@ static void reloj_tests(const char *iso)
         kcall("KeConnectInterrupt");
         mov_mem_imm(0xFD000140u, 1);                 /* PMC_INTR_EN_0 */
         mov_mem_imm(0xFD600140u, 1);                 /* PCRTC_INTR_EN_0: el vblank */
-        if (modo != 1) {
+        if (modo >= 3) {
+            uint32_t l = here();
+            if (modo == 3) {
+                push(SCRATCH + 0x3D0);
+                kcall("KeQuerySystemTime");
+            } else {
+                b1(0x0F); b1(0x31);                  /* rdtsc */
+            }
+            b1(0xB9); d4(300);                       /* mov ecx, 300 */
+            uint32_t m = here();
+            b1(0xC6); b1(0x05); d4(0xFD6813C9u); b1(0); /* mov byte [curva], 0 */
+            b1(0x49);                                /* dec ecx */
+            b1(0x75); b1((uint8_t)(m - (here() + 1))); /* jnz m */
+            b1(0x83); b1(0x3D); d4(NISR); b1(30);    /* cmp dword [vblanks], 30 */
+            b1(0x72); b1((uint8_t)(l - (here() + 1))); /* jb l */
+        } else if (modo != 1) {
             b1(0xB9); d4(4000000);                   /* mov ecx, vueltas: lo que descomprime */
             uint32_t l = here();
             b1(0x49);                                /* dec ecx */
@@ -2361,7 +2388,7 @@ static void reloj_tests(const char *iso)
         hw_set_pace(true);
         k.now_ns += 16683350u;
         hw_tick(&k); /* el freno cuenta desde aquí */
-        if (modo) {
+        if (modo == 1 || modo == 2) {
             static XDisc disc;
             CHECK(xdisc_open(&disc, iso));
             kio_set_media(&k, &disc, "build-test/hdd");
@@ -2394,13 +2421,17 @@ static void reloj_tests(const char *iso)
         } else if (modo == 2) {
             printf("  un video con el procesador ocupado: %.0f ms, %.0f del juego\n", ms, juego);
             CHECK(ms > 100 ? juego > ms * 0.7 && juego < ms * 1.1 + 5 : true); /* antes, 8 ms */
+        } else if (modo >= 3) {
+            printf(modo == 4 ? "  y si la lee con rdtsc: %.0f ms, %.0f del juego (%u veces)\n" :
+                   "  un logo que pide la hora sin parar: %.0f ms, %.0f del juego (%u veces)\n", ms, juego, k.horas);
+            CHECK(ms > 300 && ms < 1500 && juego > ms * 0.6 && juego < ms * 1.1 + 5); /* antes, 10 veces más */
         } else {
             printf("; 30 vblanks leyendo de la SD: %.0f ms, %.0f del juego\n", ms, juego);
             CHECK(kio_async_pending());
             CHECK(ms > 400 && ms < 700); /* 30 vblanks: 500 ms */
             CHECK(juego > ms * 0.9 && juego < ms * 1.1 + 5);
         }
-        if (modo) {
+        if (modo == 1 || modo == 2) {
             kio_async_frenar(false);
             for (int w = 0; w < 2000 && kio_async_pending(); w++) {
                 kio_async_wait(&k, 5000000u);

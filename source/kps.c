@@ -723,12 +723,32 @@ static bool viendo_video(Kernel *k, uint64_t t)
     return k->video_t && t - k->video_t < VIDEO_NS && hw_stats()->last.draws <= VIDEO_DIBUJOS && hw_pace_lag(k->now_ns, &atras);
 }
 
-void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
+/* v0.20.49: y mientras el juego casi no dibuja y pide la hora sin parar: está
+ * esperando a que pase un rato (un logo, un aviso, la pantalla que se aclara).
+ * Max Payne, al arrancar, la pide unas 2000 veces por cuadro y entre una y otra
+ * vuelve a poner la curva de brillo entera: su reloj iba al 20 % y luego al 60 %,
+ * y lo que en el Xbox son 23 segundos aquí eran 45, con el sonido a pedazos. */
+static bool mirando_la_hora(Kernel *k)
 {
-    uint64_t t = ahora();
-    if (!cargando(k) && !viendo_video(k, t)) {
+    const HwStats *h = hw_stats();
+    if (h->flips != k->hora_cuadro) {
+        k->hora_cuadro = h->flips;
+        k->hora_antes = k->horas - k->hora_base;
+        k->hora_base = k->horas;
+    }
+    int64_t atras;
+    return (k->hora_antes > HORA_VECES || k->horas - k->hora_base > HORA_VECES) && h->last.draws <= VIDEO_DIBUJOS &&
+           hw_pace_lag(k->now_ns, &atras);
+}
+
+/* true: con lo que se sumó ya pasó la hora de algo (un vblank, una espera) */
+bool kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
+{
+    uint64_t t = ahora(), toca;
+    bool paso = false;
+    if (!cargando(k) && !viendo_video(k, t) && !mirando_la_hora(k)) {
         k->carga_real = 0;
-        return;
+        return false;
     }
     if (k->carga_real && t > k->carga_real && k->now_ns >= k->carga_juego) {
         uint64_t real = t - k->carga_real, juego = k->now_ns - k->carga_juego;
@@ -739,12 +759,14 @@ void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
             if (hw_pace_lag(k->now_ns, &atras)) {
                 falta = atras <= 0 ? 0 : falta < (uint64_t)atras ? falta : (uint64_t)atras;
             }
+            paso = falta && kps_next_deadline(k, &toca) && toca <= k->now_ns + falta;
             k->now_ns += falta;
             k->carga_ns += falta;
         }
     }
     k->carga_real = t;
     k->carga_juego = k->now_ns;
+    return paso;
 }
 
 /* v0.20.35: que ningún hilo se quede sin turno. En Unreal Championship 2 el

@@ -411,6 +411,7 @@ struct VkrContext {
         struct VkrTex *tex;
         uint32_t b8;                    /* XboxNX v0.20.39: in the guest, 1: B8, 2: G8B8, 3: 16-bit linear, 0: the rest */
         struct VkrTex *tex8[6];         /* and how the title reads it (vkr_offscreen_tex8) */
+        uint32_t gen;                   /* XboxNX v0.20.49: times it has been drawn into (vkr_offscreen_cube) */
     } off[VKR_OFF_MAX];
     uint32_t off_bits[32];              /* XboxNX: which keys may be in off (off_may) */
     int noff, cur_off;
@@ -454,6 +455,9 @@ struct VkrContext {
      * built (vkr_main_tex) */
     /* XboxNX: copies of offscreen targets (vkr_offscreen_self), one a size */
     struct { VkImage img; VkDeviceMemory mem; VkImageView view; uint32_t w, h; struct VkrTex *tex; } ocopy[8];
+    /* XboxNX v0.20.49: cube maps whose faces are drawn (vkr_offscreen_cube) */
+    struct VkrCubo { uint32_t key, size, last_use; VkImage img; VkDeviceMemory mem; VkImageView view; struct VkrTex *tex;
+                     struct { uint32_t key, gen; } f[6]; } cubo[4];
     VkImage mcopy;
     VkDeviceMemory mcopy_mem;
     VkImageView mcopy_view;
@@ -1476,10 +1480,10 @@ static int make_buffer_ex(VkrContext *c, VkDeviceSize size, VkBufferUsageFlags u
     return 1;
 }
 
-static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
+static int make_image_l(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
                          VkImageAspectFlags aspect, VkImage *img, VkDeviceMemory *mem,
                          VkImageView *view, uint32_t width, uint32_t height, uint32_t levels,
-                         VkSampleCountFlagBits samples)
+                         VkSampleCountFlagBits samples, uint32_t layers)
 {
     VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     VkMemoryRequirements mr;
@@ -1488,7 +1492,8 @@ static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
     int t;
     ii.imageType = VK_IMAGE_TYPE_2D; ii.format = fmt;
     ii.extent.width = width; ii.extent.height = height; ii.extent.depth = 1;
-    ii.mipLevels = levels; ii.arrayLayers = 1; ii.samples = samples;
+    ii.flags = layers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+    ii.mipLevels = levels; ii.arrayLayers = layers; ii.samples = samples;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.usage = usage;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     CK(vkCreateImage(c->dev, &ii, NULL, img));
@@ -1498,11 +1503,19 @@ static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
     ai.allocationSize = mr.size; ai.memoryTypeIndex = (uint32_t)t;
     CK(vkAllocateMemory(c->dev, &ai, NULL, mem));
     CK(vkBindImageMemory(c->dev, *img, *mem, 0));
-    vi.image = *img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
+    vi.image = *img; vi.viewType = layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
     vi.subresourceRange.aspectMask = aspect;
-    vi.subresourceRange.levelCount = levels; vi.subresourceRange.layerCount = 1;
+    vi.subresourceRange.levelCount = levels; vi.subresourceRange.layerCount = layers;
     CK(vkCreateImageView(c->dev, &vi, NULL, view));
     return 1;
+}
+
+static int make_image_ms(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
+                         VkImageAspectFlags aspect, VkImage *img, VkDeviceMemory *mem,
+                         VkImageView *view, uint32_t width, uint32_t height, uint32_t levels,
+                         VkSampleCountFlagBits samples)
+{
+    return make_image_l(c, fmt, usage, aspect, img, mem, view, width, height, levels, samples, 1);
 }
 
 static int make_image_ex(VkrContext *c, VkFormat fmt, VkImageUsageFlags usage,
@@ -3595,6 +3608,17 @@ static void off_tex8_free(VkrContext *c, struct VkrOff *o)
     }
 }
 
+static void cubo_free(VkrContext *c, struct VkrCubo *q)
+{
+    if (!q->tex)
+        return;
+    vkDestroyImageView(c->dev, q->view, NULL);
+    vkDestroyImage(c->dev, q->img, NULL);
+    vkFreeMemory(c->dev, q->mem, NULL);
+    free(q->tex);
+    memset(q, 0, sizeof *q);
+}
+
 void vkr_destroy(VkrContext *c)
 {
     if (!c) return;
@@ -3637,6 +3661,8 @@ void vkr_destroy(VkrContext *c)
             vkFreeMemory(c->dev, c->ocopy[i].mem, NULL);
             free(c->ocopy[i].tex);
         }
+    for (int i = 0; i < 4; i++)
+        cubo_free(c, &c->cubo[i]);
     if (c->mcopy) {
         vkDestroyImageView(c->dev, c->mcopy_view, NULL);
         vkDestroyImage(c->dev, c->mcopy, NULL);
@@ -5057,6 +5083,7 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
     c->samples = VK_SAMPLE_COUNT_1_BIT;
     if (c->cur_off != ((int)(o - c->off)))
         c->img_gen++;
+    o->gen++;
     c->cur_off = (int)(o - c->off);
     c->sc.offset.x = c->sc.offset.y = 0; c->sc.extent.width = o->sw; c->sc.extent.height = o->sh;
     c->gsc[0] = c->gsc[1] = 0; c->gsc[2] = w; c->gsc[3] = h;
@@ -5192,6 +5219,99 @@ VkrTex *vkr_offscreen_self(VkrContext *c, uint32_t key)
             VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     g_vkr_perf.copies++;
     return c->ocopy[i].tex;
+}
+
+/* XboxNX v0.20.49 (vkr.h). The faces are drawn as six targets of their own; here
+ * those drawn since the last time are copied into one cube image. */
+VkrTex *vkr_offscreen_cube(VkrContext *c, const uint32_t key[6], uint32_t size)
+{
+    const VkPipelineStageFlags2 FS = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, TR = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    const VkImageUsageFlags use = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    struct VkrOff *o[6];
+    struct VkrCubo *q = NULL;
+    int f, i, any = 0, todo = 0, fresh = 0;
+    for (f = 0; f < 6; f++) {
+        o[f] = NULL;
+        if (!off_may(c, key[f]))
+            continue;
+        for (i = 0; i < c->noff && !o[f]; i++)
+            if (c->off[i].key == key[f] && (c->off[i].valid || c->cur_off == i) && c->off[i].sw == size && c->off[i].sh == size)
+                o[f] = &c->off[i];
+        any += o[f] != NULL;
+    }
+    if (!any || !begin_cmd(c))
+        return NULL;
+    for (i = 0; i < 4 && !q; i++)
+        if (c->cubo[i].tex && c->cubo[i].key == key[0] && c->cubo[i].size == size)
+            q = &c->cubo[i];
+    if (!q) {                               /* a free place, or the one unused for longest */
+        for (i = 0; i < 4; i++)
+            if (!q || !c->cubo[i].tex || (q->tex && c->cubo[i].last_use < q->last_use))
+                q = &c->cubo[i];
+        if (q->tex && c->flip_serial - q->last_use <= VKR_FRAMES + 2)
+            return NULL;
+        cubo_free(c, q);
+        if (!make_image_l(c, VK_FORMAT_B8G8R8A8_UNORM, use, VK_IMAGE_ASPECT_COLOR_BIT, &q->img, &q->mem, &q->view, size, size, 1,
+                          VK_SAMPLE_COUNT_1_BIT, 6))
+            return NULL;
+        if (!(q->tex = (VkrTex *)calloc(1, sizeof *q->tex))) {
+            vkDestroyImageView(c->dev, q->view, NULL);
+            vkDestroyImage(c->dev, q->img, NULL);
+            vkFreeMemory(c->dev, q->mem, NULL);
+            memset(q, 0, sizeof *q);
+            return NULL;
+        }
+        q->key = key[0]; q->size = size;
+        q->tex->img = q->img; q->tex->view = q->view; q->tex->w = q->tex->h = size;
+        q->tex->flags = VKR_TEX_CUBE;
+        q->tex->key = 0x0FF5C5000000000ull | key[0];
+        c->img_gen++;
+        fresh = 1;
+        vk_say("[VKR] cube map %08X %ux%u made of what is drawn into its faces\n", key[0], size, size);
+    }
+    q->last_use = c->flip_serial;
+    for (f = 0; f < 6; f++)                 /* a face being drawn right now stays as it was */
+        if (o[f] && o[f] != (c->cur_off >= 0 ? &c->off[c->cur_off] : NULL)) {
+            o[f]->last_use = c->flip_serial;
+            if (q->f[f].key != key[f] || q->f[f].gen != o[f]->gen)
+                todo |= 1 << f;
+        }
+    if (!todo && !fresh)
+        return q->tex;
+    end_pass(c);
+    barrier_mips_layers(c, q->img, 0, 1, 6, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, fresh ? VK_PIPELINE_STAGE_2_NONE : target_wait(FS),
+                        fresh ? 0 : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, TR, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    if (fresh) {                            /* faces nobody has drawn: black */
+        VkClearColorValue negro = {{0, 0, 0, 1}};
+        VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6};
+        vkCmdClearColorImage(c->cmd, q->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &negro, 1, &all);
+        barrier_mips_layers(c, q->img, 0, 1, 6, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            TR, VK_ACCESS_2_TRANSFER_WRITE_BIT, TR, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    }
+    for (f = 0; f < 6; f++) {
+        VkImageCopy r;
+        if (!(todo >> f & 1))
+            continue;
+        barrier(c, o[f]->color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target_wait(FS), VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, TR,
+                VK_ACCESS_2_TRANSFER_READ_BIT);
+        memset(&r, 0, sizeof r);
+        r.srcSubresource.aspectMask = r.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        r.srcSubresource.layerCount = r.dstSubresource.layerCount = 1;
+        r.dstSubresource.baseArrayLayer = (uint32_t)f;
+        r.extent.width = r.extent.height = size; r.extent.depth = 1;
+        vkCmdCopyImage(c->cmd, o[f]->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, q->img,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+        barrier(c, o[f]->color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, TR, VK_ACCESS_2_TRANSFER_READ_BIT, FS,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        q->f[f].key = key[f]; q->f[f].gen = o[f]->gen;
+        g_vkr_perf.copies++;
+    }
+    barrier_mips_layers(c, q->img, 0, 1, 6, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, TR,
+                        VK_ACCESS_2_TRANSFER_WRITE_BIT, FS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    return q->tex;
 }
 
 /* 1 and its guest size if key is an offscreen target already. */
@@ -8203,10 +8323,17 @@ int vkr_flip_submit(VkrContext *c)
 #if defined(__SWITCH__)
     /* SSX3NX: the GPU's memory is the application's own (shared with the
      * guest image, the lifted code and Mesa), so the safety net sits lower */
-    if (c->tex_bytes > (384ull << 20) || c->purge_req) {
+#define TEX_TOP (384ull << 20)
 #else
-    if (c->tex_bytes > (768ull << 20) || c->purge_req) {  /* drop the cache once nothing is in flight */
+#define TEX_TOP (768ull << 20)
 #endif
+    /* XboxNX v0.20.49: a video is a new texture every frame, and in the menus of
+     * Burnout and Black those alone filled the cache every 11 s: everything was
+     * dropped and uploaded again, with a wait. First, only what nobody has used
+     * for a few seconds, and for one if that is not enough. */
+    if (c->tex_bytes > TEX_TOP / 2 && c->flip_serial % 16 == 0)
+        tex_evict_old(c, c->tex_bytes > TEX_TOP / 4 * 3 ? 60 : 180);
+    if (c->tex_bytes > TEX_TOP || c->purge_req) {  /* drop the cache once nothing is in flight */
         static unsigned npurge;
         if (npurge++ < 20 || npurge % 100 == 0)
             vkr_say_state(c, "before the drop"), vk_say("[VKR] texture cache dropped (#%u): %.0f MB in %u textures%s\n", npurge,

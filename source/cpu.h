@@ -108,6 +108,7 @@ typedef struct Cpu {
     void *dev;
     const uint64_t *clock_ns;   /* tiempo virtual (para rdtsc), hasta clock_icount */
     uint64_t clock_icount;
+    uint32_t tsc_n;             /* v0.20.49: veces que el juego leyó su reloj con rdtsc */
     unsigned ns_per_instr;      /* el tiempo virtual de cada instrucción (0: 1 ns) */
     uint8_t lf_op, lf_sz, lf_cin, lf_pad; /* flags perezosos (cpu.c): la última operación (el JIT escribe los 4 de una vez) */
     uint32_t lf_a, lf_b, lf_res;

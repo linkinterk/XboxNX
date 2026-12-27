@@ -172,8 +172,13 @@ bool xdisc_open_file(XDisc *d, const char *path, XDiscFile *out)
     return true;
 }
 
+static void dirs_olvidar(void);
+
 void xdisc_close(XDisc *d)
 {
+    if (d->f) {
+        dirs_olvidar();
+    }
     if (d->f) {
         fclose(d->f);
     }
@@ -254,6 +259,58 @@ static uint8_t *read_dir(const XDisc *d, const XDiscFile *dir)
     return buf;
 }
 
+/* v0.20.49: las carpetas del disco ya leídas. Cada búsqueda las leía otra vez de
+ * la SD: Max Payne, al cargar, pregunta por unos 3000 archivos que no están (0,6 ms
+ * cada uno, dos segundos en total). La imagen no cambia mientras está abierta. Si
+ * otro hilo está aquí, se lee como antes. */
+#define DIRS_MAX 64
+#define DIRS_BYTES (4u << 20)
+static struct DirGuardada {
+    const FILE *f;
+    uint64_t part_off;
+    uint32_t sector, size;
+    uint8_t *buf;
+} g_dirs[DIRS_MAX];
+static unsigned g_ndirs, g_dirs_bytes;
+static bool g_dirs_uso;
+unsigned xdisc_dirs_leidas; /* de la SD (pruebas) */
+
+static void dirs_olvidar(void)
+{
+    while (__atomic_test_and_set(&g_dirs_uso, __ATOMIC_ACQUIRE)) {
+    }
+    for (unsigned i = 0; i < g_ndirs; i++) {
+        free(g_dirs[i].buf);
+    }
+    g_ndirs = g_dirs_bytes = 0;
+    __atomic_clear(&g_dirs_uso, __ATOMIC_RELEASE);
+}
+
+/* La carpeta dir (con g_dirs_uso tomado); no se libera. */
+static const uint8_t *dir_guardada(const XDisc *d, const XDiscFile *dir)
+{
+    for (unsigned i = 0; i < g_ndirs; i++) {
+        const struct DirGuardada *g = &g_dirs[i];
+        if (g->sector == dir->sector && g->size == dir->size && g->f == d->f && g->part_off == d->part_off) {
+            return g->buf;
+        }
+    }
+    uint8_t *buf = read_dir(d, dir);
+    if (!buf) {
+        return NULL;
+    }
+    xdisc_dirs_leidas++;
+    if (g_ndirs == DIRS_MAX || g_dirs_bytes + dir->size > DIRS_BYTES) {
+        for (unsigned i = 0; i < g_ndirs; i++) {
+            free(g_dirs[i].buf);
+        }
+        g_ndirs = g_dirs_bytes = 0;
+    }
+    g_dirs[g_ndirs++] = (struct DirGuardada){d->f, d->part_off, dir->sector, dir->size, buf};
+    g_dirs_bytes += dir->size;
+    return buf;
+}
+
 bool xdisc_find(const XDisc *d, const char *path, XDiscFile *out)
 {
     XDiscFile cur = xdisc_root(d);
@@ -269,12 +326,16 @@ bool xdisc_find(const XDisc *d, const char *path, XDiscFile *out)
         while (*end && *end != '\\' && *end != '/') {
             end++;
         }
-        uint8_t *dir = read_dir(d, &cur);
-        if (!dir) {
-            return false;
+        bool ok = false;
+        if ((cur.attr & 0x10) && !__atomic_test_and_set(&g_dirs_uso, __ATOMIC_ACQUIRE)) {
+            const uint8_t *g = dir_guardada(d, &cur);
+            ok = g && dir_search(g, cur.size, 0, p, (size_t)(end - p), &cur, 0);
+            __atomic_clear(&g_dirs_uso, __ATOMIC_RELEASE);
+        } else {
+            uint8_t *dir = read_dir(d, &cur);
+            ok = dir && dir_search(dir, cur.size, 0, p, (size_t)(end - p), &cur, 0);
+            free(dir);
         }
-        bool ok = dir_search(dir, cur.size, 0, p, (size_t)(end - p), &cur, 0);
-        free(dir);
         if (!ok) {
             return false;
         }

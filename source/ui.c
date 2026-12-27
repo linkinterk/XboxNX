@@ -930,7 +930,7 @@ static void diag_end(const UiState *s)
 
 /* v0.20.24: cada tirón (más de 70 ms entre dos cuadros), y qué se hizo mientras */
 typedef struct {
-    uint64_t t, game, kf, sd, dec, pb, gpu, qw, ups, pbw, carga;
+    uint64_t t, game, kf, sd, dec, pb, gpu, qw, ups, pbw, carga, esd, fren, fuera;
     unsigned cpuv, splits, draws, dpc;
 } Foto;
 static const Runner *g_tir_run;
@@ -956,14 +956,14 @@ static void tiron_flip(void)
     uint64_t runs, waits;
     Foto f = {.t = prof_now_ns(), .game = r->k->now_ns, .kf = r->kfast, .sd = r->kns[219], .dec = r->cpu.st_t_dec, .gpu = gs->ns_busy,
               .qw = gs->ns_qwait, .ups = gs->upload_bytes, .cpuv = gs->vs_wait, .splits = gs->splits, .draws = gs->draws,
-              .dpc = r->k->isrs_dpc, .carga = r->k->carga_ns};
+              .dpc = r->k->isrs_dpc, .carga = r->k->carga_ns, .esd = kio_async_waited(), .fren = hw_paced_ns(), .fuera = r->fuera_ns};
     hw_pfifo_stats(&runs, &f.pb, &waits, &f.pbw);
     if (p.t && f.t - p.t > 70000000u && f.t - p.t < 60000000000ull && f.game >= p.game) {
         unsigned n = g_tir_n;
         if (n < sizeof(g_tir) / sizeof(g_tir[0])) {
             g_tir[n].at = time(NULL);
             g_tir[n].d = (Foto){f.t - p.t, f.game - p.game, f.kf - p.kf, f.sd - p.sd, f.dec - p.dec, f.pb - p.pb, f.gpu - p.gpu, f.qw - p.qw,
-                                f.ups - p.ups, f.pbw - p.pbw, f.carga - p.carga, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
+                                f.ups - p.ups, f.pbw - p.pbw, f.carga - p.carga, f.esd - p.esd, f.fren - p.fren, f.fuera - p.fuera, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
             g_tir[n].que[0] = 0;
             memset(g_tir[n].sis, 0, sizeof g_tir[n].sis);
             for (unsigned o = 0; o < K_ORDINAL_MAX; o++) {
@@ -1009,9 +1009,9 @@ static void tirones(FILE *f, double tps)
             strftime(ts, sizeof(ts), "%H:%M:%S", tm);
         }
         fprintf(f, "  %s %4.0f ms · el juego avanzó %.0f ms · %u dibujos · push buffer %.0f ms (lo esperó %.0f) · hilo GPU %.0f ms (lo esperaron %.0f) · SD %.0f ms · "
-                   "traducir %.0f ms · la hora %llu veces · texturas %.1f MB · %u dibujos sin pipeline · %u partes · %u ISR en un DPC · reloj adelantado %.0f ms\n",
+                   "traducir %.0f ms · la hora %llu veces · texturas %.1f MB · %u dibujos sin pipeline · %u partes · %u ISR en un DPC · reloj adelantado %.0f ms · esperando a la SD %.0f, frenado %.0f, fuera del juego %.0f\n",
                 ts, d->t / 1e6, d->game / 1e6, d->draws, d->pb / 1e6, d->pbw / 1e6, d->gpu / 1e6, d->qw / 1e6, d->sd / 1e6, (double)d->dec / tps * 1e3,
-                (unsigned long long)d->kf, d->ups / 1048576.0, d->cpuv, d->splits, d->dpc, d->carga / 1e6);
+                (unsigned long long)d->kf, d->ups / 1048576.0, d->cpuv, d->splits, d->dpc, d->carga / 1e6, d->esd / 1e6, d->fren / 1e6, d->fuera / 1e6);
         if (g_tir[i].que[0]) {
             fprintf(f, "      %s\n", g_tir[i].que);
         }

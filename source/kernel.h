@@ -269,6 +269,9 @@ typedef struct Kernel {
     void (*seccion_lista)(struct Kernel *k, uint32_t va, uint32_t n); /* código del juego recién cargado (runner.c) */
     /* v0.20.27: cargando, el reloj del juego sigue al de verdad (kps_carga_reloj) */
     uint64_t carga_real, carga_juego; /* la última vez que se miró: el de verdad y el del juego */
+    /* v0.20.49: veces que el juego pidió la hora; las que iban al empezar este
+     * cuadro, las del anterior, y qué cuadro es (kps.c, mirando_la_hora) */
+    uint32_t horas, hora_base, hora_antes, hora_cuadro;
     uint64_t carga_ns;           /* lo que se le sumó en total */
     unsigned cedidos;            /* cuántas veces */
     int cede_a;                  /* v0.20.35: para este, que llevaba mucho sin correr (índice + 1; 0: para cualquiera) */
@@ -334,6 +337,7 @@ void kio_cache_stats(uint64_t *ram, uint64_t *hit, uint64_t *miss);
 bool kio_async_pending(void);
 void kio_async_poll(Kernel *k);
 uint64_t kio_async_wait(Kernel *k, uint64_t max_ns);
+uint64_t kio_async_waited(void); /* v0.20.49: en total, en tiempo real */
 uint64_t kio_async_count(void);
 int64_t kio_ocupa_error(Kernel *k, int part); /* pruebas */
 void kio_async_frenar(bool si); /* pruebas: las lecturas no terminan hasta soltarlas */
@@ -382,7 +386,8 @@ void kps_idle_skip(Kernel *k, bool own); /* own: el bucle solo mira variables de
  * siguiente hilo (o un DPC). Devuelve false si no hay nada que correr. */
 bool kps_schedule(Kernel *k, struct Cpu *c, bool preempt);
 /* v0.20.27: en cada vuelta de runner_slice, con la hora de verdad */
-void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void));
+#define HORA_VECES 500u /* v0.20.49: por cuadro; con más, el juego solo está mirando la hora */
+bool kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void));
 /* El hilo actual terminó con este estado. */
 void kps_exit(Kernel *k, uint32_t status);
 /* Vuelve de un DPC (stub 0x3FE). */

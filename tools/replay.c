@@ -111,6 +111,9 @@ int main(int argc, char **argv)
         }
         gpu_set_ram(g_ram, RAM);
         gpu_enable(true);
+        if (getenv("PANTALLA")) { /* v0.20.49: el ancho de AvSetDisplayMode */
+            gpu_display_mode((uint32_t)atoi(getenv("PANTALLA")), false);
+        }
         if (getenv("PRE")) { /* cuadros previos: los shaders guardados se compilan de a uno */
             for (int i = atoi(getenv("PRE")); i > 0; i--) {
                 gpu_end_frame();

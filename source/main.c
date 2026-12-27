@@ -1124,7 +1124,7 @@ static void pad_to_xbox(PadState *pad, u64 h, NcPadState *ps)
 
 /* v0.22.1: el cuadro que sigue, a volcados/cuadro_NNN (para tools/replay.c) */
 static char g_cap_dir[160];
-static bool capture_start(void)
+static bool capture_start(bool con_registro)
 {
     int cs = hw_capture_state();
     if (g_run.state != RUN_ACTIVE || cs == 1 || cs == 2) {
@@ -1132,7 +1132,10 @@ static bool capture_start(void)
     }
     struct stat sc;
     mkdir("sdmc:/switch/XboxNX/volcados", 0777);
-    for (int i = 1; i < 1000; i++) {
+    if (con_registro) { /* v0.20.49: la que va con los registros, siempre en la misma carpeta (son 65 MB) */
+        snprintf(g_cap_dir, sizeof(g_cap_dir), "sdmc:/switch/XboxNX/volcados/cuadro_registro");
+    }
+    for (int i = 1; i < 1000 && !con_registro; i++) {
         snprintf(g_cap_dir, sizeof(g_cap_dir), "sdmc:/switch/XboxNX/volcados/cuadro_%03d", i);
         if (stat(g_cap_dir, &sc) != 0) {
             break;
@@ -1621,7 +1624,7 @@ static void menu_build(int act)
                          env_estado() == ENV_NADA ? "pulsa A" : et);
             }
             r = menu_add("Capturar un cuadro (− y L3 al jugar)", puede, true);
-            if (HIT && act == 2 && capture_start()) {
+            if (HIT && act == 2 && capture_start(false)) {
                 cs = 1;
                 menu_close(); /* el cuadro que sigue */
             }
@@ -2143,7 +2146,7 @@ int main(int argc, char **argv)
                 static bool cap_held;
                 bool cap_now = (held & HidNpadButton_Minus) && (held & HidNpadButton_StickL);
                 if (cap_now && !cap_held && g_run.state == RUN_ACTIVE) {
-                    capture_start();
+                    capture_start(false);
                 }
                 cap_held = cap_now;
                 if (cap_now) {
@@ -2156,6 +2159,10 @@ int main(int argc, char **argv)
                         diag_full(&g_run, "se salió de la pantalla del juego");
                         snprintf(g_ui.toast, sizeof(g_ui.toast), "Informe listo: switch/XboxNX/diagnostico.txt%s · X: volver",
                                  env_enviar("L3 y R3: se salió de la pantalla del juego") ? " (y va a tu GitHub)" : "");
+                        /* v0.20.49: y lo que se estaba viendo (con Insignia no: ver más abajo) */
+                        if (env_hay() && !g_ram_live) {
+                            capture_start(true);
+                        }
                     }
                     if (g_game.other && g_run.state == RUN_ACTIVE) {
                         /* v0.20.7: un actualizador que parece pegado: en qué está */

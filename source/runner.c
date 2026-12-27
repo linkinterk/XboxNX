@@ -279,6 +279,11 @@ static bool kernel_fast(Cpu *c, unsigned ord)
     uint32_t esp = c->r[R_ESP], back, pop;
     uint64_t ret;
     if (ord == 128 || ord == 125 || ord == 126) {
+        /* v0.20.49: el que solo mira la hora sale cada tanto, para que su reloj
+         * se ponga al día (kps_carga_reloj) */
+        if (!(++k->horas & 63) && k->horas - k->hora_base > HORA_VECES) {
+            k->irq_kick = 1;
+        }
         /* v0.18.70: un bucle que solo pregunta la hora desde el mismo sitio
          * (DirectSound de Halo 2 espera así, hasta medio segundo, el aviso de
          * cada voz que apaga) es una espera: como en los bucles vacíos, el
@@ -533,6 +538,9 @@ static void kernel_call(Runner *r)
 RunState runner_slice(Runner *r, uint64_t max)
 {
     Kernel *k = r->k;
+    if (r->t_fin) { /* v0.20.49 */
+        r->fuera_ns += prof_now_ns() - r->t_fin;
+    }
     while (r->state == RUN_ACTIVE && max) {
         uint64_t n = max < r->quantum_left ? max : r->quantum_left;
         uint64_t before = r->cpu.icount;
@@ -550,7 +558,11 @@ RunState runner_slice(Runner *r, uint64_t max)
             t->instructions += done;
             t->impulso = done < t->impulso ? t->impulso - (uint32_t)done : 0; /* v0.20.35 */
         }
-        kps_carga_reloj(k, prof_now_ns); /* v0.20.27 */
+        k->horas += r->cpu.tsc_n; /* v0.20.49: leer el reloj con rdtsc también es mirar la hora */
+        r->cpu.tsc_n = 0;
+        if (kps_carga_reloj(k, prof_now_ns)) { /* v0.20.27; v0.20.49: ya tocaba algo (un vblank): ahora, no al final del turno */
+            r->quantum_left = 0;
+        }
         /* v0.18.70: el hilo del sonido sigue al tiempo del juego en cada
          * vuelta (antes solo al replanificar: un hilo que calculaba o
          * esperaba sin llamar al kernel lo dejaba parado hasta 16 ms) */
@@ -637,5 +649,6 @@ RunState runner_slice(Runner *r, uint64_t max)
         r->state = RUN_CPU_STOP;
         snprintf(r->end, sizeof(r->end), "%s", cpu_stop_text(st));
     }
+    r->t_fin = prof_now_ns();
     return r->state;
 }

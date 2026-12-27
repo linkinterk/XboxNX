@@ -666,6 +666,28 @@ static VkrTex *texture_for(const GpuTex *t)
             }
         }
     }
+    /* v0.20.49: un cubo con las caras dibujadas: lo que se refleja en la pintura de
+     * los carros de Need for Speed: Underground. Se leía de la RAM, donde solo hay
+     * basura, y los carros salían planos y descoloridos. */
+    if (t->cube && !t->linear && !t->sgn && t->w == t->h && t->bytes && (t->fmt == 0x06 || t->fmt == 0x07 || t->fmt == 0x3A || t->fmt == 0x3B || t->fmt == 0x3C)) {
+        uint32_t cara[6];
+        for (uint32_t f = 0; f < 6; f++) {
+            cara[f] = t->addr + t->bytes / 6 * f;
+            Marca *k = f ? marca(cara[f], false) : NULL; /* la primera ya se miró */
+            if (k && k->frame != s_frame) {
+                k->frame = s_frame;
+                if (marca_hash(k->pa, k->bytes) != k->h) {
+                    k->bytes = 0;
+                    vkr_offscreen_forget(V, cara[f]);
+                }
+            }
+        }
+        VkrTex *ct = vkr_offscreen_cube(V, cara, t->w);
+        if (ct) {
+            g_st->swz_direct++;
+            return ct;
+        }
+    }
     if (lost && !t->cube && !t->depth) { /* en la RAM solo hay basura: gris hasta que lo dibuje */
         static const uint32_t gris = 0xFF808080u;
         const uint64_t key = 0x677269730001ull;

@@ -22,7 +22,7 @@
 
 #include "workers.h"
 #include "gpu.h"
-#include "nv2a_ff.h"
+#include "nv2a_ffprog.h"
 #include "vsh/nv2a_vsh_disassembler.h"
 #include "vsh/nv2a_vsh_emulator.h"
 
@@ -122,6 +122,8 @@ static inline void c_toca(unsigned a, unsigned b)
     if (b > g_c_hi) g_c_hi = (uint8_t)b;
 }
 
+static void ff_nuevo(void); /* v0.20.49: otro juego u otro estado: la función fija, de nuevo */
+
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
 {
     if (S.pok) {
@@ -131,6 +133,7 @@ void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
     free(S.inl);
     memset(&S, 0, sizeof(S));
     g_c_lo = 0, g_c_hi = 191;
+    ff_nuevo();
     S.ram = ram;
     S.ram_size = ram_size;
     workers_init();
@@ -168,6 +171,7 @@ void sw_state_set(const void *in)
     }
     memcpy(&S, in, sizeof(S));
     g_c_lo = 0, g_c_hi = 191;
+    ff_nuevo();
     S.ram = ram, S.ram_size = ram_size, S.dma = dma;
     S.in = vin, S.cap = cap, S.inl = inl, S.inl_cap = inl_cap;
     S.nin = S.ninl = 0;
@@ -1973,12 +1977,43 @@ static bool run_program(void)
     return true;
 }
 
+/* v0.20.49: la función fija como vertex program (nv2a_ffprog.h), con sus propias
+ * palabras y constantes. Fuera de S: las capturas guardan S entero. */
+static struct {
+    bool on;            /* se está dibujando con él */
+    bool toca;          /* cambió algo de la función fija (o las etapas) desde el último */
+    bool en_cola;       /* las últimas constantes que fueron a la cola son las suyas */
+    uint8_t tex;        /* las etapas para las que se hizo */
+    FfKey key;
+    FfProg p;
+    uint64_t pkey;      /* 0: no cabe (lo hace la CPU) */
+    Nv2aVshProgram prog;
+    bool pok, parsed;
+    float c[192][4];
+} g_ffp = {.toca = true};
+static int g_ff_cpu = -1; /* XBOXNX_FF_CPU=1: como antes (pruebas) */
+
+static void ff_nuevo(void) { g_ffp.toca = true, g_ffp.en_cola = false; }
+
+/* Las palabras del programa puesto y cuántas instrucciones pueden ser. */
+static const uint32_t *prog_words(unsigned *max)
+{
+    if (g_ffp.on) {
+        *max = g_ffp.p.n;
+        return g_ffp.p.w;
+    }
+    unsigned start = S.pstart < PROG_SLOTS ? S.pstart : 0;
+    *max = PROG_SLOTS - start;
+    return S.pmem + start * 4;
+}
+
 /* El programa decodificado en S.prog. false: no es válido. */
 static bool prog_parse(void)
 {
     if (!g_pparsed) {
-        unsigned start = S.pstart < PROG_SLOTS ? S.pstart : 0;
-        S.pok = nv2a_vsh_parse_program(&S.prog, S.pmem + start * 4, PROG_SLOTS - start) == NV2AVPR_SUCCESS;
+        unsigned max;
+        const uint32_t *w = prog_words(&max);
+        S.pok = nv2a_vsh_parse_program(&S.prog, w, max) == NV2AVPR_SUCCESS;
         if (!S.pok) {
             S.st.vs_errors++;
         }
@@ -2773,8 +2808,13 @@ static bool gpu_try(const Target *t, const OutVert *ov)
             d.vs_in = &S.in[0][0][0];
         }
         d.vs_mask = g_vs_mask;
-        d.vs_consts = S.consts;
-        d.c_tramo = true, d.c_lo = g_c_lo, d.c_hi = g_c_hi;
+        if (g_ffp.on) {
+            d.vs_consts = &g_ffp.c[0][0];
+            d.c_tramo = true, d.c_lo = g_ffp.en_cola ? 191 : 0, d.c_hi = 191; /* sin cambios: casi nada que comparar */
+        } else {
+            d.vs_consts = S.consts;
+            d.c_tramo = true, d.c_lo = g_ffp.en_cola ? 0 : g_c_lo, d.c_hi = g_ffp.en_cola ? 191 : g_c_hi;
+        }
         d.vs_key = g_vs_key;
         d.vs_src = g_src_key == g_vs_key ? g_vs_src : NULL; /* el GPU ya lo tiene compilado */
     }
@@ -2908,7 +2948,10 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     }
     bool ok = gpu_draw(&d);
     if (ok && d.vs_consts) {
-        g_c_lo = 255, g_c_hi = 0; /* ya las tiene */
+        g_ffp.en_cola = g_ffp.on;
+        if (!g_ffp.on) {
+            g_c_lo = 255, g_c_hi = 0; /* ya las tiene */
+        }
     }
     return ok;
 }
@@ -2953,8 +2996,8 @@ static bool vs_text(uint16_t *mask)
     }
     if (gpu_vulkan()) {
         static const char hx[] = "0123456789abcdef";
-        const uint32_t *w = S.pmem + (S.pstart < PROG_SLOTS ? S.pstart : 0) * 4;
-        const uint32_t *end = S.pmem + PROG_SLOTS * 4;
+        unsigned max;
+        const uint32_t *w = prog_words(&max), *end = w + max * 4;
         char *o = g_vs_src;
         _Static_assert(sizeof(g_vs_src) > PROG_SLOTS * 32 + 1, "g_vs_src para las palabras");
         for (bool fin = false; !fin && w < end; w += 4) {
@@ -3026,6 +3069,61 @@ static bool gpu_try_vs(const Target *t)
     return ok;
 }
 
+/* v0.20.49: un dibujo de la función fija, con su vertex program. Los puntos no:
+ * su tamaño sale de otro lado. false: lo hace la CPU. */
+static bool ff_try(const Target *t)
+{
+    if (g_ff_cpu < 0) {
+        g_ff_cpu = getenv("XBOXNX_FF_CPU") != NULL;
+    }
+    if (g_ff_cpu || !g_vs_gpu || S.prim == 1) {
+        return false;
+    }
+    uint8_t tex = 0;
+    for (int s = 0; s < 4; s++) {
+        tex |= (uint8_t)((g_tex_mode[s] != 0) << s);
+    }
+    if (g_ffp.toca || tex != g_ffp.tex) {
+        FfKey k;
+        ff_key(&S.ff, S.light_ctl, S.fog_gen, tex, &k);
+        if (!g_ffp.pkey || memcmp(&k, &g_ffp.key, sizeof(k))) {
+            g_ffp.key = k;
+            g_ffp.pkey = 0;
+            if (g_ffp.pok) {
+                nv2a_vsh_program_destroy(&g_ffp.prog);
+            }
+            g_ffp.pok = g_ffp.parsed = false;
+            if (ff_program(&k, &g_ffp.p)) {
+                uint64_t h = 1469598103934665603ull;
+                for (unsigned i = 0; i < g_ffp.p.n * 4; i++) {
+                    h = (h ^ g_ffp.p.w[i]) * 1099511628211ull;
+                }
+                g_ffp.pkey = h | 1;
+            }
+        }
+        g_ffp.tex = tex;
+        g_ffp.toca = false;
+        if (g_ffp.pkey) {
+            ff_consts(&S.ff, &k, S.consts + 59 * 4, g_ffp.c);
+            g_ffp.en_cola = false;
+        }
+    }
+    if (!g_ffp.pkey) {
+        return false;
+    }
+    /* en lugar del programa del juego, y se deja como estaba */
+    Nv2aVshProgram prog = S.prog;
+    uint64_t key = S.pkey;
+    bool pok = S.pok, parsed = g_pparsed;
+    S.prog = g_ffp.prog, S.pkey = g_ffp.pkey, S.pok = g_ffp.pok, g_pparsed = g_ffp.parsed;
+    g_ffp.on = true;
+    bool ok = gpu_try_vs(t);
+    g_ffp.on = false;
+    g_ffp.prog = S.prog, g_ffp.pok = S.pok, g_ffp.parsed = g_pparsed;
+    S.prog = prog, S.pkey = key, S.pok = pok, g_pparsed = parsed;
+    return ok;
+}
+
 static void draw_(void);
 
 static void draw(void)
@@ -3083,7 +3181,7 @@ static void draw_(void)
         g_sombras++;
         return;
     }
-    if (!ff && gpu_enabled() && gpu_try_vs(&t)) {
+    if (gpu_enabled() && (ff ? ff_try(&t) : gpu_try_vs(&t))) {
         return; /* los vértices los transformó el GPU */
     }
     if (!ff && !prog_parse()) {
@@ -3304,13 +3402,13 @@ static void sw_method_(uint32_t m, uint32_t v)
     case 0x028C: S.fcw1 = v; return;
     case 0x0290: S.control0 = v; return;
     case 0x0394: g_clip_min = v; return; /* v0.22.6 */
-    case 0x0294: S.light_ctl = v; return;
+    case 0x0294: S.light_ctl = v; g_ffp.toca = true; return;
     case 0x03B8: S.spec_en = v & 1; return;
     case 0x0318: S.pt_params = v & 1; return;
     case 0x031C: S.pt_smooth = v & 1; return;
     case 0x043C: S.pt_size = v; return;
     case 0x029C: S.fog_mode = v; return;
-    case 0x02A0: S.fog_gen = v; return; /* v0.18.89: SET_FOG_GEN_MODE */
+    case 0x02A0: S.fog_gen = v; g_ffp.toca = true; return; /* v0.18.89: SET_FOG_GEN_MODE */
     case 0x02A4: S.fog_en = v & 1; return;
     case 0x02A8: S.fog_color = v; return;
     case 0x032C: S.st_en = v & 1; return;
@@ -3417,8 +3515,8 @@ static void sw_method_(uint32_t m, uint32_t v)
     if (m >= 0x0AA0 && m < 0x0AC0) { S.a_ocw[(m - 0x0AA0) / 4] = v; return; }
     if (m >= 0x0AC0 && m < 0x0AE0) { S.c_icw[(m - 0x0AC0) / 4] = v; return; }
     if (m >= 0x1E40 && m < 0x1E60) { S.c_ocw[(m - 0x1E40) / 4] = v; return; }
-    if (ff_method(&S.ff, m, v)) { return; }
-    if (m >= 0x0A20 && m < 0x0A30) { S.consts[59 * 4 + (m - 0x0A20) / 4] = f32(v), c_toca(59, 59); return; }
+    if (ff_method(&S.ff, m, v)) { g_ffp.toca = true; return; }
+    if (m >= 0x0A20 && m < 0x0A30) { S.consts[59 * 4 + (m - 0x0A20) / 4] = f32(v), c_toca(59, 59), g_ffp.toca = true; return; }
     if (m >= 0x0AF0 && m < 0x0B00) { S.consts[58 * 4 + (m - 0x0AF0) / 4] = f32(v), c_toca(58, 58); return; }
     if (m >= 0x0B00 && m < 0x0B80) { /* SET_TRANSFORM_PROGRAM */
         if (S.pload < PROG_SLOTS) {

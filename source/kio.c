@@ -1908,6 +1908,9 @@ void kio_async_poll(Kernel *k)
 
 /* Nadie puede correr y hay lecturas en curso: esperar a la SD hasta max_ns
  * (de verdad). Devuelve cuánto se esperó. */
+static uint64_t g_ard_ns; /* v0.20.49: lo que se esperó en total (para los tirones) */
+uint64_t kio_async_waited(void) { return g_ard_ns; }
+
 uint64_t kio_async_wait(Kernel *k, uint64_t max_ns)
 {
     if (!kio_async_pending()) {
@@ -1932,7 +1935,9 @@ uint64_t kio_async_wait(Kernel *k, uint64_t max_ns)
     am_unlock(&g_ard.m);
     ard_complete(k);
     clock_gettime(CLOCK_MONOTONIC, &t1);
-    return (uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000000u + (uint64_t)(t1.tv_nsec - t0.tv_nsec);
+    uint64_t ns = (uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000000u + (uint64_t)(t1.tv_nsec - t0.tv_nsec);
+    g_ard_ns += ns;
+    return ns;
 }
 
 uint64_t kio_async_count(void) { return g_ard.count; }
