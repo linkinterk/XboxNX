@@ -10,7 +10,8 @@
  * v0.20.38: y dice por UDP que está ahí, para que otra Switch con la misma
  * pantalla abierta la encuentre y le mande un juego (mandar.c).
  *
- * Solo acepta .iso y .xiso, y solo escribe en esa carpeta. Lo que va llegando
+ * Solo acepta .iso y .xiso (y desde la v0.20.45, .zip y .7z: les saca la ISO y
+ * los borra), y solo escribe en esa carpeta. Lo que va llegando
  * se llama juego.iso.parte: si se corta, al volver a enviarlo sigue donde iba.
  * En una tarjeta FAT32 (archivos de menos de 4 GB) queda en juego.1.iso,
  * juego.2.iso..., que la biblioteca ya sabe leer.
@@ -28,7 +29,7 @@
 #define REC_ITEMS 6
 #define REC_NOMBRE 200
 
-typedef enum { REC_LLEGANDO, REC_CORTADO, REC_LISTO, REC_MAL } RecEstado;
+typedef enum { REC_LLEGANDO, REC_CORTADO, REC_LISTO, REC_MAL, REC_ABRIENDO /* v0.20.45: sacando la ISO de un .zip o .7z */ } RecEstado;
 
 typedef struct RecItem {
     char nombre[REC_NOMBRE];
@@ -68,7 +69,7 @@ void recibir_info(RecInfo *o);
 /* Deja de atender (lo que estaba a medias queda guardado). Devuelve cuántos juegos llegaron. */
 int recibir_cierra(void);
 
-/* Un nombre de archivo que sirva para la tarjeta, o false (no es .iso ni .xiso). */
+/* Un nombre de archivo que sirva para la tarjeta, o false (no es .iso, .xiso, .zip ni .7z). */
 bool recibir_nombre(const char *s, char *o);
 
 /* Para las pruebas en la PC: los puertos, el tamaño de los trozos y hacer como en FAT32. */

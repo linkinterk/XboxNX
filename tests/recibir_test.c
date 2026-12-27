@@ -6,7 +6,7 @@
  * Linux: uno abierto para escribir no se puede abrir otra vez (tampoco stat, que
  * en la Switch lo abre para mirar cuánto mide), ni renombrar, ni borrar. Con las
  * de Linux no se veía que seguir un envío a medias fallaba siempre.
- * LENTA=ms: cada escritura tarda eso. FALLA_SD=n: de cada n escrituras en un .parte, una falla. */
+ * LIBRE=n: la tarjeta siempre dice que tiene n bytes libres. LENTA=ms: cada escritura tarda eso. FALLA_SD=n: de cada n escrituras en un .parte, una falla. */
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE
 #include "../source/recibir.h"
@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -80,6 +81,14 @@ int stat(const char *p, struct stat *st)
         return -1;
     }
     return (int)syscall(SYS_newfstatat, AT_FDCWD, p, st, 0);
+}
+int statvfs(const char *p, struct statvfs *v)
+{
+    (void)p;
+    memset(v, 0, sizeof(*v));
+    v->f_frsize = 4096;
+    v->f_bavail = (getenv("LIBRE") ? strtoull(getenv("LIBRE"), NULL, 10) : 1ull << 40) / 4096;
+    return 0;
 }
 int remove(const char *p)
 {

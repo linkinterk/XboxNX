@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """v0.20.30: pasar juegos por Wi-Fi, como lo hacen el navegador y un programa de FTP.
 Uso: recibir_test.py ./recibir_test ./mandar_test"""
-import ftplib, http.client, io, json, os, pathlib, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import ftplib, http.client, io, json, os, pathlib, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zipfile
 from urllib.parse import quote
 
 SEC = 2048
@@ -34,8 +34,8 @@ def fnv(b):
 
 
 class Consola:
-    def __init__(self, tope=0xFF000000, fat32=0, insignia=False, **env):
-        self.dir = pathlib.Path(tempfile.mkdtemp(prefix="recibir"))
+    def __init__(self, tope=0xFF000000, fat32=0, insignia=False, sigue=None, **env):
+        self.dir = sigue.parent if sigue else pathlib.Path(tempfile.mkdtemp(prefix="recibir"))
         self.web, self.ftp = random.randint(20000, 40000), random.randint(40001, 60000)
         self.p = subprocess.Popen([sys.argv[1], str(self.dir / "xbox"), str(self.web), str(self.ftp), str(tope), str(fat32)] +
                                   ([str(self.dir)] if insignia else []),
@@ -212,7 +212,7 @@ f.storbinary("STOR ftp ñ.iso", io.BytesIO(A), 65536)
 bien((c.dir / "ftp ñ.iso").read_bytes() == A and f.size("ftp ñ.iso") == len(A), "STOR")
 f.storbinary("STOR /xbox/ftp ñ.iso", io.BytesIO(B), 65536)
 bien((c.dir / "ftp ñ.iso").read_bytes() == B, "STOR encima")
-for cmd, err in (("STOR x.zip", "553"), ("RETR corte.iso", "502"), ("DELE corte.iso", "502")):
+for cmd, err in (("STOR x.rar", "553"), ("RETR corte.iso", "502"), ("DELE corte.iso", "502")):
     try:
         f.makepasv() if cmd[0] == "S" else None
         f.set_pasv(True)
@@ -395,6 +395,132 @@ c = Consola(3 << 20, 1, FALLA_SD="3")
 r, _ = fin(manda(c, c.dir.parent / "f.iso"))
 bien(r.startswith("3;") and b"".join(x.read_bytes() for x in sorted(c.dir.glob("f.*"))) == A, "a una FAT32 que falla: " + r)
 c.fin()
+c = Consola()
+
+# --- v0.20.45: un .zip o un .7z: queda solo la ISO
+def zip_de(forma=zipfile.ZIP_DEFLATED, **fs):
+    o = io.BytesIO()
+    with zipfile.ZipFile(o, "w", forma, compresslevel=1) as z:
+        for n, b in fs.items():
+            z.writestr(n.replace("__", "/").replace("_", "."), b)
+    return o.getvalue()
+
+
+def siete_de(nombre, b):
+    z = os.environ.get("SIETE") or shutil.which("7zz") or shutil.which("7z")
+    if not z:
+        print("  (sin 7z)")
+        return None
+    with tempfile.TemporaryDirectory() as d:
+        pathlib.Path(d, nombre).write_bytes(b)
+        subprocess.run([z, "a", "-bd", "-mx1", "x.7z", nombre], cwd=d, check=True, stdout=subprocess.DEVNULL)
+        return pathlib.Path(d, "x.7z").read_bytes()
+
+
+def abre(c, n, seg=30):
+    for _ in range(seg * 20):
+        r = c.pide("GET", "/abre?n=" + quote(n))[1]
+        if r["va"] not in ("", "abre"):
+            return r
+        time.sleep(0.05)
+    return r
+
+
+def quedan(c):
+    return sorted(x.name for x in c.dir.iterdir())
+
+
+Z = iso(40, 5)
+Z = Z[:70000] + bytes(30 << 20) + Z[70000 + (30 << 20):]
+c = Consola()
+for n, b in [("Mi juego.zip", zip_de(a_txt=b"hola", carpeta__juego_iso=Z)), ("guardado.ZIP", zip_de(zipfile.ZIP_STORED, juego_iso=Z)), ("otro.7z", siete_de("juego.iso", Z))]:
+    if b:
+        st, r = c.sube(n, b)
+        bien(st == 200 and r["listo"] and r["abre"] and not r["nota"], "%s: %s %s" % (n, st, r))
+        r = abre(c, n)
+        bien(r["va"] == "listo" and r["iso"] == "juego.iso" and not r["nota"], "%s: %s" % (n, r))
+        bien(quedan(c) == ["juego.iso"] and (c.dir / "juego.iso").read_bytes() == Z, "%s: queda solo la ISO: %s" % (n, quedan(c)))
+        bien("|juego.iso;1;1;2;|" in c.pantalla() + "|", "la pantalla: " + c.pantalla())
+        (c.dir / "juego.iso").unlink()
+# la misma ISO ya estaba; y otra con ese nombre
+c.sube("juego.iso", Z)
+c.sube("a.zip", zip_de(juego_iso=Z))
+r = abre(c, "a.zip")
+bien(r["va"] == "listo" and "ya estaba" in r["nota"] and quedan(c) == ["juego.iso"], "ya estaba: %s %s" % (r, quedan(c)))
+c.sube("b.zip", zip_de(juego_iso=A, otro_iso=B))
+r = abre(c, "b.zip")
+bien(r["va"] == "listo" and quedan(c) == ["juego (2).iso", "juego.iso", "otro.iso"], "otra con ese nombre: %s %s" % (r, quedan(c)))
+bien((c.dir / "juego (2).iso").read_bytes() == A and (c.dir / "otro.iso").read_bytes() == B and (c.dir / "juego.iso").read_bytes() == Z, "las dos")
+# sin ISO, dañado por dentro, y cortado en la computadora: se dice y no queda nada
+hay = quedan(c)
+c.sube("nada.zip", zip_de(leeme_txt=b"x" * 5000))
+r = abre(c, "nada.zip")
+bien(r["va"] == "mal" and "ninguna ISO" in r["nota"] and quedan(c) == hay, "sin ISO: %s %s" % (r, quedan(c)))
+b = bytearray(zip_de(roto_iso=A))
+b[len(b) // 2] ^= 0xFF
+c.sube("roto.zip", bytes(b))
+r = abre(c, "roto.zip")
+bien(r["va"] == "mal" and "dañado" in r["nota"] and quedan(c) == hay, "dañado: %s %s" % (r, quedan(c)))
+st, r = c.sube("medio.zip", bytes(b[:len(b) // 2]))
+bien(st == 200 and r["listo"] and not r["abre"] and "incompleto" in r["nota"] and quedan(c) == hay, "cortado: %s %s %s" % (st, r, quedan(c)))
+# por tramos, preguntando como la página
+b = zip_de(tramos_iso=A)
+c.sube("t.zip", b, 0, 5 << 20)
+h = c.hay("t.zip", len(b))
+bien(h["esta"] == 0 and h["tiene"] == 5 << 20 and h["cola"] == fnv(b[:5 << 20]), "a medias: %s" % h)
+c.sube("t.zip", b, 5 << 20)
+bien(abre(c, "t.zip")["va"] == "listo" and (c.dir / "tramos.iso").read_bytes() == A, "por tramos")
+# por FTP, y cortado: como no se sabe cuánto medía, se queda a medias para seguir
+f = ftplib.FTP()
+f.connect("127.0.0.1", c.ftp, 20)
+f.login()
+try:
+    f.storbinary("STOR f.zip", io.BytesIO(zip_de(ftp_iso=B)[:3000000]))
+    bien(False, "FTP cortado")
+except ftplib.Error as x:
+    bien("incompleto" in str(x) and "f.zip.parte" in quedan(c), "FTP cortado: %s %s" % (x, quedan(c)))
+f.storbinary("STOR f.zip", io.BytesIO(zip_de(ftp_iso=B)[3000000:]), rest=3000000)
+bien(abre(c, "f.zip")["va"] == "listo" and (c.dir / "ftp.iso").read_bytes() == B, "FTP")
+f.close()
+c.fin()
+
+# en FAT32 llega en partes y sale en partes; la tarjeta falla de vez en cuando
+c = Consola(3 << 20, 1, FALLA_SD="5")
+c.sube("p.zip", zip_de(p_iso=A))
+r = abre(c, "p.zip")
+bien(r["va"] == "listo" and quedan(c) == ["p.%d.iso" % i for i in range(1, 5)], "FAT32: %s %s" % (r, quedan(c)))
+bien(b"".join((c.dir / n).read_bytes() for n in quedan(c)) == A, "FAT32: lo mismo")
+c.fin()
+
+# no cabe la ISO: el comprimido se queda, y al abrir la pantalla con sitio, sale
+c = Consola(LIBRE=str(35 << 20))
+b = zip_de(cabe_iso=Z)
+c.sube("g.zip", b)
+r = abre(c, "g.zip")
+bien(r["va"] == "mal" and "no cabe" in r["nota"] and quedan(c) == ["g.zip.listo"], "no cabe: %s %s" % (r, quedan(c)))
+e = c.pide("GET", "/estado")[1]
+bien(e["medias"] == [{"n": "g.zip", "t": len(b), "c": 1}] and not e["juegos"], "en la lista: %s" % e)
+g = c.dir.parent.parent / ("guarda%d.zip.listo" % os.getpid())
+shutil.copy(c.dir / "g.zip.listo", g)
+bien(c.pide("POST", "/quita?n=g.zip")[0] == 200 and not quedan(c), "quitarlo")
+bien(c.pide("POST", "/sube?n=h.zip&d=0&t=%d" % (20 << 20), b"x" * 9)[0] == 507, "ni llegar, si no van a caber los dos")
+c.fin()
+c = Consola(LENTA="60")
+shutil.copy(g, c.dir / "g.zip.listo")
+c.sube("cualquiera.iso", iso(0.1))
+c.sube("z.zip", zip_de(zeta_iso=iso(0.3, 9)))  # y otro detrás
+time.sleep(0.5)
+bien("g.zip.listo" in quedan(c) and "cabe.iso.parte" in quedan(c), "va saliendo: %s" % quedan(c))
+# se cierra a la mitad: no queda la ISO a medias, y el comprimido espera
+d = c.dir
+c.p.stdin.write("fin\n")
+c.p.stdin.flush()
+bien(c.p.wait(20) == 0 and sorted(x.name for x in d.iterdir()) == ["cualquiera.iso", "g.zip.listo", "z.zip.listo"], "cerrar a la mitad: %s" % sorted(x.name for x in d.iterdir()))
+c = Consola(sigue=d)
+bien(abre(c, "g.zip")["va"] == "listo" and abre(c, "z.zip")["va"] == "listo" and quedan(c) == ["cabe.iso", "cualquiera.iso", "zeta.iso"], "siguió solo: %s" % quedan(c))
+bien((c.dir / "cabe.iso").read_bytes() == Z, "y bien")
+bien(c.fin() == "llegaron=2", "cuántos")
+g.unlink()
 c = Consola()
 
 # --- rápido, y cerrar la pantalla a la mitad guarda lo que llegó

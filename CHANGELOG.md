@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.45
+
+- **Pasar juegos por Wi-Fi: también en .zip y .7z.** Llega comprimido, la consola le saca la ISO, comprueba que esté bien y borra el comprimido: solo queda la ISO. Se ve cuánto lleva en la pantalla y en la página, y mientras se puede enviar otro. Si se cierra "Pasar juegos" antes de que termine, sigue la próxima vez que se abra. Hace falta espacio para los dos mientras se descomprime. Un .7z tarda bastante más que un .zip: descomprimirlo es mucho más trabajo para el procesador. Con contraseña, en partes (.7z.001) o en .rar, no.
+- Funciona igual por FTP, y en tarjetas FAT32 la ISO queda en partes, como siempre.
+
 ## 0.20.44
 
 - **Conker: el mando en el video del inicio.** Mientras corre ese video, el juego copia sus sonidos al disco duro del Xbox y no hace caso a los botones. La 0.20.42 lo hacía copiar más rápido, pero no alcanzaba: son más datos de lo que se había calculado. Ahora, si aprietas un botón, el video se acaba ahí y sale la barra de carga del propio juego hasta que termine de copiar.

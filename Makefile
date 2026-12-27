@@ -40,9 +40,9 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	XboxNX
 APP_TITLE	:=	XboxNX
 APP_AUTHOR	:=	Linkinterk
-APP_VERSION	:=	0.20.44
+APP_VERSION	:=	0.20.45
 BUILD		:=	build
-SOURCES		:=	source source/apu source/apu/vp source/apu/dsp source/vsh source/usb
+SOURCES		:=	source source/apu source/apu/vp source/apu/dsp source/vsh source/usb source/7z
 DATA		:=	data
 INCLUDES	:=	include source
 #ROMFS	:=	romfs
@@ -100,6 +100,8 @@ export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
+# v0.20.45: el decodificador de LZMA en ensamblador (7zAsm.S son solo sus macros)
+SSFILES		:=	$(filter-out 7zAsm.S,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.S))))
 BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 
 #---------------------------------------------------------------------------------
@@ -118,7 +120,7 @@ endif
 #---------------------------------------------------------------------------------
 
 export OFILES_BIN	:=	$(addsuffix .o,$(BINFILES))
-export OFILES_SRC	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
+export OFILES_SRC	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o) $(SSFILES:.S=.o)
 export OFILES 	:=	$(OFILES_BIN) $(OFILES_SRC)
 export HFILES_BIN	:=	$(addsuffix .h,$(subst .,_,$(BINFILES)))
 

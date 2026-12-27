@@ -2304,7 +2304,7 @@ static void draw_recibir(const UiState *s)
         gfx_text_fit(x + 28, y + 76, 19, w - 56, C_ON_VAR, r->ip[0] ? r->error : "Conecta la consola en sus ajustes de Internet.");
     } else {
         static const char *const paso[] = {"Computadora o teléfono en el mismo Wi-Fi",
-                                           "Abre su navegador (Chrome, Edge...) y escribe:", "Elige tus ISO en la página"};
+                                           "Abre su navegador (Chrome, Edge...) y escribe:", "Elige tus ISO (o .zip y .7z) en la página"};
         int py[] = {y + 30, y + 92, y + 268};
         for (int i = 0; i < 3; i++) {
             char n[2] = {(char)('1' + i), 0};
@@ -2358,13 +2358,15 @@ static void draw_recibir(const UiState *s)
             snprintf(t, sizeof(t), it->nota[0] ? "%s" : "Listo", it->nota);
         } else if (it->estado == REC_MAL) {
             snprintf(t, sizeof(t), "%s", it->nota);
+        } else if (it->estado == REC_ABRIENDO && !it->total) { /* v0.20.45 */
+            snprintf(t, sizeof(t), "Ya llegó. Falta descomprimirlo: deja abierta esta pantalla");
         } else if (it->estado == REC_CORTADO) {
             snprintf(t, sizeof(t), "Se cortó en %s. Al enviarlo otra vez, sigue donde iba.", a);
         } else if (!it->total) {
             snprintf(t, sizeof(t), "%s  ·  %.1f MB/s", a, it->mbs);
         } else {
             unsigned s1 = it->mbs > 0.05 ? (unsigned)((double)(it->total - it->hecho) / 1e6 / it->mbs) : 0;
-            int n = snprintf(t, sizeof(t), "%s de %s  ·  %.1f MB/s", a, b, it->mbs);
+            int n = snprintf(t, sizeof(t), "%s%s de %s  ·  %.1f MB/s", it->estado == REC_ABRIENDO ? "Descomprimiendo: " : "", a, b, it->mbs);
             if (s1 >= 60) {
                 snprintf(t + n, sizeof(t) - (size_t)n, "  ·  faltan %u min", (s1 + 59) / 60);
             } else if (s1) {

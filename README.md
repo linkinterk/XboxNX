@@ -49,9 +49,12 @@ crea XboxNX. Las primeras partidas dan más tirones, mientras se preparan los ef
 el juego pulsa **A**, elige la otra consola y el juego, y **A** otra vez. Se encuentran solas; si tu Wi-Fi no deja que se vean, con **X**
 escribes la dirección que sale en la otra. Es para tus propias copias de tus discos.
 
+**Un `.zip` o `.7z` también sirve:** la consola le saca la ISO y lo borra. Hace falta espacio para los dos mientras tanto, y un
+`.7z` tarda bastante más que un `.zip`. Con contraseña, en partes o en `.rar`, no.
+
 Si se corta, vuelve a elegir el mismo archivo y sigue donde iba (con la página abierta, sigue sola). En una tarjeta FAT32
 los juegos de más de 4 GB se guardan solos en partes. También hay **FTP** en el puerto 5000, sin usuario ni clave.
-La consola solo atiende la red con esa pantalla abierta, solo acepta `.iso` y `.xiso`, y solo escribe en `sd:/xbox`;
+La consola solo atiende la red con esa pantalla abierta, solo acepta `.iso`, `.xiso`, `.zip` y `.7z`, y solo escribe en `sd:/xbox`;
 quien esté en tu Wi-Fi puede entrar a esa página, así que úsala en una red de confianza.
 
 ### Actualizar o volver a otra versión
@@ -197,7 +200,7 @@ ISO ─► cargador ─► RAM del Xbox (64 MB) ◄─► JIT x86 → ARM64     
 | Gráficos | `nv2a_sw.c`, `gpu.c`, `gpu_vk.c`, `vk/`, `vsh*` | del push buffer a la gráfica; los vertex programs pasan a SPIR-V o GLSL |
 | Sonido | `apu/`, `sound.c` | voces, DSP y salida |
 | Red | `net.c` | tarjeta de red, enlace por Wi-Fi y enrutador a Internet |
-| Pasar juegos | `recibir.c`, `web/pasar.html`, `mandar.c` | la página y el FTP que reciben las ISO por Wi-Fi, y mandarlas a otra Switch |
+| Pasar juegos | `recibir.c`, `web/pasar.html`, `mandar.c`, `descomprime.c` | la página y el FTP que reciben las ISO por Wi-Fi (o les sacan la ISO a un .zip o .7z), y mandarlas a otra Switch |
 | Pantallas | `main.c`, `ui.c`, `gfx.c` | biblioteca, menú y diagnóstico |
 
 El tiempo del juego es virtual y no pasa del ritmo de un Xbox: si una escena pesa,
@@ -235,6 +238,7 @@ GPL-3.0-or-later (ver [COPYING](COPYING)). XboxNX se apoya en el trabajo de:
 - [Liberation Sans](https://github.com/liberationfonts) (SIL OFL 1.1, ver [licencia](docs/OFL-Liberation.txt)): la letra de reserva para los programas de Xbox Live; formato según [xboxdevwiki](https://xboxdevwiki.net/Xtf).
 - [h2nx](https://github.com/dukeflywalker/h2nx) (GPL-3.0) y SSX3NX: el núcleo de Vulkan (`source/vk`, ver [PROVENANCE](source/vk/PROVENANCE.md)).
 - xboxrecomp-toolkit, de sp00nz (MIT): la tarjeta de red, el enlace y el enrutador.
+- [LZMA SDK](https://github.com/ip7z/7zip) de Igor Pavlov (dominio público, en `source/7z`): leer los .7z.
 - `nv2a_vsh_cpu` (dominio público) y stb_truetype (dominio público o MIT).
 - mesa-switch con NVK, devkitPro y libnx.
 

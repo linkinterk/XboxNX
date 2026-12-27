@@ -32,7 +32,7 @@ button.si{background:#2e7d32}
 <body>
 <main>
 <header><div class="nx">NX</div><div><h1>Pasar juegos</h1><p id="sub">Buscando la consola...</p></div></header>
-<label id="zona"><input type="file" id="f" multiple><b>Elige tus ISO</b><span class="gris">o arrástralas aquí (.iso o .xiso)</span></label>
+<label id="zona"><input type="file" id="f" multiple><b>Elige tus ISO</b><span class="gris">o arrástralas aquí (.iso, .xiso, .zip o .7z)</span></label>
 <p class="gris" style="margin-top:10px">En el teléfono, deja la pantalla encendida y esta página abierta mientras pasan.</p>
 <ul id="cola"></ul>
 <div id="lista" hidden><h2>En la consola</h2><ul id="hay"></ul></div>
@@ -40,6 +40,7 @@ button.si{background:#2e7d32}
 <script>
 'use strict';
 const TRAMO = 128 * 1048576, COLA = 65536;
+const COMP = /\.(zip|7z)$/i;
 const $ = i => document.getElementById(i), cola = [];
 let trabajando = false;
 
@@ -74,9 +75,9 @@ async function estado() {
       u.append(li);
     }
     for (const g of e.medias) {
-      if (cola.some(i => i.n === g.n && !i.fin)) continue;
+      if (cola.some(i => i.n === g.n && (g.c || !i.fin))) continue;
       const li = el('li'), b = el('button', '', 'Borrar lo que quedó');
-      li.append(el('div', '', g.n), el('div', 'ojo', 'A medias: ' + mide(g.t) + '. Elige otra vez el mismo archivo y sigue donde iba.'), b);
+      li.append(el('div', '', g.n), el('div', 'ojo', g.c ? 'Ya llegó (' + mide(g.t) + ') y falta descomprimirlo. Se hace mientras esté abierta "Pasar juegos".' : 'A medias: ' + mide(g.t) + '. Elige otra vez el mismo archivo y sigue donde iba.'), b);
       b.onclick = async () => { b.disabled = true; try { await pide('/quita?n=' + encodeURIComponent(g.n), 'POST'); } catch (x) { } estado(); };
       u.append(li);
     }
@@ -105,6 +106,10 @@ function avanza(i, hecho) {
 
 /* ¿Tiene lo que trae el disco de un Xbox? (los mismos sitios donde mira XboxNX) */
 async function esXbox(f) {
+  if (COMP.test(f.name)) {
+    const m = new Uint8Array(await f.slice(0, 2).arrayBuffer());
+    return m[0] === 0x50 && m[1] === 0x4B || m[0] === 0x37 && m[1] === 0x7A;
+  }
   if (/\.[1-8]\.x?iso$/i.test(f.name)) return true;
   for (const o of [0, 0x18300000, 0xFD90000, 0x2080000]) {
     const p = o + 0x10000;
@@ -147,6 +152,7 @@ function sube(i, desde) {
 /* true: terminó (bien o mal); false: hay que volver a intentar */
 async function intenta(i) {
   const h = await pide('/hay?n=' + encodeURIComponent(i.f.name) + '&t=' + i.f.size);
+  if (h.esta && COMP.test(i.f.name)) { abre(i); return true; }
   if (h.esta === 1 && !i.cambia) { acaba(i, 'Ya estaba en la consola', 'bien'); return true; }
   if (h.esta === 2 && !i.cambia) {
     if (!await pregunta(i, 'En la consola hay otro con ese nombre y distinto tamaño.', 'Reemplazarlo')) { acaba(i, 'No se envió', 'gris'); return true; }
@@ -158,20 +164,57 @@ async function intenta(i) {
     h.libre += d;
     d = 0;
   }
-  if (i.f.size - d > h.libre) {
-    acaba(i, 'No cabe: faltan ' + mide(i.f.size - d - h.libre) + ' libres en la tarjeta', 'mal');
+  /* un comprimido y su ISO, que mide lo mismo o más, están los dos un rato */
+  const hace = i.f.size - d + (COMP.test(i.f.name) ? i.f.size : 0);
+  if (hace > h.libre) {
+    acaba(i, 'No cabe: faltan ' + mide(hace - h.libre) + ' libres en la tarjeta', 'mal');
     return true;
   }
   avanza(i, d);
   if (!i.v) pinta(i, d ? 'Sigue desde ' + mide(d) + '...' : 'Enviando...');
   while (!i.fin) {
     const r = await sube(i, d);
+    if (r.listo && r.abre) { abre(i); return true; }
     if (r.listo) { avanza(i, i.f.size); acaba(i, r.nota || 'Listo', r.nota ? 'ojo' : 'bien'); return true; }
     if (!(r.tiene > d)) return false;
     d = r.tiene;
     i.fallas = 0;
   }
   return true;
+}
+
+/* Ya llegó un .zip o .7z: la consola le saca la ISO y lo borra. Mientras, se puede enviar otro. */
+async function abre(i) {
+  acaba(i, 'Ya llegó. La consola lo va a descomprimir: deja abierta "Pasar juegos".', 'gris');
+  i.pct.textContent = '';
+  i.barra.style.width = '0';
+  for (let mudo = 0; cola.includes(i);) {
+    await espera(1500);
+    let r;
+    try {
+      r = await pide('/abre?n=' + encodeURIComponent(i.f.name));
+      mudo = 0;
+    } catch (e) {
+      if (++mudo > 3) pinta(i, 'La consola no contesta. Lo que falte se descomprime cuando abras otra vez "Pasar juegos".', 'ojo');
+      continue;
+    }
+    if (r.va === 'listo') {
+      i.barra.style.width = i.pct.textContent = '100%';
+      pinta(i, (r.nota || 'Listo') + (r.iso ? ': ' + r.iso : ''), r.nota ? 'ojo' : 'bien');
+      estado();
+      return;
+    }
+    if (r.va === 'mal') {
+      pinta(i, r.nota, 'mal');
+      estado();
+      return;
+    }
+    if (r.t) {
+      i.barra.style.width = (100 * r.h / r.t) + '%';
+      i.pct.textContent = Math.floor(100 * r.h / r.t) + '%';
+      pinta(i, 'Descomprimiendo en la consola: ' + mide(r.h) + ' de ' + mide(r.t));
+    }
+  }
 }
 
 function pregunta(i, texto, si) {
@@ -199,8 +242,8 @@ async function trabaja() {
   trabajando = true;
   for (let i; (i = cola.find(x => !x.fin));) {
     try {
-      if (!/\.x?iso$/i.test(i.f.name)) { acaba(i, 'Solo .iso o .xiso. Si está en un .zip o .7z, descomprímelo primero.', 'mal'); continue; }
-      if (!i.visto && !await esXbox(i.f) && !await pregunta(i, 'No parece una ISO de Xbox original.', 'Enviarla igual')) { acaba(i, 'No se envió', 'gris'); continue; }
+      if (!/\.(x?iso|zip|7z)$/i.test(i.f.name)) { acaba(i, 'Solo .iso, .xiso, .zip o .7z. Un .rar, descomprímelo primero.', 'mal'); continue; }
+      if (!i.visto && !await esXbox(i.f) && !await pregunta(i, COMP.test(i.f.name) ? 'No parece un .zip o .7z de verdad.' : 'No parece una ISO de Xbox original.', 'Enviarlo igual')) { acaba(i, 'No se envió', 'gris'); continue; }
       i.visto = true;
     } catch (e) { acaba(i, 'El navegador no pudo leer el archivo', 'mal'); continue; }
     while (!i.fin) {

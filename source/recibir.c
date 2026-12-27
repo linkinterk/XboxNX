@@ -5,10 +5,14 @@
  * pocas sesiones de red y una llamada que espera ocupa una) y, por cada juego
  * que llega, otro escribe en la tarjeta. Entre los dos, NTROZOS trozos: la red
  * y la tarjeta trabajan a la vez.
+ *
+ * v0.20.45: un .zip o un .7z llega igual, queda como juego.zip.listo, y otro
+ * hilo saca la ISO (descomprime.c) y lo borra.
  */
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE
 #include "recibir.h"
+#include "descomprime.h"
 #include "disc.h"
 #include "recibir_pagina.h"
 #include "insignia_pagina.h"
@@ -73,6 +77,7 @@ typedef struct Sub {
     pthread_cond_t cv;
     unsigned puesto, sacado;
     bool fin, entero, acabo, fallo, listo;
+    bool comprimido;                  /* v0.20.45: llegó un .zip o .7z y falta sacarle la ISO */
     char nota[120];
     _Atomic uint64_t escrito;         /* ya en la tarjeta, contando lo que había */
 } Sub;
@@ -123,6 +128,27 @@ void recibir_prueba(int web, int ftp, uint64_t trozo, bool fat32)
 {
     P.web = web, P.ftp = ftp, P.tope = trozo, P.fat32 = fat32;
 }
+
+/* v0.20.45: lo que llegó comprimido */
+#define NABRE 8
+typedef struct Abre {
+    char nombre[REC_NOMBRE], iso[REC_NOMBRE], nota[120];
+    RecEstado estado;                 /* REC_ABRIENDO, REC_LISTO, REC_MAL o REC_CORTADO */
+    uint64_t hecho, total;
+} Abre;
+static struct {
+    bool on;                          /* hay un hilo (lo sabe solo el de la red) */
+    pthread_t th;
+    _Atomic bool para, acabo;
+    bool mirar;                       /* buscar en la carpeta si hay otro */
+    uint64_t antes;
+    char nombre[REC_NOMBRE];
+    Sub s;                            /* la ISO que va saliendo */
+    unsigned sacadas;
+    bool habia, guarda;               /* ya estaba esa ISO; no borrar lo que llegó */
+    char nota[120], iso[REC_NOMBRE];
+    Abre que[NABRE];                  /* cómo le fue a cada uno, para la página (con R.mx) */
+} X;
 
 /* v0.20.38: las otras consolas (solo del hilo de la red; la pantalla ve R.info) */
 static struct {
@@ -220,7 +246,7 @@ bool recibir_nombre(const char *s, char *o)
     }
     o[n] = 0;
     const char *e = extension(o);
-    return e && e != o;
+    return (e && e != o) || arc_nombre(o);
 }
 
 static void ruta(char *o, size_t cap, const char *n) { snprintf(o, cap, "%s/%s", R.dir, n); }
@@ -231,6 +257,16 @@ static void ruta_parte(char *o, size_t cap, const char *n, unsigned k)
         snprintf(o, cap, "%s/%s.parte", R.dir, n);
     } else {
         snprintf(o, cap, "%s/%s.parte%u", R.dir, n, k);
+    }
+}
+
+/* v0.20.45: juego.zip ya entero, esperando a que se saque la ISO */
+static void ruta_listo(char *o, size_t cap, const char *n, unsigned k)
+{
+    if (k == 1) {
+        snprintf(o, cap, "%s/%s.listo", R.dir, n);
+    } else {
+        snprintf(o, cap, "%s/%s.listo%u", R.dir, n, k);
     }
 }
 
@@ -276,14 +312,15 @@ static uint64_t a_medias(const char *n, unsigned *partes)
 static bool entero(const char *n, uint64_t *t)
 {
     char p[512];
+    const bool arc = arc_nombre(n);
     ruta(p, sizeof(p), n);
-    if (mide(p, t)) {
+    if (!arc && mide(p, t)) {
         return true;
     }
     uint64_t x;
     *t = 0;
     unsigned k = 0;
-    while (k < NPARTES && (ruta_trozo(p, sizeof(p), n, k + 1), mide(p, &x))) {
+    while (k < NPARTES && ((arc ? ruta_listo : ruta_trozo)(p, sizeof(p), n, k + 1), mide(p, &x))) {
         *t += x;
         k++;
     }
@@ -295,6 +332,15 @@ static void borra_medias(const char *n)
     char p[512];
     for (unsigned k = 1; k <= NPARTES; k++) {
         ruta_parte(p, sizeof(p), n, k);
+        remove(p);
+    }
+}
+
+static void borra_listo(const char *n)
+{
+    char p[512];
+    for (unsigned k = 1; k <= NPARTES; k++) {
+        ruta_listo(p, sizeof(p), n, k);
         remove(p);
     }
 }
@@ -443,11 +489,98 @@ static bool escribe(Sub *s, const uint8_t *b, size_t n)
     return !n;
 }
 
+/* ---- v0.20.45: comprimidos ---- */
+
+/* Los archivos de R.dir que forman uno solo (por la tarjeta en FAT32), seguidos. */
+typedef struct Junto {
+    int fd[NPARTES];
+    uint64_t mide[NPARTES];
+    unsigned n;
+} Junto;
+
+static bool junto_lee(void *u, uint64_t off, void *b, size_t n)
+{
+    Junto *j = u;
+    uint8_t *o = b;
+    for (unsigned k = 0; k < j->n && n; k++) {
+        if (off >= j->mide[k]) {
+            off -= j->mide[k];
+            continue;
+        }
+        while (n && off < j->mide[k]) {
+            size_t q = n > j->mide[k] - off ? (size_t)(j->mide[k] - off) : n;
+            ssize_t r = lseek(j->fd[k], (off_t)off, SEEK_SET) == (off_t)off ? read(j->fd[k], o, q) : -1;
+            if (r <= 0) {
+                return false;
+            }
+            o += r, off += (uint64_t)r, n -= (size_t)r;
+        }
+        off = 0;
+    }
+    return !n;
+}
+
+static bool junto_abre(Junto *j, ArcFuente *f, const char *n, void (*donde)(char *, size_t, const char *, unsigned))
+{
+    char p[512];
+    j->n = 0;
+    *f = (ArcFuente){j, 0, junto_lee};
+    while (j->n < NPARTES && (donde(p, sizeof(p), n, j->n + 1), mide(p, &j->mide[j->n]))) {
+        j->fd[j->n] = open(p, O_RDONLY);
+        if (j->fd[j->n] < 0) {
+            break;
+        }
+        f->largo += j->mide[j->n++];
+    }
+    return j->n > 0;
+}
+
+static void junto_cierra(Junto *j)
+{
+    while (j->n) {
+        close(j->fd[--j->n]);
+    }
+}
+
+/* Llegó un comprimido: ¿está hasta el final? Queda esperando su turno. */
+static bool termina_arc(Sub *s)
+{
+    char a[512], b[512];
+    Junto j;
+    ArcFuente f;
+    bool bien = junto_abre(&j, &f, s->nombre, ruta_parte) && arc_completo(&f);
+    junto_cierra(&j);
+    if (!bien) {
+        const char *q = strrchr(s->nombre, '.') + 1;
+        if (s->total) { /* llegó tal como está en la computadora: volver a mandarlo no lo arregla */
+            borra_medias(s->nombre);
+            snprintf(s->nota, sizeof(s->nota), "Ese %s está dañado o incompleto: no se puede descomprimir", q);
+            return true;
+        }
+        snprintf(s->nota, sizeof(s->nota), "Quedó incompleto");
+        return false;
+    }
+    borra_listo(s->nombre);
+    for (unsigned k = 1; k <= s->parte; k++) {
+        ruta_parte(a, sizeof(a), s->nombre, k);
+        ruta_listo(b, sizeof(b), s->nombre, k);
+        if (rename(a, b) != 0) {
+            snprintf(s->nota, sizeof(s->nota), "No se pudo ponerle su nombre");
+            return false;
+        }
+    }
+    s->comprimido = true;
+    return true;
+}
+
 /* Llegó todo: con su nombre de verdad, y se mira que la imagen esté completa. */
 static bool termina(Sub *s)
 {
     char a[512], b[512];
     uint64_t t;
+    if (arc_nombre(s->nombre)) {
+        return termina_arc(s);
+    }
     if (entero(s->nombre, &t)) {
         if (!s->cambiar) {
             snprintf(s->nota, sizeof(s->nota), "Ya había un juego con ese nombre");
@@ -585,12 +718,43 @@ static bool sub_mira(Sub *s, bool *fallo)
     return a;
 }
 
+/* v0.20.45: cómo va un comprimido, en la pantalla y para la página. iso: ya
+ * quedó, y la línea pasa a llevar su nombre. */
+static void abre_anota(const char *n, RecEstado e, const char *iso, const char *nota, uint64_t hecho, uint64_t total)
+{
+    pthread_mutex_lock(&R.mx);
+    Abre *q = NULL;
+    for (int i = 0; i < NABRE && !q; i++) {
+        q = !strcmp(X.que[i].nombre, n) ? &X.que[i] : NULL;
+    }
+    if (!q) { /* el más viejo se olvida */
+        memmove(&X.que[1], &X.que[0], (NABRE - 1) * sizeof(X.que[0]));
+        q = &X.que[0];
+        snprintf(q->nombre, sizeof(q->nombre), "%s", n);
+    }
+    q->estado = e, q->hecho = hecho, q->total = total;
+    snprintf(q->iso, sizeof(q->iso), "%s", iso);
+    snprintf(q->nota, sizeof(q->nota), "%s", nota);
+    RecItem *t = item(n);
+    t->estado = e, t->hecho = hecho, t->total = total, t->mbs = 0, t->quieto = 0;
+    snprintf(t->nota, sizeof(t->nota), "%s", nota);
+    if (e == REC_LISTO && iso[0]) {
+        snprintf(t->nombre, sizeof(t->nombre), "%s", iso);
+    }
+    pthread_mutex_unlock(&R.mx);
+}
+
 /* Ya terminó su hilo: a la pantalla cómo quedó, y libre para otro. sigue: era
  * un tramo, y el que viene llega en otra petición. */
 static void sub_suelta(Sub *s, bool sigue)
 {
     pthread_join(s->th, NULL);
-    if (s->listo) {
+    if (s->comprimido) {
+        s->recibido = s->total = s->escrito;
+        apunta("%s: llegó entero, %llu; falta descomprimirlo", s->nombre, (unsigned long long)s->escrito);
+        abre_anota(s->nombre, REC_ABRIENDO, "", "", 0, 0);
+        X.mirar = true;
+    } else if (s->listo) {
         R.llegaron++;
         s->recibido = s->escrito;
         s->total = s->escrito;
@@ -631,60 +795,9 @@ static bool sigue_guardando(const char *n)
     return false;
 }
 
-/* Un juego que empieza (o sigue) en el byte desde. NULL: por qué no, en *cod
- * (como los de HTTP) y err. */
-static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar, int *cod, char *err, size_t cap)
+/* El hilo que escribe, con el archivo ya abierto (si no se puede, lo cierra). */
+static bool sub_empieza(Sub *s, const char *n, uint64_t desde, uint64_t total, bool cambiar, int fd, unsigned partes, uint64_t en)
 {
-    Sub *s = NULL;
-    *cod = 503;
-    if (sigue_guardando(n)) {
-        snprintf(err, cap, "Un momento: terminando de guardar lo anterior");
-        return NULL;
-    }
-    for (int i = 0; i < NSUB; i++) {
-        s = s ? s : R.sub[i].usada ? NULL : &R.sub[i];
-    }
-    if (!s) {
-        snprintf(err, cap, "Ya están llegando %d juegos", NSUB);
-        return NULL;
-    }
-    *cod = 409;
-    uint64_t t;
-    if (!cambiar && entero(n, &t)) {
-        snprintf(err, cap, "Ya hay un juego con ese nombre");
-        return NULL;
-    }
-    unsigned partes;
-    if (desde == 0) {
-        borra_medias(n);
-    }
-    if (a_medias(n, &partes) != desde) {
-        snprintf(err, cap, "Lo que hay guardado mide otra cosa");
-        return NULL;
-    }
-    uint64_t lib = libre();
-    if (total && total - desde > lib) {
-        *cod = 507;
-        snprintf(err, cap, "No cabe: faltan %.1f GB libres en la tarjeta SD", (double)(total - desde - lib) / 1073741824.0 + 0.05);
-        return NULL;
-    }
-    char p[512];
-    uint64_t en = 0;
-    partes = partes ? partes : 1;
-    ruta_parte(p, sizeof(p), n, partes);
-    *cod = 500;
-    /* v0.20.37: cuánto mide, antes de abrirlo. Al revés, en la Switch fallaba
-     * siempre: ningún juego pasaba del primer tramo. */
-    bool ok = !desde || mide(p, &en);
-    int fd = ok ? open(p, O_WRONLY | O_CREAT, 0666) : -1;
-    if (fd < 0 || lseek(fd, (off_t)en, SEEK_SET) != (off_t)en) {
-        apunta("%s: no se pudo abrir para seguir en %llu (error %d)", n, (unsigned long long)desde, errno);
-        snprintf(err, cap, "No se pudo escribir en la tarjeta SD");
-        if (fd >= 0) {
-            close(fd);
-        }
-        return NULL;
-    }
     uint8_t *b[NTROZOS];
     memcpy(b, s->buf, sizeof(b));
     memset(s, 0, sizeof(*s));
@@ -712,6 +825,71 @@ static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar
     pthread_attr_destroy(&at);
     if (!s->usada) {
         close(fd);
+    }
+    return s->usada;
+}
+
+/* Un juego que empieza (o sigue) en el byte desde. NULL: por qué no, en *cod
+ * (como los de HTTP) y err. */
+static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar, int *cod, char *err, size_t cap)
+{
+    Sub *s = NULL;
+    *cod = 503;
+    if (sigue_guardando(n)) {
+        snprintf(err, cap, "Un momento: terminando de guardar lo anterior");
+        return NULL;
+    }
+    if (X.on && (!strcmp(X.nombre, n) || (X.s.usada && !strcmp(X.s.nombre, n)))) {
+        snprintf(err, cap, "Un momento: se está descomprimiendo uno con ese nombre");
+        return NULL;
+    }
+    for (int i = 0; i < NSUB; i++) {
+        s = s ? s : R.sub[i].usada ? NULL : &R.sub[i];
+    }
+    if (!s) {
+        snprintf(err, cap, "Ya están llegando %d juegos", NSUB);
+        return NULL;
+    }
+    *cod = 409;
+    uint64_t t;
+    if (!cambiar && entero(n, &t)) {
+        snprintf(err, cap, "Ya hay un juego con ese nombre");
+        return NULL;
+    }
+    unsigned partes;
+    if (desde == 0) {
+        borra_medias(n);
+    }
+    if (a_medias(n, &partes) != desde) {
+        snprintf(err, cap, "Lo que hay guardado mide otra cosa");
+        return NULL;
+    }
+    /* un comprimido y su ISO, que mide lo mismo o más, están los dos un rato */
+    uint64_t lib = libre(), hace = total - (total ? desde : 0) + (arc_nombre(n) ? total : 0);
+    if (hace > lib) {
+        *cod = 507;
+        snprintf(err, cap, "No cabe: faltan %.1f GB libres en la tarjeta SD%s", (double)(hace - lib) / 1073741824.0 + 0.05,
+                 arc_nombre(n) ? ", para el comprimido y su ISO" : "");
+        return NULL;
+    }
+    char p[512];
+    uint64_t en = 0;
+    partes = partes ? partes : 1;
+    ruta_parte(p, sizeof(p), n, partes);
+    *cod = 500;
+    /* v0.20.37: cuánto mide, antes de abrirlo. Al revés, en la Switch fallaba
+     * siempre: ningún juego pasaba del primer tramo. */
+    bool ok = !desde || mide(p, &en);
+    int fd = ok ? open(p, O_WRONLY | O_CREAT, 0666) : -1;
+    if (fd < 0 || lseek(fd, (off_t)en, SEEK_SET) != (off_t)en) {
+        apunta("%s: no se pudo abrir para seguir en %llu (error %d)", n, (unsigned long long)desde, errno);
+        snprintf(err, cap, "No se pudo escribir en la tarjeta SD");
+        if (fd >= 0) {
+            close(fd);
+        }
+        return NULL;
+    }
+    if (!sub_empieza(s, n, desde, total, cambiar, fd, partes, en)) {
         snprintf(err, cap, "No hay memoria");
         return NULL;
     }
@@ -720,6 +898,201 @@ static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar
     }
     anota(s, REC_LLEGANDO, "");
     return s;
+}
+
+/* ---- v0.20.45: sacar la ISO de un comprimido ---- */
+
+static int abre_quiere(void *u, const char *nombre, uint64_t largo)
+{
+    char n[REC_NOMBRE], b[REC_NOMBRE], p[512];
+    uint64_t t;
+    (void)u;
+    if (!recibir_nombre(nombre, n) || !extension(n)) {
+        return 0;
+    }
+    snprintf(b, sizeof(b), "%s", n);
+    for (int i = 2; entero(n, &t); i++) {
+        if (t == largo || i > 9) {
+            X.habia = true;
+            snprintf(X.iso, sizeof(X.iso), "%s", n);
+            return 0;
+        }
+        const char *e = extension(b); /* hay otro con ese nombre y distinto tamaño: los dos se quedan */
+        snprintf(n, sizeof(n), "%.*s (%d)%s", (int)(e - b), b, i, e);
+    }
+    pthread_mutex_lock(&R.mx);
+    bool llega = false;
+    for (int i = 0; i < NSUB; i++) {
+        llega |= R.sub[i].usada && !strcmp(R.sub[i].nombre, n);
+    }
+    pthread_mutex_unlock(&R.mx);
+    X.guarda = true;
+    if (llega) {
+        snprintf(X.nota, sizeof(X.nota), "Está llegando otro con el mismo nombre que la ISO");
+        return -1;
+    }
+    borra_medias(n);
+    uint64_t lib = libre();
+    if (largo + (16u << 20) > lib) {
+        snprintf(X.nota, sizeof(X.nota), "La ISO no cabe: faltan %.1f GB libres. Haz sitio y vuelve a abrir esta pantalla",
+                 (double)(largo + (16u << 20) - lib) / 1073741824.0 + 0.05);
+        return -1;
+    }
+    ruta_parte(p, sizeof(p), n, 1);
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0 || !sub_empieza(&X.s, n, 0, largo, false, fd, 1, 0)) {
+        snprintf(X.nota, sizeof(X.nota), "No se pudo escribir en la tarjeta SD");
+        return -1;
+    }
+    X.guarda = false;
+    apunta("%s: sale %s, %llu", X.nombre, n, (unsigned long long)largo);
+    abre_anota(X.nombre, REC_ABRIENDO, "", "", 0, largo);
+    return 1;
+}
+
+static bool abre_pone(void *u, const uint8_t *b, size_t n)
+{
+    Sub *s = &X.s;
+    bool mal = false;
+    (void)u;
+    while (n && !mal) {
+        if (!hay_sitio(s)) {
+            usleep(2000); /* la tarjeta */
+        } else {
+            size_t q = TROZO - s->lleno;
+            q = q > n ? n : q;
+            memcpy(s->buf[s->puesto % NTROZOS] + s->lleno, b, q);
+            s->lleno += q, b += q, n -= q;
+            if (s->lleno == TROZO) {
+                entrega(s);
+            }
+        }
+        sub_mira(s, &mal);
+        mal = mal || X.para;
+    }
+    return !mal;
+}
+
+static bool abre_acaba(void *u, bool bien)
+{
+    Sub *s = &X.s;
+    (void)u;
+    if (!s->usada) { /* no se llegó a empezar */
+        return true;
+    }
+    sub_fin(s, bien);
+    pthread_join(s->th, NULL);
+    bool listo = s->listo;
+    if (listo) {
+        X.sacadas++;
+        snprintf(X.iso, sizeof(X.iso), "%s", s->nombre);
+    } else {
+        X.guarda = s->fallo; /* la tarjeta: otra vez será */
+        borra_medias(s->nombre);
+    }
+    if (s->nota[0]) {
+        snprintf(X.nota, sizeof(X.nota), "%s", s->nota);
+    }
+    pthread_mutex_destroy(&s->mx);
+    pthread_cond_destroy(&s->cv);
+    s->usada = false;
+    return listo;
+}
+
+static bool abre_sigue(void *u)
+{
+    (void)u;
+    return !X.para;
+}
+
+static void *abre_hilo(void *arg)
+{
+    nucleo(1);
+#ifdef __SWITCH__
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x30); /* la red primero, que comparte el núcleo */
+#endif
+    Junto j;
+    ArcFuente f;
+    ArcSalida o = {NULL, abre_quiere, abre_pone, abre_acaba, abre_sigue};
+    char mal[120] = "No se pudo leer de la tarjeta SD";
+    uint64_t t0 = ahora();
+    X.habia = X.guarda = false;
+    X.nota[0] = X.iso[0] = 0;
+    X.sacadas = 0;
+    ArcRes r = ARC_MAL;
+    if (junto_abre(&j, &f, X.nombre, ruta_listo)) {
+        r = arc_saca(&f, &o, mal, sizeof(mal));
+    } else {
+        X.guarda = true;
+    }
+    junto_cierra(&j);
+    bool bien = r == ARC_BIEN || (r == ARC_NADA && X.habia);
+    const char *nota = X.nota[0] ? X.nota : bien ? r == ARC_NADA ? "Esa ISO ya estaba en la consola" : "" : r == ARC_NADA ? "Adentro no hay ninguna ISO" : mal;
+    if (X.para && !bien) {
+        apunta("%s: se dejó de descomprimir", X.nombre);
+    } else {
+        /* sin sitio, sin memoria o con la tarjeta fallando, se guarda para otro intento */
+        bool deja = !bien && (X.guarda || strstr(nota, "memoria") || strstr(nota, "leer"));
+        if (!deja) {
+            borra_listo(X.nombre);
+        }
+        apunta("%s: %s%s%s en %u s", X.nombre, bien ? "descomprimido" : "no se pudo", nota[0] ? ": " : "", nota, (unsigned)((ahora() - t0) / 1000));
+        abre_anota(X.nombre, bien ? REC_LISTO : REC_MAL, X.iso, nota, 1, 1);
+    }
+    X.acabo = true;
+    return arg;
+}
+
+/* Un comprimido que espera y todavía no falló desde que se abrió la pantalla. */
+static bool abre_busca(char *n, size_t cap)
+{
+    DIR *d = opendir(R.dir);
+    struct dirent *e;
+    bool hay = false;
+    while (d && !hay && (e = readdir(d))) {
+        size_t l = strlen(e->d_name);
+        if (l <= 6 || l - 6 >= cap || strcmp(e->d_name + l - 6, ".listo")) {
+            continue;
+        }
+        snprintf(n, cap, "%.*s", (int)(l - 6), e->d_name);
+        hay = arc_nombre(n);
+        for (int i = 0; i < NABRE; i++) {
+            hay = hay && !(X.que[i].estado == REC_MAL && !strcmp(X.que[i].nombre, n));
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return hay;
+}
+
+static void abre_paso(void)
+{
+    if (X.on && X.acabo) {
+        pthread_join(X.th, NULL);
+        X.on = false;
+        X.mirar = true;
+        R.llegaron += (int)X.sacadas;
+    }
+    if (X.on || !X.mirar || R.quit) {
+        return;
+    }
+    X.mirar = false;
+    if (!abre_busca(X.nombre, sizeof(X.nombre))) {
+        return;
+    }
+    X.acabo = false;
+    X.para = false;
+    X.antes = 0;
+    abre_anota(X.nombre, REC_ABRIENDO, "", "", 0, 0);
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 0x40000);
+    X.on = pthread_create(&X.th, &at, abre_hilo, NULL) == 0;
+    pthread_attr_destroy(&at);
+    if (!X.on) {
+        abre_anota(X.nombre, REC_MAL, "", "No hay memoria para descomprimirlo", 0, 0);
+    }
 }
 
 /* Lo que haya llegado, hasta tope bytes. >0: cuánto; 0: el otro lado terminó;
@@ -1066,11 +1439,18 @@ static void carpeta(bool medias, void (*fn)(Texto *, const char *, uint64_t, tim
             continue;
         }
         strcpy(n, e->d_name);
-        bool parte = l > 6 && !strcmp(n + l - 6, ".parte");
+        bool listo = l > 6 && !strcmp(n + l - 6, ".listo"); /* v0.20.45: esperando a que se descomprima */
+        bool parte = listo || (l > 6 && !strcmp(n + l - 6, ".parte"));
         if (parte) {
             n[l - 6] = 0;
         }
-        if (parte != medias || !extension(n) || strlen(n) >= REC_NOMBRE) {
+        if (parte != medias || (!extension(n) && !(parte && arc_nombre(n))) || strlen(n) >= REC_NOMBRE) {
+            continue;
+        }
+        if (listo) {
+            uint64_t t = 0;
+            entero(n, &t);
+            fn(o, n, t, time(NULL));
             continue;
         }
         ruta(p, sizeof(p), e->d_name);
@@ -1108,7 +1488,9 @@ static void fila_json(Texto *o, const char *n, uint64_t t, time_t m)
         entero(u, &t);
     }
     json(u, j, sizeof(j));
-    pon(o, "%s{\"n\":\"%s\",\"t\":%llu}", o->n && o->b[o->n - 1] != '[' ? "," : "", j, (unsigned long long)t);
+    uint64_t c;
+    pon(o, "%s{\"n\":\"%s\",\"t\":%llu%s}", o->n && o->b[o->n - 1] != '[' ? "," : "", j, (unsigned long long)t,
+        arc_nombre(n) && entero(n, &c) ? ",\"c\":1" : ""); /* v0.20.45: c, ya llegó y falta descomprimirlo */
 }
 
 /* ---- la página ---- */
@@ -1342,12 +1724,30 @@ static void web_pide(Con *c, size_t cab)
         free(t.b);
         return;
     }
-    if (strcmp(u2, "/hay") && strcmp(u2, "/sube") && strcmp(u2, "/quita")) {
+    if (strcmp(u2, "/hay") && strcmp(u2, "/sube") && strcmp(u2, "/quita") && strcmp(u2, "/abre")) {
         responde_err(c, 404, "No existe");
         return;
     }
     if (!consulta(q, "n", crudo, sizeof(crudo)) || !recibir_nombre(crudo, n)) {
-        responde_err(c, 400, "Solo archivos .iso o .xiso, con un nombre no tan largo");
+        responde_err(c, 400, "Solo archivos .iso, .xiso, .zip o .7z, con un nombre no tan largo");
+        return;
+    }
+    if (!post && !strcmp(u2, "/abre")) { /* v0.20.45: cómo va un comprimido que ya llegó */
+        Abre a = {0};
+        char ji[REC_NOMBRE * 6], jn[720];
+        pthread_mutex_lock(&R.mx);
+        for (int i = 0; i < NABRE; i++) {
+            a = !strcmp(X.que[i].nombre, n) ? X.que[i] : a;
+        }
+        pthread_mutex_unlock(&R.mx);
+        json(a.iso, ji, sizeof(ji));
+        json(a.nota, jn, sizeof(jn));
+        Texto t = {0};
+        pon(&t, "{\"va\":\"%s\",\"h\":%llu,\"t\":%llu,\"iso\":\"%s\",\"nota\":\"%s\"}",
+            !a.nombre[0] ? "" : a.estado == REC_ABRIENDO ? "abre" : a.estado == REC_LISTO ? "listo" : "mal",
+            (unsigned long long)a.hecho, (unsigned long long)a.total, ji, jn);
+        responde(c, 200, "application/json", t.b ? t.b : "", t.n);
+        free(t.b);
         return;
     }
     if (!post && !strcmp(u2, "/hay")) {
@@ -1371,7 +1771,14 @@ static void web_pide(Con *c, size_t cab)
                 return;
             }
         }
+        if (X.on && !strcmp(X.nombre, n)) {
+            responde_err(c, 409, "Se está descomprimiendo ahora");
+            return;
+        }
         borra_medias(n);
+        if (arc_nombre(n)) {
+            borra_listo(n);
+        }
         responde(c, 200, "application/json", "{}", 2);
         return;
     }
@@ -1539,7 +1946,7 @@ static void ftp_linea(Con *c, char *l)
         }
         if (!recibir_nombre(a, n)) {
             ftp_fin_datos(c);
-            ftp_di(c, "553 Solo archivos .iso o .xiso");
+            ftp_di(c, "553 Solo archivos .iso, .xiso, .zip o .7z");
             return;
         }
         uint64_t desde = ES("APPE") ? a_medias(n, &k) : c->rest;
@@ -1651,8 +2058,8 @@ static void paso_web(Con *c, bool lee)
             if (s->fallo) {
                 responde_err(c, 500, s->nota[0] ? s->nota : "No se pudo guardar");
             } else {
-                int n = snprintf(b, sizeof(b), "{\"tiene\":%llu,\"listo\":%s,\"nota\":\"%s\"}", (unsigned long long)s->escrito,
-                                 s->listo ? "true" : "false", nota);
+                int n = snprintf(b, sizeof(b), "{\"tiene\":%llu,\"listo\":%s,\"abre\":%s,\"nota\":\"%s\"}", (unsigned long long)s->escrito,
+                                 s->listo ? "true" : "false", s->comprimido ? "true" : "false", nota);
                 responde(c, 200, "application/json", b, (size_t)n);
             }
             c->sub = NULL;
@@ -1805,6 +2212,7 @@ static void *trabajo(void *arg)
             t_red = ahora();
         }
         voz_paso(t);
+        abre_paso();
         struct pollfd pf[3 + NCON * 3];
         int de[3 + NCON * 3], n = 0, espera = 200;
 #define MIRA(f, ev, quien) (pf[n].fd = (f), pf[n].events = (short)(ev), pf[n].revents = 0, de[n] = (quien), n++)
@@ -1929,6 +2337,19 @@ static void *trabajo(void *arg)
                     it->mbs = 0;
                 }
             }
+            if (X.on && !X.acabo) {
+                for (int i = 0; i < NABRE; i++) {
+                    Abre *q = &X.que[i];
+                    if (q->estado == REC_ABRIENDO && q->total && !strcmp(q->nombre, X.nombre)) {
+                        uint64_t h = X.s.escrito;
+                        RecItem *it = item(q->nombre);
+                        double v = h > X.antes ? (double)(h - X.antes) / dt / 1e6 : 0;
+                        X.antes = h;
+                        q->hecho = it->hecho = h;
+                        it->mbs = it->mbs > 0 ? it->mbs * 0.9 + v * 0.1 : v;
+                    }
+                }
+            }
             for (int i = 0; i < NSUB; i++) {
                 Sub *s = &R.sub[i];
                 if (s->usada && !s->huerfana) {
@@ -1943,10 +2364,20 @@ static void *trabajo(void *arg)
             pthread_mutex_unlock(&R.mx);
         }
     }
+    X.para = true; /* lo que falte se descomprime la próxima vez */
     for (int i = 0; i < NCON; i++) {
         if (R.con[i].tipo) {
             con_corta(&R.con[i]);
         }
+    }
+    if (X.on) {
+        pthread_join(X.th, NULL);
+        X.on = false;
+        R.llegaron += (int)X.sacadas;
+    }
+    for (unsigned k = 0; k < NTROZOS; k++) {
+        free(X.s.buf[k]);
+        X.s.buf[k] = NULL;
     }
     for (int i = 0; i < NSUB; i++) {
         if (R.sub[i].usada) {
@@ -1977,6 +2408,9 @@ bool recibir_abre(const char *dir, const char *version, const char *insignia)
     snprintf(R.insignia, sizeof(R.insignia), "%s", insignia ? insignia : "");
     mkdir(dir, 0777);
     memset(&R.info, 0, sizeof(R.info));
+    memset(X.que, 0, sizeof(X.que));
+    X.on = false;
+    X.mirar = true; /* lo que quedó de otro día */
     V.n = 0;
     V.id = (uint32_t)(ahora() * 2654435761u) ^ (uint32_t)time(NULL) ^ (uint32_t)getpid() << 16;
 #ifdef __SWITCH__
