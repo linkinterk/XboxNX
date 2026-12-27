@@ -1,0 +1,16 @@
+name: Medir en ARM64 de verdad
+on:
+  push:
+jobs:
+  medir:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          grep -m1 -A8 processor /proc/cpuinfo; lscpu | head -20
+          gcc -std=gnu11 -O2 -ffp-contract=off -Isource -o vueltas tests/vueltas_test.c source/cpu.c source/vm.c -lm
+          ./vueltas 300 7
+          for i in 1 2 3; do
+            VELOCIDAD=1 ./vueltas 12 1
+            CPU_SIN_VUELTAS=1 VELOCIDAD=1 ./vueltas 12 1
+          done

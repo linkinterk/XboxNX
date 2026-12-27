@@ -38,6 +38,15 @@ static JSlot g_jtab[JTAB];
  * página y código. Sin dos vistas (Horizon sin CodeMemory) no se escribe. */
 static int64_t g_link_delta;
 static uint8_t g_link_on;
+/* v0.20.50, las vueltas de las llamadas: un ret buscaba a dónde seguir en la
+ * caché de su último destino; una función a la que se llama desde varios sitios
+ * falla casi siempre: buscar en g_jtab (4 MB, casi nunca en la caché del
+ * procesador), escribir la caché y un salto que el procesador no adivina. Ahora
+ * cada call deja en c->pv (en la casilla que dice ESP) la dirección a la que hay
+ * que volver, la del x86 y la del código traducido, y salta con "bl"; el ret mira
+ * la casilla de su ESP y, si es esa, vuelve con "ret", que el procesador adivina
+ * con su propia pila. Si no coincide (otro hilo, una pila cambiada), lo de antes. */
+static int g_pv_on = -1; /* CPU_SIN_VUELTAS=1 (pruebas) */
 static int g_jit_no_dead = -1; /* CPU_SIN_MUERTOS=1: guardar siempre los flags (pruebas) */
 /* veces que corrió cada bloque traducido (para el perfil) */
 #define JCNT (1u << 19)
@@ -77,6 +86,7 @@ static struct {
     uintptr_t enter_rx, epi_rx; /* el prólogo y el epílogo comunes */
     uintptr_t resolve_rx; /* v0.18.61: busca el bloque de una salida fija y la une */
     uintptr_t same_rx;    /* v0.18.62: lo mismo dentro de la misma página (a la entrada rápida) */
+    uintptr_t nada_rx;    /* v0.20.50: una casilla de vuelta sin usar: al despachador con el EIP de w9 */
     uintptr_t ic_rx;      /* v0.18.63: busca un EIP variable (ret, saltos indirectos) y lo guarda en la caché del bloque */
 #ifdef __SWITCH__
     Jit j;
@@ -147,6 +157,16 @@ static void jit_flush(void)
     jit_table_clear();
     memset(g_jcnt, 0, sizeof(g_jcnt));
     g_jcnt_next = 1;
+}
+
+/* v0.20.50: el código cambió (o es la primera vez): las casillas de vuelta, vacías */
+static void jit_pv_clear(Cpu *c)
+{
+    for (unsigned i = 0; i < CPU_PV; i++) {
+        c->pv[i].host = g_jit.nada_rx;
+        c->pv[i].eip = 0xFFFFFFFFu;
+    }
+    c->pv_epoch = g_jit.epoch;
 }
 
 /* Otro trozo; si no queda, vacía todo. */
@@ -226,6 +246,7 @@ typedef struct Em {
     struct {
         uint32_t *at; /* v0.22.14: el "b" de la salida (al principio, a su trocito) */
         uint32_t target;
+        bool lejos; /* v0.20.50: siempre a la entrada que comprueba */
     } link[80];
     uint32_t page; /* la página virtual del bloque (las salidas dentro de ella van a la entrada rápida) */
     /* v0.18.86: el presupuesto y las interrupciones se miran al salir hacia
@@ -493,6 +514,7 @@ static void strw(Em *e, int rt, int rn, uint32_t off)
     }
     E(e, 0xB9000000u | ((off / 4) << 10) | (uint32_t)rn << 5 | (uint32_t)rt);
 }
+static void strx(Em *e, int rt, int rn, uint32_t off) { E(e, 0xF9000000u | ((off / 8) << 10) | (uint32_t)rn << 5 | (uint32_t)rt); }
 static void ldrx(Em *e, int rt, int rn, uint32_t off) { E(e, 0xF9400000u | ((off / 8) << 10) | (uint32_t)rn << 5 | (uint32_t)rt); }
 static void strb(Em *e, int rt, int rn, uint32_t off)
 {
@@ -588,7 +610,7 @@ static void patch(Em *e, uint32_t *at)
         return;
     }
     int32_t d = (int32_t)(e->p - at);
-    if ((*at & 0xFC000000u) == 0x14000000u) {
+    if ((*at & 0x7C000000u) == 0x14000000u) { /* b / bl */
         *at |= (uint32_t)d & 0x3FFFFFFu;
     } else if ((*at & 0x7E000000u) == 0x36000000u) { /* tbz / tbnz */
         if (d >= 8192 || d < -8192) {
@@ -3037,7 +3059,9 @@ static void fl_live(Cpu *c, const Block *b, uint8_t *live, uint8_t *tgt)
 static void jit_patch_b(uintptr_t at, uintptr_t to)
 {
     uint32_t *w = (uint32_t *)(at + (uintptr_t)g_link_delta);
-    *(volatile uint32_t *)w = 0x14000000u | ((uint32_t)((intptr_t)(to - at) >> 2) & 0x3FFFFFFu);
+    /* v0.20.50: un "bl" (una llamada) sigue siendo "bl" */
+    *(volatile uint32_t *)w = 0x14000000u | (*(volatile uint32_t *)w >> 26 == 0x25u ? 0x80000000u : 0) |
+                              ((uint32_t)((intptr_t)(to - at) >> 2) & 0x3FFFFFFu);
 #ifdef __SWITCH__
     armDCacheFlush(w, 4);
     armICacheInvalidate((void *)at, 4);
@@ -3400,7 +3424,7 @@ static void exit_check(Em *e, uint32_t eip)
     e->nxfail++;
 }
 
-static void emit_link(Em *e, uint32_t target)
+static void emit_link_op(Em *e, uint32_t target, uint32_t op, bool lejos)
 {
     if (target <= e->blk_last) {
         exit_check(e, target); /* puede cerrar un ciclo */
@@ -3416,8 +3440,42 @@ static void emit_link(Em *e, uint32_t target)
     }
     e->link[e->nlink].at = e->p;
     e->link[e->nlink].target = target;
+    e->link[e->nlink].lejos = lejos;
     e->nlink++;
-    E(e, 0x14000000u);              /* b a su trocito; jit_patch_b lo apunta al bloque */
+    E(e, op);                       /* b (o bl) a su trocito; jit_patch_b lo apunta al bloque */
+}
+
+static void emit_link(Em *e, uint32_t target) { emit_link_op(e, target, 0x14000000u, false); }
+
+/* v0.20.50: x12 = la casilla de vuelta de la dirección w<r> de la pila */
+static void pv_slot(Em *e, int r)
+{
+    _Static_assert(CPU_PV == 256 && sizeof(((Cpu *)0)->pv[0]) == 16 && OFF(pv) + 8 < 16380 && !(OFF(pv) & 7), "pv");
+    E(e, 0x53000000u | 2u << 16 | 9u << 10 | (uint32_t)r << 5 | W12); /* ubfx w12, w<r>, #2, #8 */
+    E(e, 0x8B000000u | (uint32_t)W12 << 16 | 4u << 10 | (uint32_t)XC << 5 | W12); /* add x12, xc, x12, lsl #4 */
+}
+
+/* v0.20.50: tras el push de un call (ESP ya apunta a la dirección de vuelta):
+ * deja su casilla. Devuelve el adr que hay que apuntar a donde se vuelve. */
+static uint32_t *emit_pv_push(Em *e, uint32_t next)
+{
+    pv_slot(e, k_rmap[R_ESP]);
+    uint32_t *adr = e->p;
+    E(e, 0x10000000u | 13u);         /* adr x13, vuelta (se parchea) */
+    movw(e, W11, next);
+    strx(e, W13, W12, OFF(pv));
+    strw(e, W11, W12, OFF(pv) + 8);
+    return adr;
+}
+
+/* Aquí se vuelve: a la siguiente del call. Por la entrada que comprueba: lo
+ * que se llamó pudo escribir en la página de este bloque. */
+static void emit_pv_back(Em *e, uint32_t *adr, uint32_t next)
+{
+    if (!e->full) {
+        *adr |= ((uint32_t)(e->p - adr) & 0x7FFFFu) << 5;
+    }
+    emit_link_op(e, next, 0x14000000u, true);
 }
 
 /* Al final del bloque: los trocitos que buscan (pone el EIP y va al
@@ -3430,7 +3488,7 @@ static void emit_links(Em *e)
         strw(e, W9, XC, OFF(eip));
         uint32_t da = (uint32_t)(e->link[k].at - e->p); /* en palabras */
         E(e, 0x10000000u | (da & 0x7FFFFu) << 5 | 14u); /* adr x14, el "b" */
-        bool same = (e->link[k].target >> 12) == e->page;
+        bool same = (e->link[k].target >> 12) == e->page && !e->link[k].lejos;
         intptr_t d = ((intptr_t)(same ? g_jit.same_rx : g_jit.resolve_rx) - (intptr_t)em_rx(e)) >> 2;
         E(e, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu));
     }
@@ -3681,6 +3739,9 @@ static bool jit_compile(Cpu *c, Block *b)
         /* v0.18.63, el de la caché de un EIP variable: w9 = EIP, x14 = la caché */
         g_jit.ic_rx = em_rx(&s0);
         strw(&s0, W9, XC, OFF(eip)); /* v0.22.14: puede estar solo en w9 */
+        ldrx(&s0, W10, XC, OFF(st_busca));
+        E(&s0, 0x9100054Au);                          /* add x10, x10, #1 */
+        strx(&s0, W10, XC, OFF(st_busca));
         E(&s0, 0x4A49412Au);                          /* eor w10, w9, w9, lsr #16 */
         E(&s0, 0x1200454Au);                          /* and w10, w10, #0x3FFFF */
         movx(&s0, W11, (uint64_t)(uintptr_t)g_jtab);
@@ -3703,6 +3764,13 @@ static bool jit_compile(Cpu *c, Block *b)
             intptr_t d = ((intptr_t)g_jit.epi_rx - (intptr_t)em_rx(&s0)) >> 2;
             E(&s0, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo */
         }
+        g_jit.nada_rx = em_rx(&s0);
+        strw(&s0, W9, XC, OFF(eip));
+        movw(&s0, X0, 0);
+        {
+            intptr_t d = ((intptr_t)g_jit.epi_rx - (intptr_t)em_rx(&s0)) >> 2;
+            E(&s0, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo */
+        }
         size_t len = (size_t)((uint8_t *)s0.p - g_jit.rw);
         jit_publish(0, len);
         jit_begin_write();
@@ -3713,6 +3781,9 @@ static bool jit_compile(Cpu *c, Block *b)
     if (g_jit_lento < 0) {
         const char *l = getenv("CPU_JIT_LENTO");
         g_jit_lento = l ? atoi(l) : 0;
+    }
+    if (g_pv_on < 0) {
+        g_pv_on = getenv("CPU_SIN_VUELTAS") == NULL;
     }
     if (g_jit_no_x87 < 0) {
         g_jit_no_x87 = getenv("CPU_SIN_X87") != NULL;
@@ -3984,7 +4055,14 @@ static bool jit_compile(Cpu *c, Block *b)
             patch(&e, tk);
             emit_link(&e, e.fj_taken);
         } else if (g_link_on && fixed) {
-            emit_link(&e, fixed);
+            const Insn *li = &b->in[b->n - 1];
+            if (g_pv_on && li->fn == x_call && fixed == li->imm && fixed != li->next) {
+                uint32_t *adr = emit_pv_push(&e, li->next); /* v0.20.50 */
+                emit_link_op(&e, fixed, 0x94000000u, false);
+                emit_pv_back(&e, adr, li->next);
+            } else {
+                emit_link(&e, fixed);
+            }
         }
         /* un EIP variable (ret...): lo busca; w9 = ese EIP */
         bool look_on = !g_link_on || !(e.fj || fixed);
@@ -3999,8 +4077,39 @@ static bool jit_compile(Cpu *c, Block *b)
         if (!look_on) {
             e.p = look - (e.eip_w9 ? 0 : 1);
         } else {
+        const Insn *vi = &b->in[b->n - 1];
+        uint32_t *pv_adr = NULL;
+        if (g_link_on && g_pv_on && vi->fn == x_call_e) {
+            pv_adr = emit_pv_push(&e, vi->next); /* v0.20.50: antes de salir por el presupuesto: el ret la usará igual */
+        }
         exit_check(&e, 1); /* v0.18.86: un EIP variable (ret...) puede cerrar un ciclo */
-        if (g_link_on) {
+        if (g_link_on && g_pv_on && vi->fn == x_ret && vi->imm < 4092) {
+            /* v0.20.50: ¿es la vuelta del call que dejó esta casilla? */
+            subwi(&e, W12, k_rmap[R_ESP], 4 + vi->imm);
+            pv_slot(&e, W12);
+            ldrw(&e, W11, W12, OFF(pv) + 8);
+            ldrx(&e, W13, W12, OFF(pv));
+            cmpw(&e, W11, W9);
+            uint32_t *no = fwd_bcond(&e, COND_NE);
+            E(&e, 0xD65F0000u | 13u << 5);           /* ret x13 */
+            patch(&e, no);
+        }
+        if (pv_adr) { /* call [..]: como abajo, pero el salto es uno solo, "blr" */
+            e.ic_ldr_eip = e.p;
+            E(&e, 0x18000000u | W12);                /* ldr w12, caché.eip (se parchea) */
+            e.ic_ldr_entry = e.p;
+            E(&e, 0x58000000u | 13u);                /* ldr x13, caché.entrada */
+            cmpw(&e, W12, W9);
+            uint32_t *si = fwd_bcond(&e, COND_EQ);
+            e.ic_adr = e.p;
+            E(&e, 0x10000000u | 14u);                /* adr x14, caché */
+            intptr_t pg = (intptr_t)(g_jit.ic_rx >> 12) - (intptr_t)(em_rx(&e) >> 12);
+            E(&e, 0x90000000u | ((uint32_t)pg & 3u) << 29 | ((uint32_t)(pg >> 2) & 0x7FFFFu) << 5 | 13u); /* adrp x13, ic_rx */
+            E(&e, 0x91000000u | (uint32_t)(g_jit.ic_rx & 0xFFFu) << 10 | 13u << 5 | 13u); /* add x13, x13, #:lo12: */
+            patch(&e, si);
+            E(&e, 0xD63F0000u | 13u << 5);           /* blr x13 */
+            emit_pv_back(&e, pv_adr, vi->next);
+        } else if (g_link_on) {
             /* v0.18.63: primero la caché del último EIP de aquí (ret a quien
              * llamó, el mismo salto indirecto); si no, el resolvedor común */
             e.ic_ldr_eip = e.p;

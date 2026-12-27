@@ -3220,6 +3220,9 @@ static CpuStop run_blocks_(Cpu *c, uint64_t max)
                     js->eip = b->eip;
                     js->entry = b->jit_chain;
                 }
+                if (__builtin_expect(c->pv_epoch != g_jit.epoch, 0)) {
+                    jit_pv_clear(c); /* v0.20.50 */
+                }
                 uint64_t t0 = smp ? cpu_tick() : 0;
                 /* corre este y los que encadene, hasta max - done instrucciones */
                 unsigned k = ((JitEnter)g_jit.enter_rx)(c, max - done, b->jit_chain);
