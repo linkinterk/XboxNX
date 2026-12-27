@@ -42,7 +42,7 @@ button.si{background:#2e7d32}
 const TRAMO = 128 * 1048576, COLA = 65536;
 const COMP = /\.(zip|7z)$/i;
 const $ = i => document.getElementById(i), cola = [];
-let trabajando = false;
+let trabajando = false, muda = false; /* muda: la consola no contestó la última vez */
 
 const mide = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(2) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(0) + ' MB' : Math.ceil(b / 1024) + ' KB';
 const espera = ms => new Promise(r => setTimeout(r, ms));
@@ -58,6 +58,7 @@ async function pide(u, metodo) {
   try {
     const r = await fetch(u, { method: metodo || 'GET', headers: { 'X-XboxNX': '1' }, cache: 'no-store', signal: c.signal });
     const j = await r.json();
+    if (muda) { muda = false; estado(); } /* volvió: que lo diga arriba también */
     if (!r.ok) { const e = new Error(j.mal || 'Error ' + r.status); e.cod = r.status; throw e; }
     return j;
   } finally { clearTimeout(t); }
@@ -83,6 +84,7 @@ async function estado() {
     }
     $('lista').hidden = !u.children.length;
   } catch (x) {
+    muda = true;
     $('sub').textContent = 'La consola no contesta: deja abierta la pantalla "Pasar juegos".';
   }
 }

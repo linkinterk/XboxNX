@@ -174,12 +174,20 @@ static uint64_t ahora(void)
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
 }
 
-static void nucleo(int c)
+/* v0.20.46: los hilos de pthread nacen con la prioridad más baja (0x3B; un número
+ * mayor es menos). La red y la tarjeta casi siempre esperan: van por delante del
+ * que descomprime, que usa todo el procesador que le den, en cualquier núcleo. Al
+ * revés, como en la 0.20.45, la página se quedaba sin respuesta. */
+#define PRIO_RED 0x2D
+#define PRIO_TARJETA 0x2E
+#define PRIO_ABRE 0x3B
+static void nucleo(int c, uint32_t mascara, uint32_t prio)
 {
 #ifdef __SWITCH__
-    svcSetThreadCoreMask(CUR_THREAD_HANDLE, c, 1u << c);
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, c, mascara);
+    svcSetThreadPriority(CUR_THREAD_HANDLE, prio);
 #else
-    (void)c;
+    (void)c, (void)mascara, (void)prio;
 #endif
 }
 
@@ -647,7 +655,7 @@ static bool termina(Sub *s)
 static void *escritor(void *arg)
 {
     Sub *s = arg;
-    nucleo(2);
+    nucleo(2, 1u << 2, PRIO_TARJETA);
     for (;;) {
         pthread_mutex_lock(&s->mx);
         while (s->sacado == s->puesto && !s->fin) {
@@ -1007,10 +1015,7 @@ static bool abre_sigue(void *u)
 
 static void *abre_hilo(void *arg)
 {
-    nucleo(1);
-#ifdef __SWITCH__
-    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x30); /* la red primero, que comparte el núcleo */
-#endif
+    nucleo(1, 7, PRIO_ABRE);
     Junto j;
     ArcFuente f;
     ArcSalida o = {NULL, abre_quiere, abre_pone, abre_acaba, abre_sigue};
@@ -1372,7 +1377,7 @@ static void acepta(int l, int tipo)
             c->pfd = c->dfd = -1;
             c->visto = ahora();
             if (tipo == C_FTP) {
-                ftp_di(c, "220 XboxNX: solo para pasar juegos (.iso, .xiso)");
+                ftp_di(c, "220 XboxNX: solo para pasar juegos (.iso, .xiso, .zip, .7z)");
             }
             return;
         }
@@ -2203,10 +2208,17 @@ static void mira_red(void)
 
 static void *trabajo(void *arg)
 {
-    uint64_t t_red = 0, t_vel = ahora();
-    nucleo(1);
+    uint64_t t_red = 0, t_vel = ahora(), t_vio = t_vel;
+    nucleo(1, 1u << 1, PRIO_RED);
     while (!R.quit) {
         uint64_t t = ahora();
+        if (t - t_vio > 3000) { /* v0.20.46: no fue el otro lado el que se quedó callado */
+            apunta("la red estuvo %u s sin atenderse", (unsigned)((t - t_vio) / 1000));
+            for (int i = 0; i < NCON; i++) {
+                R.con[i].visto += t - t_vio;
+            }
+        }
+        t_vio = t;
         if (!t_red || t - t_red >= 2000) {
             mira_red();
             t_red = ahora();

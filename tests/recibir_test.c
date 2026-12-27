@@ -6,12 +6,14 @@
  * Linux: uno abierto para escribir no se puede abrir otra vez (tampoco stat, que
  * en la Switch lo abre para mirar cuánto mide), ni renombrar, ni borrar. Con las
  * de Linux no se veía que seguir un envío a medias fallaba siempre.
+ * HAMBRE=a,b: el hilo de la red no corre entre los segundos a y b.
  * LIBRE=n: la tarjeta siempre dice que tiene n bytes libres. LENTA=ms: cada escritura tarda eso. FALLA_SD=n: de cada n escrituras en un .parte, una falla. */
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE
 #include "../source/recibir.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -21,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 static struct { int fd; bool escribe; dev_t dev; ino_t ino; } g_ab[64];
@@ -89,6 +92,19 @@ int statvfs(const char *p, struct statvfs *v)
     v->f_frsize = 4096;
     v->f_bavail = (getenv("LIBRE") ? strtoull(getenv("LIBRE"), NULL, 10) : 1ull << 40) / 4096;
     return 0;
+}
+int poll(struct pollfd *f, nfds_t n, int ms)
+{
+    static time_t t0;
+    int a = 0, b = 0;
+    t0 = t0 ? t0 : time(NULL);
+    if (getenv("HAMBRE") && sscanf(getenv("HAMBRE"), "%d,%d", &a, &b) == 2) {
+        while (time(NULL) - t0 >= a && time(NULL) - t0 < b) {
+            usleep(100000);
+        }
+    }
+    struct timespec t = {ms / 1000, ms % 1000 * 1000000L};
+    return (int)syscall(SYS_ppoll, f, n, ms < 0 ? NULL : &t, NULL, 0);
 }
 int remove(const char *p)
 {

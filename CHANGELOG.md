@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.46
+
+- **Pasar juegos: la página se quedaba en "Se cortó" con el segundo juego.** Mientras la consola descomprimía el primero, el hilo que descomprime le quitaba el procesador al que atiende la red, y la página no recibía respuesta. Era un error de la 0.20.45. Ahora la red va siempre primero, y el que descomprime usa lo que sobra en los tres núcleos: se puede descomprimir un juego y recibir otro a la vez.
+- Si la consola deja de contestar un momento, la página lo quita de arriba en cuanto vuelve. `recibir.txt` anota si la red se quedó sin atender, y cuánto.
+
 ## 0.20.45
 
 - **Pasar juegos por Wi-Fi: también en .zip y .7z.** Llega comprimido, la consola le saca la ISO, comprueba que esté bien y borra el comprimido: solo queda la ISO. Se ve cuánto lleva en la pantalla y en la página, y mientras se puede enviar otro. Si se cierra "Pasar juegos" antes de que termine, sigue la próxima vez que se abra. Hace falta espacio para los dos mientras se descomprime. Un .7z tarda bastante más que un .zip: descomprimirlo es mucho más trabajo para el procesador. Con contraseña, en partes (.7z.001) o en .rar, no.
