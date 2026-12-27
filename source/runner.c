@@ -411,6 +411,10 @@ static void kernel_call(Runner *r)
         snprintf(r->end, sizeof(r->end), "el juego lanzó un error que nadie atrapó: %.80s", k->excepcion);
         return;
     }
+    if (ord == K_ORD_CS_ESPERA || ord == K_ORD_CS_DESPIERTA) { /* v0.20.49: lo que falta de una sección crítica */
+        k->cs_ya = true;
+        ord = ord == K_ORD_CS_ESPERA ? 277 : 294;
+    }
     const KExport *e = kernel_export(ord);
     KCallRec *rec = log_new(r);
     rec->ordinal = ord;

@@ -46,6 +46,13 @@ typedef struct KExport {
 #define K_ORD_APC_RETURN    0x3FCu
 #define K_ORD_SIN_ATENDER   0x3FBu /* v0.20.37: nadie atrapó una excepción (tools/excepciones.s) */
 #define K_EXCEPCIONES (K_VA + 0xC000u) /* su código, en una página para él solo */
+/* v0.20.49: RtlEnterCriticalSection y RtlLeaveCriticalSection en x86, como en el
+ * kernel de verdad (kernel.c, k_candados). Solo llaman a C si otro hilo la tiene
+ * o la espera. Prince of Persia: T2T las llama 890 000 veces por segundo, y
+ * salir del código traducido en cada una era la mitad de su tiempo. */
+#define K_CANDADOS (K_VA + 0xD000u)
+#define K_ORD_CS_ESPERA     0x3FAu /* la tiene otro (ya contado en LockCount) */
+#define K_ORD_CS_DESPIERTA  0x3F9u /* se soltó, y otro la espera */
 #define K_MAX_APC 32
 #define K_KPCR_VA      (K_VA + 0x10000u)
 #define K_ETHREAD_VA   (K_VA + 0x14000u)
@@ -271,6 +278,7 @@ typedef struct Kernel {
     uint64_t carga_real, carga_juego; /* la última vez que se miró: el de verdad y el del juego */
     /* v0.20.49: veces que el juego pidió la hora; las que iban al empezar este
      * cuadro, las del anterior, y qué cuadro es (kps.c, mirando_la_hora) */
+    bool cs_ya; /* v0.20.49: el código x86 ya hizo la primera parte de la sección crítica */
     uint32_t horas, hora_base, hora_antes, hora_cuadro;
     uint64_t carga_ns;           /* lo que se le sumó en total */
     unsigned cedidos;            /* cuántas veces */

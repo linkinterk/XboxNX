@@ -15,6 +15,55 @@
 #define K_DATA_BIG  0xA000u  /* datos más grandes que una casilla */
 _Static_assert(K_DATA_BIG + 0x1000u <= K_EXCEPCIONES - K_VA && sizeof(k_excepciones) <= 0x1000u, "las excepciones no caben");
 
+/* v0.20.49: las cuatro que más se llaman, en x86. Cada cambio de los contadores es
+ * una sola instrucción, así que un cambio de hilo en medio no las rompe:
+ *   Enter: inc [LockCount]; si era -1, es suya; si ya era suya, inc [Recursion];
+ *          si no, a esperar (K_ORD_CS_ESPERA)
+ *   Leave: dec [Recursion]; si queda, dec [LockCount]; si no, sin dueño, dec
+ *          [LockCount], y si alguien espera, avisarle (K_ORD_CS_DESPIERTA) */
+#define B4(v) (uint8_t)(v), (uint8_t)((v) >> 8), (uint8_t)((v) >> 16), (uint8_t)((v) >> 24)
+#define PCR_HILO (K_KPCR_VA + 0x28u)
+#define PCR_NIVEL (K_KPCR_VA + 0x24u)
+static const uint8_t k_candados[] = {
+    /* 00: RtlEnterCriticalSection */
+    0x8B, 0x4C, 0x24, 0x04,                   /* mov ecx, [esp+4] */
+    0x8B, 0x15, B4(PCR_HILO),                 /* mov edx, [hilo actual] */
+    0xFF, 0x41, 0x10,                         /* inc dword [ecx+10h] */
+    0x75, 0x0D,                               /* jnz tomada */
+    0x89, 0x51, 0x18,                         /* mov [ecx+18h], edx */
+    0xC7, 0x41, 0x14, 1, 0, 0, 0,             /* mov dword [ecx+14h], 1 */
+    0xC2, 0x04, 0x00,                         /* ret 4 */
+    0x39, 0x51, 0x18,                         /* tomada: cmp [ecx+18h], edx */
+    0x75, 0x06,                               /* jne esperar */
+    0xFF, 0x41, 0x14,                         /* inc dword [ecx+14h] */
+    0xC2, 0x04, 0x00,                         /* ret 4 */
+    0xCD, K_CALL_VECTOR, (uint8_t)K_ORD_CS_ESPERA, K_ORD_CS_ESPERA >> 8, 0xF4,
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+    /* 40: RtlLeaveCriticalSection */
+    0x8B, 0x4C, 0x24, 0x04,                   /* mov ecx, [esp+4] */
+    0xFF, 0x49, 0x14,                         /* dec dword [ecx+14h] */
+    0x75, 0x0F,                               /* jnz queda */
+    0xC7, 0x41, 0x18, 0, 0, 0, 0,             /* mov dword [ecx+18h], 0 */
+    0xFF, 0x49, 0x10,                         /* dec dword [ecx+10h] */
+    0x7D, 0x09,                               /* jge avisar */
+    0xC2, 0x04, 0x00,                         /* ret 4 */
+    0xFF, 0x49, 0x10,                         /* queda: dec dword [ecx+10h] */
+    0xC2, 0x04, 0x00,                         /* ret 4 */
+    0xCD, K_CALL_VECTOR, (uint8_t)K_ORD_CS_DESPIERTA, K_ORD_CS_DESPIERTA >> 8, 0xF4,
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+    /* 80: KfRaiseIrql (cl: el nuevo) -> al: el de antes */
+    0x0F, 0xB6, 0x05, B4(PCR_NIVEL),          /* movzx eax, byte [nivel] */
+    0x88, 0x0D, B4(PCR_NIVEL),                /* mov [nivel], cl */
+    0xC3,
+    0xCC, 0xCC,
+    /* 90: KeRaiseIrqlToDpcLevel */
+    0x0F, 0xB6, 0x05, B4(PCR_NIVEL),          /* movzx eax, byte [nivel] */
+    0xC6, 0x05, B4(PCR_NIVEL), 2,             /* mov byte [nivel], 2 */
+    0xC3,
+};
+static const struct { uint16_t ord, en; } k_cand[] = {{277, 0x00}, {294, 0x40}, {160, 0x80}, {129, 0x90}};
+_Static_assert(sizeof(k_candados) == 0x90 + 15 && K_EXCEPCIONES + 0x1000u <= K_CANDADOS && K_CANDADOS + 0x1000u <= K_KPCR_VA, "los candados no caben o se corrieron");
+
 static const KExport k_exports[] = {
 #define KX(o, n, kind, conv, bytes) {o, n, kind, conv, bytes},
 #include "kexports.h"
@@ -141,6 +190,7 @@ bool kernel_init(Kernel *k, Vm *vm)
     km[K_STUBS + 35] = (uint8_t)(K_ORD_APC_RETURN >> 8);
 
     memcpy(km + (K_EXCEPCIONES - K_VA), k_excepciones, sizeof(k_excepciones)); /* v0.20.37 */
+    memcpy(km + (K_CANDADOS - K_VA), k_candados, sizeof(k_candados)); /* v0.20.49 */
     for (size_t i = 0; i < sizeof(k_exports) / sizeof(k_exports[0]); i++) {
         const KExport *e = &k_exports[i];
         if (e->ordinal >= K_ORDINAL_MAX) {
@@ -160,6 +210,11 @@ bool kernel_init(Kernel *k, Vm *vm)
             t[3] = (uint8_t)(e->ordinal >> 8);
             t[4] = 0xF4; /* nunca llega: el kernel vuelve al que llamó */
             k->tramp_va[e->ordinal] = K_VA + off;
+            for (size_t j = 0; j < sizeof(k_cand) / sizeof(k_cand[0]); j++) { /* v0.20.49 */
+                if (k_cand[j].ord == e->ordinal) {
+                    k->tramp_va[e->ordinal] = K_CANDADOS + k_cand[j].en;
+                }
+            }
         }
     }
 

@@ -1584,6 +1584,18 @@ static void draw_menu(const UiState *s)
                          : "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: cerrar   ·   también se toca");
 }
 
+/* v0.20.49: el juego ya corre pero todavía no pone su pantalla (lee el disco,
+ * arma lo suyo): su icono, su nombre y "Cargando" */
+static void carga_letrero(const UiState *s)
+{
+    const UiCard *c = &s->cards[s->sel];
+    const char *title = c->title[0] ? c->title : c->file;
+    thumb(&c->icon, title, UI_W / 2 - 80, 210, 160, 20);
+    gfx_text_center(0, UI_W, 396, 30, C_ON, title);
+    gfx_text_center(0, UI_W, 442, 22, C_GREEN, "Cargando…");
+    gfx_text_center(0, UI_W, UI_H - 48, 17, C_ON_VAR, "− y + juntos: menú");
+}
+
 static void draw_xbox_screen(const UiState *s)
 {
     diag_begin();
@@ -1824,10 +1836,11 @@ static void draw_xbox_screen(const UiState *s)
             g_ovl_draw = true;
         }
     } else {
+        /* v0.20.49: todavía carga; antes salían datos técnicos y parecía un error */
         gfx_clear(HEX(0x000000));
         snprintf(b, sizeof(b), "Pantalla del Xbox: el juego todavía no eligió un modo de video");
-        gfx_text_center(0, UI_W, 330, 22, C_ON_VAR, "Todavía no hay imagen");
-        ovl = true;
+        diag_add(b);
+        carga_letrero(s);
     }
     if (ovl) {
         gfx_text_fit(20, 6, 18, UI_W - 20 - 540, C_ON_VAR, b); /* v0.20.32: a la derecha va el control */

@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.48"
+#define APP_VER   "0.20.49"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -154,6 +154,11 @@ static void load_into_memory(void);
 /* v0.20.33: de serie 1 ns, con lo que Halo 2 da más cuadros desde que el JIT
  * es rápido y nunca va más rápido que un Xbox (era 8, de cuando iba a 6 FPS) */
 static unsigned g_nspi = 1;
+/* v0.20.49: el reloj del juego, el traductor y el núcleo de los gráficos solo están
+ * en el menú si existe avanzado.txt, y si no, siempre van como deben: con el reloj
+ * en 8 o los gráficos en el núcleo del juego, cualquiera se arrastra a 8 FPS y los
+ * controles responden tarde (le pasó a Conker por un toque de la palanca). */
+static bool g_avanzado;
 
 /* Los ajustes que se recuerdan entre arranques (sdmc:/switch/XboxNX/ajustes.txt). */
 #define AJUSTES "sdmc:/switch/XboxNX/ajustes.txt"
@@ -260,6 +265,10 @@ static unsigned idioma_switch(void)
 
 static void ajustes_leer(void)
 {
+    {
+        struct stat st;
+        g_avanzado = stat("sdmc:/switch/XboxNX/avanzado.txt", &st) == 0;
+    }
     FILE *f = fopen(AJUSTES, "r");
     if (!f) {
         g_lang = idioma_switch();
@@ -276,11 +285,11 @@ static void ajustes_leer(void)
         if (sscanf(line, "ajustes=%u", &v) == 1 && v >= 2) {
             v2 = true;
         } else if (sscanf(line, "reloj=%u", &v) == 1 && (v == 1 || v == 2 || v == 4 || v == 8)) {
-            g_nspi = v;
+            g_nspi = g_avanzado ? v : 1;
         } else if (v2 && sscanf(line, "cuadros=%u", &v) == 1 && v >= 1 && v <= 6) {
             hw_set_frameskip(v);
         } else if (v2 && sscanf(line, "nucleo_push=%u", &v) == 1) {
-            g_pfifo_want = v != 0;
+            g_pfifo_want = v != 0 || !g_avanzado;
             hw_pfifo_set(g_pfifo_want);
         } else if (sscanf(line, "idioma=%u", &v) == 1 && v >= 1 && v <= 9) {
             g_lang = v;
@@ -1419,13 +1428,15 @@ static void menu_build(int act)
             TOGGLE(g_wide);
             MENU_VAL(r, "%s", g_wide ? "16:9" : "4:3");
         }
-        r = menu_add("Velocidad del reloj", true, false);
-        if (HIT) {
-            g_nspi = d > 0 ? (g_nspi >= 8 ? 1 : g_nspi * 2) : (g_nspi <= 1 ? 8 : g_nspi / 2);
-            g_kernel.ns_per_instr = g_nspi;
-            save = true;
+        if (g_avanzado) {
+            r = menu_add("Velocidad del reloj", true, false);
+            if (HIT) {
+                g_nspi = d > 0 ? (g_nspi >= 8 ? 8 : g_nspi * 2) : (g_nspi <= 1 ? 1 : g_nspi / 2);
+                g_kernel.ns_per_instr = g_nspi;
+                save = true;
+            }
+            MENU_VAL(r, "%u ns por instrucción", g_nspi);
         }
-        MENU_VAL(r, "%u ns por instrucción", g_nspi);
         if (!vivo) {
             r = menu_add("Actualizar XboxNX", true, true);
             MENU_VAL(r, act_nueva() ? "hay una nueva: %s" : "tienes la %s", act_nueva() ? act_nueva() : APP_VER);
@@ -1472,15 +1483,17 @@ static void menu_build(int act)
             unsigned v = limite_de(g_game.xbe.title_id);
             MENU_VAL(r, "%s", v == 1 ? "No" : v ? "30 (si va en cámara lenta, quítalo)" : limite_auto() ? "Según el juego (30)" : "Según el juego (no)");
         }
-        r = menu_add("Traductor (JIT)", true, false);
-        if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
-        MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
-        r = menu_add("Gráficos en su propio núcleo", true, false); /* v0.20.29: antes ZL + ZR en el registro */
-        if (HIT) {
-            hw_pfifo_set(!hw_pfifo_wanted());
-            save = true;
+        if (g_avanzado) {
+            r = menu_add("Traductor (JIT)", true, false);
+            if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
+            MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
+            r = menu_add("Gráficos en su propio núcleo", true, false); /* v0.20.29: antes ZL + ZR en el registro */
+            if (HIT) {
+                hw_pfifo_set(!hw_pfifo_wanted());
+                save = true;
+            }
+            MENU_VAL(r, "%s", hw_pfifo_wanted() ? "Sí" : "No (más lento)");
         }
-        MENU_VAL(r, "%s", hw_pfifo_wanted() ? "Sí" : "No (más lento)");
         menu_add("Ver el registro del emulador", true, true);
         if (HIT && act == 2) {
             menu_close();
@@ -1667,9 +1680,18 @@ static void menu_tab(int t)
     menu_build(0);
 }
 
-static void menu_input(u64 k, int tx, int ty)
+static void menu_input(u64 k, u64 held, int tx, int ty)
 {
     int t = -1, r = -1;
+    /* v0.20.49: la palanca hacia abajo y un poco de lado bajaba una fila y además le
+     * cambiaba el valor: manda la dirección que llegó primero, y si son las dos, subir o bajar */
+    const u64 vert = HidNpadButton_AnyUp | HidNpadButton_AnyDown, lado = HidNpadButton_AnyLeft | HidNpadButton_AnyRight;
+    if ((k & vert) && (held & lado & ~k)) {
+        k &= ~vert;
+    }
+    if (held & vert) {
+        k &= ~lado;
+    }
     if (tx >= 0) {
         if (!ui_menu_at(&g_ui, tx, ty, &t, &r)) {
             menu_close();
@@ -2003,7 +2025,7 @@ int main(int argc, char **argv)
 
         if (g_ui.menu && g_ui.screen != UI_RUN) { /* v0.20.22: configuración, sin un juego */
             if (k || tx >= 0) {
-                menu_input(k, tx, ty);
+                menu_input(k, padGetButtons(&pad), tx, ty);
                 dirty = true;
             } else if (dirty) {
                 menu_build(0); /* la búsqueda de versiones o el envío avanzaron */
@@ -2119,7 +2141,7 @@ int main(int argc, char **argv)
                 NcPadState none = {0};
                 nc_pad_set(0, &none);
                 if (k || tx >= 0) {
-                    menu_input(k, tx, ty);
+                    menu_input(k, padGetButtons(&pad), tx, ty);
                     dirty = true;
                 }
                 if (g_ui.menu) {

@@ -2,6 +2,18 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.49
+
+- **Need for Speed: Underground, los carros con su brillo.** El juego dibuja lo que hay alrededor del carro en las 6 caras de un cubo y con eso hace los reflejos de la pintura. XboxNX leía ese cubo de la memoria, donde no había nada, y los carros salían planos. Ahora usa el que dibujó la gráfica. Vale para cualquier juego con reflejos hechos al momento.
+- **Max Payne, más rápido.** Dibuja casi todo sin programa de vértices propio, con la "función fija" del Xbox, y XboxNX la calculaba en el procesador, vértice por vértice: el juego esperaba eso 6 de cada 30 segundos. Ahora la calcula la gráfica. Vale para todos los juegos que la usan.
+- **Max Payne, los logos y las cargas.** Los logos iban a una quinta parte de su velocidad, porque el juego cuenta el tiempo mirando el reloj sin parar. Y al cargar pregunta por miles de archivos que no están en el disco, y cada pregunta volvía a leer la tarjeta SD: ahora la lista de archivos se lee una vez.
+- **Prince of Persia: The Two Thrones, las cargas y el menú.** Pide y suelta permisos del sistema casi 900 000 veces por segundo, y eso era lo que más tiempo se llevaba. Esas cuatro funciones ahora son código del propio Xbox, como en la consola, y cuestan casi nada. Vale para todos los juegos.
+- **Al abrir un juego sale su icono y "Cargando"**, en lugar de "Todavía no hay imagen" con datos técnicos, que parecía un error.
+- **El menú ya no cambia un ajuste sin querer.** Al bajar con la palanca un poco de lado, el valor de la fila cambiaba solo: así quedaban el reloj del juego en 8 y los gráficos sin su núcleo, y todo iba lento. Además esos ajustes, que solo sirven para hacer pruebas, ya no salen en el menú, y siempre van en el valor bueno.
+- **Los juegos con videos ya no vacían toda la memoria de texturas** cuando se llena: solo se van las que llevan más tiempo sin usarse. Eran tirones de más de una décima de segundo.
+- L3 + R3 manda también lo que hace falta para volver a dibujar ese cuadro, si el envío de registros está puesto. Con Insignia encendido, no.
+- `resumen.txt` dice en cada tirón cuánto se esperó a la tarjeta SD, cuánto fue el límite de FPS y cuánto pasó fuera del juego.
+
 ## 0.20.48
 
 - **Black y Burnout Revenge, más rápidos.** En cada cuadro estos juegos le dejan una orden al procesador de efectos del sonido y esperan a que la lea. XboxNX tardaba unos 20 turnos del sonido en leerla, y el juego perdía ahí 26 ms de cada cuadro: Black iba a 25 FPS con la mitad del procesador sin usar. Ahora la lee en uno o dos. Vale para cualquier juego que cambie los efectos del sonido mientras se juega.

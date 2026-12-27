@@ -1860,7 +1860,12 @@ static uint64_t RtlEnterCriticalSection(KCall *c)
     Kernel *k = c->k;
     uint32_t cs = c->a[0], m = me(k);
     int32_t lock = (int32_t)rd(k, cs + CS_LOCK) + 1;
-    wr(k, cs + CS_LOCK, (uint32_t)lock);
+    if (k->cs_ya) { /* v0.20.49: ya contada */
+        k->cs_ya = false;
+        lock = 1;
+    } else {
+        wr(k, cs + CS_LOCK, (uint32_t)lock);
+    }
     if (lock == 0) {
         wr(k, cs + CS_OWNER, m);
         wr(k, cs + CS_REC, 1);
@@ -1884,6 +1889,12 @@ static uint64_t RtlLeaveCriticalSection(KCall *c)
 {
     Kernel *k = c->k;
     uint32_t cs = c->a[0];
+    if (k->cs_ya) { /* v0.20.49: ya soltada; falta avisar */
+        k->cs_ya = false;
+        wr(k, cs + DH_SIGNAL, 1);
+        kps_signaled(c);
+        return 0;
+    }
     uint32_t rec = rd(k, cs + CS_REC) - 1;
     wr(k, cs + CS_REC, rec);
     int32_t lock = (int32_t)rd(k, cs + CS_LOCK) - 1;
