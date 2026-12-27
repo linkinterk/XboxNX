@@ -937,12 +937,15 @@ static struct {
     time_t at;
     Foto d;
     char que[200]; /* v0.20.25: los de más de 250 ms, qué hacía el juego */
+    struct { uint16_t ord, veces; uint32_t us; } sis[3]; /* v0.20.43: y las llamadas al sistema que más tardaron */
 } g_tir[24];
 static volatile unsigned g_tir_n, g_tir_mas;
 
 static void tiron_flip(void)
 {
     static Foto p;
+    static uint64_t kns[K_ORDINAL_MAX]; /* v0.20.43 */
+    static uint32_t kn[K_ORDINAL_MAX];
     const Runner *r = g_tir_run;
     const GpuStats *gs = gpu_stats();
     if (!r || !r->k) {
@@ -961,6 +964,21 @@ static void tiron_flip(void)
             g_tir[n].d = (Foto){f.t - p.t, f.game - p.game, f.kf - p.kf, f.sd - p.sd, f.dec - p.dec, f.pb - p.pb, f.gpu - p.gpu, f.qw - p.qw,
                                 f.ups - p.ups, f.pbw - p.pbw, f.carga - p.carga, f.cpuv - p.cpuv, f.splits - p.splits, f.draws - p.draws, f.dpc - p.dpc};
             g_tir[n].que[0] = 0;
+            memset(g_tir[n].sis, 0, sizeof g_tir[n].sis);
+            for (unsigned o = 0; o < K_ORDINAL_MAX; o++) {
+                uint64_t us = (r->kns[o] - kns[o]) / 1000u;
+                if (us >= 5000u && us < 60000000u) {
+                    unsigned j = 0;
+                    for (unsigned l = 1; l < 3; l++) {
+                        j = g_tir[n].sis[l].us < g_tir[n].sis[j].us ? l : j;
+                    }
+                    if (us > g_tir[n].sis[j].us) {
+                        uint32_t v = (uint32_t)(r->counts[o] - kn[o]);
+                        g_tir[n].sis[j].ord = (uint16_t)o, g_tir[n].sis[j].us = (uint32_t)us;
+                        g_tir[n].sis[j].veces = (uint16_t)(v < 65535u ? v : 65535u);
+                    }
+                }
+            }
             if (f.t - p.t > 250000000u) {
                 sampler_reciente((unsigned)((f.t - p.t) / 1000000u), g_tir[n].que, sizeof g_tir[n].que);
             }
@@ -970,6 +988,10 @@ static void tiron_flip(void)
         }
     }
     p = f;
+    memcpy(kns, r->kns, sizeof(kns));
+    for (unsigned o = 0; o < K_ORDINAL_MAX; o++) {
+        kn[o] = (uint32_t)r->counts[o];
+    }
 }
 
 static void tirones(FILE *f, double tps)
@@ -991,6 +1013,15 @@ static void tirones(FILE *f, double tps)
                 (unsigned long long)d->kf, d->ups / 1048576.0, d->cpuv, d->splits, d->dpc, d->carga / 1e6);
         if (g_tir[i].que[0]) {
             fprintf(f, "      %s\n", g_tir[i].que);
+        }
+        for (unsigned j = 0, ya = 0; j < 3; j++) {
+            const KExport *e = g_tir[i].sis[j].us ? kernel_export(g_tir[i].sis[j].ord) : NULL;
+            if (e) {
+                fprintf(f, "%s %s %.0f ms (%u)", ya++ ? " ·" : "      sistema:", e->name, g_tir[i].sis[j].us / 1e3, g_tir[i].sis[j].veces);
+            }
+            if (j == 2 && ya) {
+                fputc('\n', f);
+            }
         }
     }
     g_tir_n = g_tir_mas = 0;
@@ -1124,6 +1155,13 @@ static void resumen_tick(const UiState *s, double fps, double spd)
         if (strcmp(parche, parches_nota())) {
             snprintf(parche, sizeof(parche), "%s", parches_nota());
             fprintf(f, "%s\n", parche[0] ? parche : "(sin cambios en el código del juego)");
+        }
+        static unsigned clave = ~0u; /* v0.20.43 */
+        bool color = s->run && s->run->k && s->run->k->video_color;
+        unsigned ahora = hw_flip_min() * 2 + color;
+        if (ahora != clave) {
+            clave = ahora;
+            fprintf(f, "Límite de FPS: %s · color de los videos: %s\n", hw_flip_min() >= 2 ? "30" : "no", color ? "de XboxNX" : "del juego");
         }
         struct tm *tm = localtime(&now);
         char ts[16] = "?";

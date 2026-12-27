@@ -1498,6 +1498,9 @@ static uint64_t XeLoadSection(KCall *c)
         }
         done += chunk;
     }
+    if (k->seccion_lista) {
+        k->seccion_lista(k, va, vsize); /* v0.20.43 */
+    }
     return ST_SUCCESS;
 }
 

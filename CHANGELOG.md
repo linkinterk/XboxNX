@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.43
+
+- **El Límite de FPS ahora es de cada juego.** Era uno solo para todos: puesto a 30 para uno, los demás también iban a 30, y Mortal Kombat: Shaolin Monks, que cuenta con 60, corría a la mitad de su velocidad. Se cambia con el juego abierto, en el menú, pestaña General, y solo vale para ese juego. Lo que estaba puesto antes ya no se usa: todos empiezan en "Según el juego".
+- **Unreal Championship 2, la carga de la partida.** La pantalla de carga es un video, y compite por el procesador con la carga. Pasar cada cuadro a colores de pantalla era casi la mitad de lo que cuesta el video; ahora lo hace XboxNX directo, con el mismo resultado punto por punto. Y mientras se ve un video, el reloj del juego ya no se atrasa: iba al 40 %, con el video en cámara lenta y el sonido a pedazos. Vale para cualquier juego que use la misma versión de los videos del Xbox.
+- **Saber cuánto espacio queda en el disco del Xbox ya no recorre toda la tarjeta SD.** Varios juegos lo preguntan antes de guardar, y con muchos guardados podía tardar cientos de milésimas cada vez. Ahora se cuenta una vez y después se lleva la cuenta.
+- En `resumen.txt`, cada tirón dice qué funciones del sistema tardaron más, y qué límite de FPS está puesto.
+
 ## 0.20.42
 
 - **Conker: el video del inicio que no se dejaba saltar** (parecía que el mando no funcionaba). Mientras corre ese video, el juego copia unos 130 MB a su espacio en el disco duro, y hasta que termina no hace caso a los botones; copiaba un pedazo de 128 KB por cuadro. En un Xbox pasa la primera vez que se abre, y otra vez si después se jugaron varios juegos más, porque comparten ese espacio. Ahora copia varios pedazos por cuadro, así que se puede saltar mucho antes. La ISO no se toca; con `sin_parches.txt` se apaga.

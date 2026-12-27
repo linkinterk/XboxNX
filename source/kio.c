@@ -517,13 +517,20 @@ static void mkdirs(const char *path)
     mkdir(tmp, 0775);
 }
 
+static bool g_part_hecha[6];
+
 /* Ruta en la SD de algo dentro de una partición, buscando cada nombre sin
  * distinguir mayúsculas. 1 si existe, 0 si solo falta el último, -1 si
  * falta una carpeta. */
 static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap)
 {
     size_t len = (size_t)snprintf(out, cap, "%s/Partition%d", k->hdd_root, part);
-    mkdirs(out);
+    if (part < 0 || part > 5 || !g_part_hecha[part]) { /* v0.20.43: una vez; eran cinco idas a la SD por cada archivo abierto */
+        mkdirs(out);
+        if (part >= 0 && part <= 5) {
+            g_part_hecha[part] = true;
+        }
+    }
     char tmp[300];
     snprintf(tmp, sizeof(tmp), "%s", rel);
     char *save = NULL;
@@ -780,9 +787,50 @@ static KFile *host_opened(const char *host)
     return NULL;
 }
 
+/* v0.20.43: lo ocupado de cada partición. Preguntar cuánto queda libre (lo
+ * hacen antes de guardar) recorría la partición entera, un stat por archivo: con
+ * los guardados de varios juegos, cientos de ms en la SD cada vez. Ahora se
+ * recorre una vez, y después se suma y se resta lo que va cambiando. */
+static struct {
+    bool ok;
+    uint64_t usado;
+} g_ocupa[6];
+
+static uint64_t en_clusters(int part, uint64_t n)
+{
+    uint64_t cl = (uint64_t)(g_cluster_sectors[part] ? g_cluster_sectors[part] : 32) * 512u;
+    return (n + cl - 1) / cl * cl;
+}
+
+static void ocupa_cambio(int part, uint64_t antes, uint64_t ahora)
+{
+    if (part >= 1 && part <= 5 && g_ocupa[part].ok) {
+        uint64_t mas = g_ocupa[part].usado + en_clusters(part, ahora), menos = en_clusters(part, antes);
+        g_ocupa[part].usado = mas > menos ? mas - menos : 0;
+    }
+}
+
+static void ocupa_olvidar(int part)
+{
+    if (part >= 1 && part <= 5) {
+        g_ocupa[part].ok = false;
+    }
+}
+
 /* El tamaño, para todos los que comparten el FILE (grow: solo si crece). */
 static void size_set(const FILE *fp, uint64_t size, bool grow)
 {
+    for (int i = 0; i < MAX_FILES; i++) { /* lo ocupado, una vez por archivo */
+        const KFile *f = &g_files[i];
+        if (f->used && f->fp == fp && (!grow || !f->size_ok || size > f->size)) {
+            if (f->size_ok) {
+                ocupa_cambio(f->partition, f->size, size);
+            } else {
+                ocupa_olvidar(f->partition);
+            }
+            break;
+        }
+    }
     for (int i = 0; i < MAX_FILES; i++) {
         KFile *f = &g_files[i];
         if (f->used && f->fp == fp && (!grow || (f->size_ok && size > f->size))) {
@@ -811,7 +859,7 @@ static void fp_release(KFile *f)
 /* v0.20.9: la Switch no renombra un archivo abierto (ni la carpeta que lo
  * tiene), y el Xbox renombra justo el que tiene abierto: cerrarlos, renombrar
  * y abrirlos otra vez con el nombre que tengan. */
-static uint32_t rename_open(KFile *f, const char *host, const char *path, bool exists)
+static uint32_t rename_open(KFile *f, int dev, const char *host, const char *path, bool exists)
 {
     char from[320], fpath[300];
     snprintf(from, sizeof(from), "%s", f->host);
@@ -826,11 +874,12 @@ static uint32_t rename_open(KFile *f, const char *host, const char *path, bool e
     rc_drop_path(from);
     rc_drop_path(host);
     size_t n = strlen(from), pn = strlen(fpath);
-    bool shut[MAX_FILES] = {false};
+    bool shut[MAX_FILES] = {false}, sabido[MAX_FILES] = {false};
     for (int i = 0; i < MAX_FILES; i++) {
         KFile *g = &g_files[i];
         if (g->used && g->fp && !strncasecmp(g->host, from, n) && (!g->host[n] || g->host[n] == '/')) {
             shut[i] = true;
+            sabido[i] = g->size_ok;
             rc_drop_path(g->host);
         }
     }
@@ -840,7 +889,17 @@ static uint32_t rename_open(KFile *f, const char *host, const char *path, bool e
         }
     }
     if (exists && strcasecmp(from, host)) {
+        struct stat st;
+        if (stat(host, &st) == 0 && !S_ISDIR(st.st_mode) && dev == f->partition) {
+            ocupa_cambio(dev, (uint64_t)st.st_size, 0);
+        } else {
+            ocupa_olvidar(dev);
+        }
         remove(host);
+    }
+    if (dev != f->partition) { /* a otra partición */
+        ocupa_olvidar(dev);
+        ocupa_olvidar(f->partition);
     }
     bool ok = rename(from, host) == 0;
     for (int i = 0; i < MAX_FILES; i++) {
@@ -857,6 +916,10 @@ static uint32_t rename_open(KFile *f, const char *host, const char *path, bool e
         if (shut[i]) {
             KFile *o = host_opened(g->host);
             g->fp = o ? o->fp : fopen(g->host, "r+b");
+            g->size_ok = sabido[i] && g->fp;
+            if (ok && !strncasecmp(g->host, host, strlen(host))) {
+                g->partition = dev;
+            }
         }
     }
     return ok ? ST_SUCCESS : ST_ACCESS_DENIED;
@@ -864,6 +927,8 @@ static uint32_t rename_open(KFile *f, const char *host, const char *path, bool e
 
 static void file_drop(Kernel *k, KFile *f)
 {
+    const bool sabido = f->size_ok;
+    const uint64_t tam = f->size;
     if (f->fp) {
         aio_drain();
         fp_release(f);
@@ -880,6 +945,11 @@ static void file_drop(Kernel *k, KFile *f)
             if (f->is_dir) {
                 rmdir(f->host);
             } else {
+                if (sabido) {
+                    ocupa_cambio(f->partition, tam, 0);
+                } else {
+                    ocupa_olvidar(f->partition);
+                }
                 remove(f->host);
             }
         }
@@ -1090,7 +1160,9 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
             return ST_OBJECT_PATH_NOT_FOUND;
         }
         struct stat st;
-        bool is_dir = exists && stat(host, &st) == 0 && S_ISDIR(st.st_mode);
+        const bool hay_st = exists && stat(host, &st) == 0;
+        bool is_dir = hay_st && S_ISDIR(st.st_mode);
+        const KFile *otro = host_opened(host);
         if (!*rel) {
             is_dir = true;
         }
@@ -1150,6 +1222,13 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
                 }
             } else {
                 fp = fopen(host, mode);
+                if (fp && exists && mode[0] == 'w') {
+                    if (hay_st) {
+                        ocupa_cambio(dev, (uint64_t)st.st_size, 0);
+                    } else {
+                        ocupa_olvidar(dev);
+                    }
+                }
             }
             if (!fp) {
                 return ST_ACCESS_DENIED;
@@ -1169,6 +1248,14 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
         f->fp = fp;
         f->is_dir = is_dir;
         snprintf(f->host, sizeof(f->host), "%s", host);
+        if (fp && !is_dir) { /* v0.20.43: el tamaño, desde que se abre */
+            if (otro) {
+                f->size = otro->size, f->size_ok = otro->size_ok;
+            } else {
+                f->size = *info == 1 && hay_st ? (uint64_t)st.st_size : 0;
+                f->size_ok = *info != 1 || hay_st;
+            }
+        }
     }
     snprintf(f->path, sizeof(f->path), "%s", path);
     f->async = !(options & FILE_SYNCHRONOUS_IO);
@@ -2192,6 +2279,7 @@ static uint64_t NtWriteFile(KCall *c)
         if (off == 0 && len >= 12 && !memcmp(g_buf, "FATX", 4)) {
             g_cluster_sectors[raw] = get32(g_buf + 8);
             remove_tree(f->host, false);
+            ocupa_olvidar(raw);
         }
         io_moved(f, named, off + len);
         return io_finish(c, f, ST_SUCCESS, len, true);
@@ -2414,7 +2502,7 @@ static uint64_t NtSetInformationFile(KCall *c)
         } else if (exists && !in[0]) {
             st = ST_OBJECT_NAME_COLLISION;
         } else {
-            st = rename_open(f, host, path, exists);
+            st = rename_open(f, dev, host, path, exists);
         }
         break;
     }
@@ -2462,6 +2550,32 @@ static uint64_t dir_used(const char *dir, uint64_t cluster, unsigned depth)
     return used;
 }
 
+/* Recorrer la partición. En la Switch, stat() de un archivo abierto para escribir
+ * falla: esos se suman aparte, con el tamaño que ya se sabe. */
+static uint64_t ocupa_recorrer(const Kernel *k, int part, uint64_t cluster)
+{
+    char dir[260];
+    struct stat st;
+    snprintf(dir, sizeof(dir), "%s/Partition%d", k->hdd_root, part);
+    uint64_t used = dir_used(dir, cluster, 0);
+    for (int i = 0; i < MAX_FILES; i++) {
+        const KFile *f = &g_files[i];
+        if (f->used && f->kind == F_HOST && f->fp && f->partition == part && !f->is_dir &&
+            host_opened(f->host) == f && stat(f->host, &st) != 0) {
+            used += (file_size(f) + cluster - 1) / cluster * cluster;
+        }
+    }
+    return used;
+}
+
+/* Pruebas: lo que se lleva contado de una partición menos lo que hay de verdad (0: bien, o nadie preguntó todavía). */
+int64_t kio_ocupa_error(Kernel *k, int part)
+{
+    aio_drain();
+    uint64_t real = ocupa_recorrer(k, part, (uint64_t)cluster_sectors(k, part) * 512u);
+    return g_ocupa[part].ok ? (int64_t)(g_ocupa[part].usado - real) : 0;
+}
+
 static uint32_t volume_info(Kernel *k, const KFile *f, uint32_t cls, uint32_t buf, uint32_t cap, uint32_t *len_out)
 {
     bool disc = f->partition < 0;
@@ -2488,9 +2602,11 @@ static uint32_t volume_info(Kernel *k, const KFile *f, uint32_t cls, uint32_t bu
             spu = cluster_sectors(k, part);
             bps = 512;
             uint64_t cluster = (uint64_t)spu * 512u, size = k_parts[part][1];
-            char dir[260];
-            snprintf(dir, sizeof(dir), "%s/Partition%d", k->hdd_root, part);
-            uint64_t used = dir_used(dir, cluster, 0);
+            if (!g_ocupa[part].ok) {
+                g_ocupa[part].usado = ocupa_recorrer(k, part, cluster);
+                g_ocupa[part].ok = true;
+            }
+            uint64_t used = g_ocupa[part].usado;
             total = size / cluster;
             avail = (used < size ? size - used : 0) / cluster;
         }
@@ -2725,6 +2841,9 @@ static uint64_t NtDeleteFile(KCall *c)
             g_files[i].del = true; /* se va con el último handle */
             return ST_SUCCESS;
         }
+    }
+    if (!dir) { /* no está abierto: su tamaño es el de stat */
+        ocupa_cambio(dev, (uint64_t)st.st_size, 0);
     }
     return (dir ? rmdir(host) : remove(host)) == 0 ? ST_SUCCESS : ST_ACCESS_DENIED;
 }
@@ -3170,6 +3289,8 @@ void kio_set_media(Kernel *k, const XDisc *disc, const char *hdd_root)
     rc_clear(); /* otro disco u otro disco duro */
     k->disc = disc;
     snprintf(k->hdd_root, sizeof(k->hdd_root), "%s", hdd_root);
+    memset(g_part_hecha, 0, sizeof(g_part_hecha));
+    memset(g_ocupa, 0, sizeof(g_ocupa));
     mkdirs(k->hdd_root);
 }
 

@@ -13,6 +13,7 @@
 
 #include "apu/apu.h"
 #include "halo2_vigia.inc"
+#include "xmv_color.inc" /* v0.20.43 */
 
 static bool kernel_fast(Cpu *c, unsigned ord);
 
@@ -49,6 +50,13 @@ static KCallRec *log_new(Runner *r)
     KCallRec *rec = n < RUN_LOG_HEAD ? &r->head[n] : &r->tail[(n - RUN_LOG_HEAD) % RUN_LOG_TAIL];
     memset(rec, 0, sizeof(*rec));
     return rec;
+}
+
+/* v0.20.43: código del juego recién cargado, al arrancar o después (XeLoadSection):
+ * la función de los videos puede estar en una sección que se carga más tarde. */
+static void seccion_lista(Kernel *k, uint32_t va, uint32_t n)
+{
+    k->video_color |= xmv_color_poner(k->vm, va, n) != 0;
 }
 
 bool runner_boot(Runner *r, Vm *vm, Kernel *k, const LoadReport *load)
@@ -92,6 +100,8 @@ bool runner_boot(Runner *r, Vm *vm, Kernel *k, const LoadReport *load)
     r->cpu.clock_ns = &k->now_ns;
     r->cpu.kfast = kernel_fast;
     vigia_install(vm); /* v0.22.3: solo Halo 2 */
+    k->seccion_lista = seccion_lista;
+    seccion_lista(k, load->base, load->span);
     k->cur = ti;
     t->state = KT_RUNNING;
     kps_load(k, &r->cpu);
@@ -237,6 +247,19 @@ static bool kernel_fast(Cpu *c, unsigned ord)
     }
     Runner *r = (Runner *)(void *)((char *)c - offsetof(Runner, cpu));
     Kernel *k = r->k;
+    if (ord == XMV_COLOR_ORD) { /* v0.20.43: el color de los videos de la XDK */
+        uint32_t a[7], esp = c->r[R_ESP];
+        for (uint32_t i = 0; i < 7; i++) {
+            a[i] = vm_rd32(c->vm, esp + 4 + 4 * i);
+        }
+        xmv_color_bloque(c->vm, a);
+        if (k) {
+            k->video_visto = true; /* que se vea a su velocidad (kps_carga_reloj) */
+        }
+        c->eip = vm_rd32(c->vm, esp);
+        c->r[R_ESP] = esp + 4 + XMV_COLOR_POP;
+        return true;
+    }
     if (!k || ord >= K_ORDINAL_MAX || !k->impl[ord]) {
         return false;
     }

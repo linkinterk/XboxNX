@@ -704,13 +704,31 @@ static bool cargando(const Kernel *k) { return k->carga_prueba || hw_draws_since
  * se sumaba: otro vblank en el momento, a dormir otra vez, y el hilo que cargaba
  * no corría nunca. Conker se quedaba pegado al iniciar. */
 #define CARGA_TOPE_NS 20000000u
+
+/* v0.20.43: y mientras se ve un video (el color de los de la XDK pasa por aquí:
+ * xmv_color.inc) casi sin nada más que dibujar. En Unreal Championship 2 la
+ * pantalla de carga es un video, y con el procesador ocupado cargando, el tiempo
+ * del juego iba al 40 %: el video en cámara lenta y el sonido a pedazos. En las
+ * demás pantallas de carga no: dibujarlas más seguido le quita tiempo a la carga. */
+#define VIDEO_DIBUJOS 8u
+#define VIDEO_NS 250000000u
+static bool viendo_video(Kernel *k, uint64_t t)
+{
+    if (k->video_visto) {
+        k->video_visto = false;
+        k->video_t = t;
+    }
+    int64_t atras;
+    return k->video_t && t - k->video_t < VIDEO_NS && hw_stats()->last.draws <= VIDEO_DIBUJOS && hw_pace_lag(k->now_ns, &atras);
+}
+
 void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
 {
-    if (!cargando(k)) {
+    uint64_t t = ahora();
+    if (!cargando(k) && !viendo_video(k, t)) {
         k->carga_real = 0;
         return;
     }
-    uint64_t t = ahora();
     if (k->carga_real && t > k->carga_real && k->now_ns >= k->carga_juego) {
         uint64_t real = t - k->carga_real, juego = k->now_ns - k->carga_juego;
         if (real > juego) {

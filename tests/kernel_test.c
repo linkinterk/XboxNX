@@ -2,6 +2,7 @@
  * XboxNX — pruebas en PC del kernel: etapa 3a (memoria y objetos) y 3b
  * (hilos, esperas, tiempo, temporizadores y DPC con código x86 de verdad).
  */
+#include <math.h>
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 #include "../source/runner.h"
 #include "../source/prof.h"
 #include "../source/dump.h"
+#include "../source/xmv_color.h"
 #include "diag.c" /* v0.20.12: aquí, para no cambiar las órdenes de compilar */
 #include "parches.c" /* v0.20.42: igual */
 
@@ -724,6 +726,77 @@ static uint32_t create(const char *name, uint32_t access, uint32_t disposition, 
     return *st == ST_SUCCESS ? rd(SCRATCH + 0x3B0) : 0;
 }
 
+/* v0.20.43: lo ocupado de una partición se lleva contado (recorrerla entera en la
+ * SD en cada pregunta eran cientos de ms): que dé siempre lo mismo que recorrerla. */
+static void ocupa_tests(void)
+{
+    static const char *const base = "\\Device\\Harddisk0\\Partition1\\tdata\\ocupa";
+    struct { uint32_t h; int n; } ab[4] = {{0, 0}};
+    unsigned s = 12345, mal = 0, hechas[8] = {0};
+    CHECK(!system("mkdir -p build-test/hdd/Partition1/TDATA && rm -f build-test/hdd/Partition1/TDATA/ocupa*"));
+    CHECK(vm_alloc_at(&vm, 0x02000000u, 0x20000));
+    for (int it = 0; it < 1500; it++) {
+        s = s * 1103515245u + 12345u;
+        unsigned x = s >> 8, op = x % 8, i = (x >> 3) % 4;
+        char nm[120];
+        uint32_t st = 0;
+        snprintf(nm, sizeof(nm), "%s%u.bin", base, (x >> 5) % 5);
+        if (op <= 1) { /* abrir: crear, abrir o crear, empezar de cero */
+            static const uint32_t disp[4] = {0, 1, 3, 5};
+            if (!ab[i].h) {
+                ab[i].h = create(nm, 0xC0110000u, disp[(x >> 9) % 4], 0x60, &st);
+                hechas[0] += ab[i].h != 0;
+            }
+        } else if (op <= 3 && ab[i].h) { /* escribir en cualquier lado */
+            wr(SCRATCH + 0x3C0, (x >> 4) % 60000), wr(SCRATCH + 0x3C4, 0);
+            uint32_t w[8] = {ab[i].h, 0, 0, 0, IOSB, 0x02000000u, (x >> 7) % 70000, SCRATCH + 0x3C0};
+            hechas[1] += calln("NtWriteFile", 8, w) == ST_SUCCESS;
+        } else if (op == 4 && ab[i].h) { /* fin de archivo */
+            wr(SCRATCH + 0x3D0, (x >> 6) % 90000), wr(SCRATCH + 0x3D4, 0);
+            uint32_t e[5] = {ab[i].h, IOSB, SCRATCH + 0x3D0, 8, 20};
+            hechas[2] += calln("NtSetInformationFile", 5, e) == ST_SUCCESS;
+        } else if (op == 5 && ab[i].h) { /* cerrar, a veces borrándolo */
+            if (x & 0x4000) {
+                wr(SCRATCH + 0x3D0, 1);
+                uint32_t d[5] = {ab[i].h, IOSB, SCRATCH + 0x3D0, 1, 13};
+                hechas[3] += calln("NtSetInformationFile", 5, d) == ST_SUCCESS;
+            }
+            call("NtClose", ab[i].h, 0, 0, 0, 0);
+            ab[i].h = 0;
+        } else if (op == 6) { /* borrar por el nombre */
+            uint32_t d[1] = {oa(nm, 0)};
+            hechas[4] += calln("NtDeleteFile", 1, d) == ST_SUCCESS;
+        } else if (op == 7 && ab[i].h) { /* cambiar de nombre, encima de otro */
+            uint32_t in = SCRATCH + 0x1000, str = SCRATCH + 0x1100;
+            size_t l = strlen(nm);
+            vm_write(&vm, str, nm, l + 1);
+            wr(in, 1), wr(in + 4, 0), wr(in + 8, (uint32_t)(l | (l + 1) << 16)), wr(in + 12, str);
+            uint32_t r[5] = {ab[i].h, IOSB, in, 16, 10};
+            hechas[5] += calln("NtSetInformationFile", 5, r) == ST_SUCCESS;
+        }
+        if (it % 3 == 0) { /* preguntar cuánto queda */
+            uint32_t raiz = create("\\Device\\Harddisk0\\Partition1\\", 0x80100000u, 1, 0x21, &st);
+            uint32_t v[5] = {raiz, IOSB, SCRATCH + 0x3E0, 24, 3};
+            CHECK(raiz && calln("NtQueryVolumeInformationFile", 5, v) == ST_SUCCESS);
+            call("NtClose", raiz, 0, 0, 0, 0);
+        }
+        int64_t dif = kio_ocupa_error(&k, 1);
+        if (dif && mal++ < 5) {
+            printf("  ocupa: paso %d, operación %u: %lld\n", it, op, (long long)dif);
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        if (ab[i].h) {
+            call("NtClose", ab[i].h, 0, 0, 0, 0);
+        }
+    }
+    CHECK(!mal && !kio_ocupa_error(&k, 1));
+    printf("3m lo ocupado de una partición: %u abiertos, %u escrituras, %u fines, %u y %u borrados, %u nombres: %u distintos\n",
+           hechas[0], hechas[1], hechas[2], hechas[3], hechas[4], hechas[5], mal);
+    CHECK(hechas[0] > 50 && hechas[1] > 50 && hechas[2] > 20 && hechas[3] > 10 && hechas[4] > 20 && hechas[5] > 20);
+    CHECK(!system("rm -f build-test/hdd/Partition1/TDATA/ocupa*"));
+}
+
 static void io_tests(const char *iso)
 {
     static XDisc disc;
@@ -1207,6 +1280,7 @@ static void io_tests(const char *iso)
     printf("3c archivos: %u lecturas, %llu bytes, %u escrituras\n", k.reads, (unsigned long long)k.bytes_read,
            k.writes);
     xdisc_close(&disc);
+    ocupa_tests();
 }
 
 /* ---- etapa 3d: sistema ---- */
@@ -1915,17 +1989,98 @@ static void copia_tests(void)
     CHECK(peor[1] >= 6 && peor[1] <= 11);
 }
 
+/* v0.20.43: el color de los videos de la XDK (source/xmv_color.inc), llamado como lo
+ * llama el juego. La cuenta de aquí es la del original paso a paso (en ARM64, contra
+ * la versión NEON). La función del juego en sí no está en las pruebas: aquí se ve
+ * que una que solo empieza igual no se toca. */
+static uint32_t color_ref(int y, int u, int v)
+{
+    volatile float fy = (float)((y - 16) * 38139), b = (float)(u - 128) * 66126.0f, r = (float)(v - 128) * 52298.0f;
+    volatile float gv = (float)(v - 128) * -26640.0f, gu = (float)(u - 128) * -12812.0f, g = fy + gv;
+    g = g + gu;
+    b = b + fy;
+    r = r + fy;
+    long c[3] = {lrintf(b) >> 15, lrintf(g) >> 15, lrintf(r) >> 15};
+    uint32_t p = 0xFF000000u;
+    for (int i = 0; i < 3; i++) {
+        p |= (uint32_t)(c[i] < 0 ? 0 : c[i] > 255 ? 255 : c[i]) << (8 * i);
+    }
+    return p;
+}
+
+static void xmv_tests(void)
+{
+    const uint32_t Y = 0x03000000u, U = 0x03010000u, V = 0x03018000u, D = 0x03020000u;
+    unsigned mal = 0, puntos = 0, s = 99;
+    static uint8_t y[16][16], u[8][8], v[8][8];
+    for (int it = 0; it < 60; it++) {
+        const uint32_t yp = 16u + 16u * (unsigned)(it % 41), cp = 8u + 8u * (unsigned)(it % 41), dp = 64u + 64u * (unsigned)(it % 11);
+        const uint32_t ya = Y + (unsigned)it * 131u, ua = U + (unsigned)it * 77u, va = V + (unsigned)it * 45u, da = D + (unsigned)it * 260u;
+        g_pc = 0;
+        uint32_t f = here();
+        b1(0xCD); b1(0x3F); b1(XMV_COLOR_ORD & 0xFF); b1(XMV_COLOR_ORD >> 8);
+        uint32_t main_va = here();
+        b1(0xBB); d4(0x5A5A5A5A);                     /* mov ebx */
+        b1(0x89); b1(0xE6);                           /* mov esi, esp */
+        push(dp); push(da); push(cp); push(yp); push(va); push(ua); push(ya);
+        b1(0xE8); d4(f - (here() + 4));
+        b1(0x3B); b1(0xF4);                           /* cmp esi, esp: sacó los 7 */
+        b1(0x74); b1(1); b1(0xCC);
+        b1(0x81); b1(0xFB); d4(0x5A5A5A5A);
+        b1(0x74); b1(1); b1(0xCC);
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        CHECK(vm_alloc_at(&vm, Y, 0x40000));
+        for (int i = 0; i < 384; i++) {
+            s = s * 1103515245u + 12345u;
+            uint8_t b = it % 4 ? (uint8_t)(s >> 16) : s & 0x10000 ? 255 : 0; /* también los extremos */
+            if (i < 256) {
+                y[i / 16][i % 16] = b;
+            } else if (i < 320) {
+                u[(i - 256) / 8][i % 8] = b;
+            } else {
+                v[(i - 320) / 8][i % 8] = b;
+            }
+        }
+        for (uint32_t i = 0; i < 16; i++) {
+            vm_write(&vm, ya + i * yp, y[i], 16);
+        }
+        for (uint32_t i = 0; i < 8; i++) {
+            vm_write(&vm, ua + i * cp, u[i], 8), vm_write(&vm, va + i * cp, v[i], 8);
+        }
+        RunState st = RUN_ACTIVE;
+        for (int i = 0; i < 100 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 100000);
+        }
+        CHECK(st == RUN_SYSTEM_STOP && (k.video_visto || k.video_t));
+        for (uint32_t i = 0; i < 16; i++) {
+            for (uint32_t j = 0; j < 16; j++) {
+                puntos++;
+                mal += rd(da + i * dp + 4 * j) != color_ref(y[i][j], u[i / 2][j / 2], v[i / 2][j / 2]);
+            }
+        }
+    }
+    static const uint8_t casi[] = {0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57, 0x8B, 0x75, 0x08, 0x8B, 0x7D, 0x1C};
+    vm_write(&vm, Y + 0x100, casi, sizeof(casi));
+    CHECK(xmv_color_poner(&vm, Y, 0x4000) == 0 && rd(Y + 0x100) == 0x53EC8B55u);
+    printf("3n el color de los videos: %u puntos, %u distintos\n", puntos, mal);
+    CHECK(!mal);
+}
+
 /* v0.20.41: el reloj del juego contra el de verdad.
  * a) cargando (miles de dibujos sin mostrar un cuadro) y con el juego por
  *    delante: el freno del vblank dormía lo que iba adelante, y el reloj de la
  *    carga se lo sumaba otra vez al juego. Tocaba otro vblank en el momento, y
  *    el hilo que cargaba no corría nunca (Conker, pegado al iniciar).
  * b) esperando al vblank en un bucle con una lectura de la SD en curso: el
- *    tiempo se quedaba casi quieto y el sonido sin datos (el menú de Halo 2). */
+ *    tiempo se quedaba casi quieto y el sonido sin datos (el menú de Halo 2).
+ * c) v0.20.43: un video (xmv_color.inc) con el procesador ocupado: el juego va a
+ *    la hora, no en cámara lenta. */
 static void reloj_tests(const char *iso)
 {
     const uint32_t KI = SCRATCH + 0x640, FIN = SCRATCH + 0x568, NISR = SCRATCH + 0x500;
-    for (int modo = 0; modo < 2; modo++) {
+    for (int modo = 0; modo < 3; modo++) {
         g_pc = 0;
         uint32_t isr = here();
         mov_mem_imm(0xFD600100u, 1);                 /* PCRTC_INTR_0: atendido */
@@ -1939,7 +2094,7 @@ static void reloj_tests(const char *iso)
         kcall("KeConnectInterrupt");
         mov_mem_imm(0xFD000140u, 1);                 /* PMC_INTR_EN_0 */
         mov_mem_imm(0xFD600140u, 1);                 /* PCRTC_INTR_EN_0: el vblank */
-        if (modo == 0) {
+        if (modo != 1) {
             b1(0xB9); d4(4000000);                   /* mov ecx, vueltas: lo que descomprime */
             uint32_t l = here();
             b1(0x49);                                /* dec ecx */
@@ -1959,7 +2114,7 @@ static void reloj_tests(const char *iso)
         hw_set_pace(true);
         k.now_ns += 16683350u;
         hw_tick(&k); /* el freno cuenta desde aquí */
-        if (modo == 1) {
+        if (modo) {
             static XDisc disc;
             CHECK(xdisc_open(&disc, iso));
             kio_set_media(&k, &disc, "build-test/hdd");
@@ -1980,6 +2135,7 @@ static void reloj_tests(const char *iso)
         uint64_t t0 = prof_now_ns(), dt = 0;
         RunState st = RUN_ACTIVE;
         while (st == RUN_ACTIVE && dt < 5000000000u) {
+            k.video_visto = modo == 2;
             st = runner_slice(&g_run, 100000);
             dt = prof_now_ns() - t0;
         }
@@ -1988,11 +2144,16 @@ static void reloj_tests(const char *iso)
         if (modo == 0) {
             printf("3k cargando con el juego por delante: %.0f ms (%u vblanks)", ms, (unsigned)(hw_stats()->vblanks - v0));
             CHECK(ms < 4000); /* antes, nunca (holgado: con ASan) */
+        } else if (modo == 2) {
+            printf("  un video con el procesador ocupado: %.0f ms, %.0f del juego\n", ms, juego);
+            CHECK(ms > 100 ? juego > ms * 0.7 && juego < ms * 1.1 + 5 : true); /* antes, 8 ms */
         } else {
             printf("; 30 vblanks leyendo de la SD: %.0f ms, %.0f del juego\n", ms, juego);
             CHECK(kio_async_pending());
             CHECK(ms > 400 && ms < 700); /* 30 vblanks: 500 ms */
             CHECK(juego > ms * 0.9 && juego < ms * 1.1 + 5);
+        }
+        if (modo) {
             kio_async_frenar(false);
             for (int w = 0; w < 2000 && kio_async_pending(); w++) {
                 kio_async_wait(&k, 5000000u);
@@ -2787,6 +2948,7 @@ int main(int argc, char **argv)
     espera_pasada_tests();
     sondeo_tests();
     copia_tests();
+    xmv_tests();
     if (argc > 1) {
         reloj_tests(argv[1]);
     }

@@ -263,6 +263,10 @@ typedef struct Kernel {
     bool cede;                   /* el hilo actual solo espera a la GPU: el turno, para otro */
     bool turno_corto;            /* y ese turno es corto (runner.c) */
     bool carga_prueba;           /* pruebas: como si estuviera cargando */
+    bool video_visto;            /* v0.20.43: el juego convirtió un pedazo de un video (runner.c) */
+    uint64_t video_t;            /* y cuándo, en tiempo real */
+    bool video_color;            /* el color de los videos, hecho por XboxNX */
+    void (*seccion_lista)(struct Kernel *k, uint32_t va, uint32_t n); /* código del juego recién cargado (runner.c) */
     /* v0.20.27: cargando, el reloj del juego sigue al de verdad (kps_carga_reloj) */
     uint64_t carga_real, carga_juego; /* la última vez que se miró: el de verdad y el del juego */
     uint64_t carga_ns;           /* lo que se le sumó en total */
@@ -327,6 +331,7 @@ bool kio_async_pending(void);
 void kio_async_poll(Kernel *k);
 uint64_t kio_async_wait(Kernel *k, uint64_t max_ns);
 uint64_t kio_async_count(void);
+int64_t kio_ocupa_error(Kernel *k, int part); /* pruebas */
 void kio_async_frenar(bool si); /* pruebas: las lecturas no terminan hasta soltarlas */
 void rc_test_forget_disc(void);
 void kio_dump(struct Kernel *k, void *file); /* los archivos abiertos (FILE *) */

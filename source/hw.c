@@ -848,6 +848,7 @@ static void draw_method(uint32_t m, uint32_t v)
 static unsigned g_flip_min;
 static uint32_t g_flip_vb; /* el vblank del último que se soltó */
 void hw_set_flip_min(unsigned vblanks) { __atomic_store_n(&g_flip_min, vblanks, __ATOMIC_RELAXED); }
+unsigned hw_flip_min(void) { return __atomic_load_n(&g_flip_min, __ATOMIC_RELAXED); }
 
 static unsigned g_frameskip = 1, g_frame_no; /* v0.18.81: 1/1 de serie */
 static uint32_t g_last_drawn; /* el destino del último cuadro que sí se dibujó */

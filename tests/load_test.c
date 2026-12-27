@@ -106,6 +106,12 @@ static void test_xtf(void)
     CHECK(llenas > 320);
 }
 
+static uint32_t g_vista;
+static void seccion_vista(Kernel *k, uint32_t va, uint32_t n)
+{
+    g_vista = n && *vm_host(k->vm, va) == 0x5C ? va : 0;
+}
+
 int main(int argc, char **argv)
 {
     bool bad = argc > 2 && !strcmp(argv[2], "--bad-sha");
@@ -229,7 +235,9 @@ int main(int argc, char **argv)
         xin = kernel_data_va(&k, "XeImageFileName");
         CHECK(vm_read(&vm, vm_rd32(&vm, xin + 4), p2, (uint32_t)strlen(to) + 1) && !strcmp(p2, to));
         c.a[0] = 0x10000 + 0x400 + 2 * 56;
+        k.seccion_lista = seccion_vista;
         CHECK(k.impl[327] && k.impl[327](&c) == 0); /* XeLoadSection: también del archivo */
+        CHECK(g_vista == g.xbe.sections[2].va); /* v0.20.43: y avisa, con el código ya puesto */
         CHECK(*vm_host(&vm, g.xbe.sections[2].va) == 0x5C);
         vm_free(&vm);
         CHECK(!game_use_xbe(&g, "no-hay.xbe", NULL) && !g.other && g.xbe.version == v0 && game_xbe_src(&g) == &g.disc);
