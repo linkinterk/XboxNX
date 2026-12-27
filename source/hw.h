@@ -111,6 +111,7 @@ void *hw_pfifo_thread(void); /* v0.20.23: el Thread de libnx, para mirar su pila
 void hw_set_flip_min(unsigned vblanks); /* v0.20.39: un cuadro cada tantos vblanks, a lo más (2: 30 FPS; 0 o 1: sin límite) */
 void hw_set_pace(bool on);   /* v0.22.13: que el juego no pase del 100% */
 uint64_t hw_paced_ns(void);  /* lo dormido por eso */
+bool hw_pace_lag(uint64_t guest, int64_t *ns); /* cuánto va el juego detrás del tiempo de verdad; false: no se sabe */
 uint64_t hw_pfifo_wakes(void); /* v0.22.12: veces que hubo que despertar al hilo */
 uint64_t hw_pfifo_wait(uint64_t max_ns);
 void hw_pfifo_set(bool on);

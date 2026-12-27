@@ -3208,6 +3208,10 @@ void cpu_init(Cpu *c, Vm *vm)
 #ifdef HAVE_JIT
     g_nflret = 0;
     jit_table_clear();
+    /* v0.20.41: otro juego: lo traducido de los anteriores no vale para nada, y
+     * se quedaba ocupando lugar. Tras varios juegos seguidos, el búfer se llenaba
+     * a media partida y había que traducir todo otra vez (un tirón). */
+    jit_flush_all();
 #endif
     memset(c, 0, sizeof(*c));
     c->vm = vm;

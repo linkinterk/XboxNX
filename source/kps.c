@@ -698,7 +698,11 @@ static bool cargando(const Kernel *k) { return k->carga_prueba || hw_draws_since
  * más despacio en vez de saltar cuadros), pero hay cargas que avanzan por reloj:
  * la de Conker, un paso cada 16 ms del juego, más de 200 pasos. En la consola son
  * 3.4 s; aquí, de 7 a 9. Lo que falte se suma en cada vuelta, con un tope (la
- * consola suspendida no cuenta). */
+ * consola suspendida no cuenta).
+ * v0.20.41: pero solo hasta alcanzar al de verdad. Con el juego por delante (una
+ * espera saltada), el freno del vblank duerme la diferencia, y ese rato también
+ * se sumaba: otro vblank en el momento, a dormir otra vez, y el hilo que cargaba
+ * no corría nunca. Conker se quedaba pegado al iniciar. */
 #define CARGA_TOPE_NS 20000000u
 void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
 {
@@ -712,6 +716,10 @@ void kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
         if (real > juego) {
             uint64_t falta = real - juego;
             falta = falta < CARGA_TOPE_NS ? falta : CARGA_TOPE_NS;
+            int64_t atras;
+            if (hw_pace_lag(k->now_ns, &atras)) {
+                falta = atras <= 0 ? 0 : falta < (uint64_t)atras ? falta : (uint64_t)atras;
+            }
             k->now_ns += falta;
             k->carga_ns += falta;
         }
@@ -819,6 +827,21 @@ bool kps_espera_pasada(Kernel *k, Cpu *c)
     return true;
 }
 
+/* v0.20.41: si el juego va detrás del tiempo de verdad, lo que espera ya pasó:
+ * se le suma lo que le falta, a lo sumo max (0: va al día). */
+#define ESPERA_SD_NS 1000000u
+#define ATRASO_NS 500000 /* menos que eso no es atraso */
+static uint64_t recuperar(Kernel *k, uint64_t max)
+{
+    int64_t atras;
+    if (!hw_pace_lag(k->now_ns, &atras) || atras <= ATRASO_NS) {
+        return 0;
+    }
+    uint64_t n = (uint64_t)atras < max ? (uint64_t)atras : max;
+    k->now_ns += n;
+    return n;
+}
+
 void kps_idle_skip(Kernel *k, bool own)
 {
     if (k->in_isr) {
@@ -854,7 +877,25 @@ void kps_idle_skip(Kernel *k, bool own)
         return; /* v0.20.35: salvo que lleven mucho sin correr */
     }
     if (kio_async_pending()) {
-        return; /* v0.18.71: esperando a la SD, el tiempo no salta */
+        /* v0.18.71: con una lectura de la SD en curso el tiempo no salta: corre
+         * como el de verdad. v0.20.41: antes solo daba vueltas, y cada una
+         * suma unos ns: el menú de Halo 2, que espera al vblank en un bucle y
+         * lee sin parar, iba al 82 %, y el sonido se quedaba sin datos. */
+        uint64_t falta = ESPERA_SD_NS;
+        if (kps_next_deadline(k, &next) && next > k->now_ns && next - k->now_ns < falta) {
+            falta = next - k->now_ns;
+        }
+        uint64_t salto = recuperar(k, falta);
+        if (salto) {
+            k->idle_ns_skipped += salto;
+        } else if (rd8(k, K_KPCR_VA + PCR_IRQL) < 2 && otro_listo(k)) {
+            k->cede = true; /* que ese rato lo use otro hilo, aunque tenga menos prioridad */
+            k->cedidos++;
+        } else {
+            uint64_t w = kio_async_wait(k, falta);
+            k->now_ns += w < falta ? w : falta;
+        }
+        return;
     }
     if (hw_pfifo_busy()) {
         /* v0.22.10: Halo 2 termina cada cuadro esperando al vblank en un bucle
@@ -1195,6 +1236,9 @@ bool kps_schedule(Kernel *k, Cpu *c, bool preempt)
             uint64_t lim = dl && next > k->now_ns ? next - k->now_ns : 2000000u;
             if (lim > 2000000u) {
                 lim = 2000000u;
+            }
+            if (recuperar(k, lim)) {
+                continue; /* v0.20.41: iba atrasado */
             }
             uint64_t w = kio_async_wait(k, lim);
             k->now_ns += dl && next > k->now_ns && w > next - k->now_ns ? next - k->now_ns : w;

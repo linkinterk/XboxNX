@@ -326,6 +326,7 @@ bool kio_async_pending(void);
 void kio_async_poll(Kernel *k);
 uint64_t kio_async_wait(Kernel *k, uint64_t max_ns);
 uint64_t kio_async_count(void);
+void kio_async_frenar(bool si); /* pruebas: las lecturas no terminan hasta soltarlas */
 void rc_test_forget_disc(void);
 void kio_dump(struct Kernel *k, void *file); /* los archivos abiertos (FILE *) */
 /* El evento del objeto archivo (para esperar sobre su handle). */

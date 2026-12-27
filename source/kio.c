@@ -1655,7 +1655,10 @@ static struct {
     ARd q[ARD_MAX];
     unsigned head, rd, tail; /* head..rd: leídas; rd..tail: por leer */
     uint64_t count;          /* las que se hicieron así */
+    int frenada;             /* pruebas: una SD que no contesta */
 } g_ard;
+
+void kio_async_frenar(bool si) { __atomic_store_n(&g_ard.frenada, si, __ATOMIC_RELEASE); }
 
 static void ard_loop(void)
 {
@@ -1670,6 +1673,10 @@ static void ard_loop(void)
         }
         ARd *r = &g_ard.q[g_ard.rd % ARD_MAX];
         am_unlock(&g_ard.m);
+        while (__atomic_load_n(&g_ard.frenada, __ATOMIC_ACQUIRE)) {
+            struct timespec ms = {0, 1000000};
+            nanosleep(&ms, NULL);
+        }
         size_t len = (size_t)(r->re - r->bs);
         r->buf = malloc(len ? len : 1);
         if (r->fd >= 0) {

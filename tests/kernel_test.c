@@ -1834,6 +1834,96 @@ static void sondeo_tests(void)
     printf("3j esperar a la GPU preguntando: se salta\n");
 }
 
+/* v0.20.41: el reloj del juego contra el de verdad.
+ * a) cargando (miles de dibujos sin mostrar un cuadro) y con el juego por
+ *    delante: el freno del vblank dormía lo que iba adelante, y el reloj de la
+ *    carga se lo sumaba otra vez al juego. Tocaba otro vblank en el momento, y
+ *    el hilo que cargaba no corría nunca (Conker, pegado al iniciar).
+ * b) esperando al vblank en un bucle con una lectura de la SD en curso: el
+ *    tiempo se quedaba casi quieto y el sonido sin datos (el menú de Halo 2). */
+static void reloj_tests(const char *iso)
+{
+    const uint32_t KI = SCRATCH + 0x640, FIN = SCRATCH + 0x568, NISR = SCRATCH + 0x500;
+    for (int modo = 0; modo < 2; modo++) {
+        g_pc = 0;
+        uint32_t isr = here();
+        mov_mem_imm(0xFD600100u, 1);                 /* PCRTC_INTR_0: atendido */
+        b1(0xFF); b1(0x05); d4(NISR);                /* inc dword [vblanks] */
+        b1(0xB8); d4(1);
+        b1(0xC2); b1(0x08); b1(0x00);                /* ret 8 */
+        uint32_t main_va = here();
+        push(0); push(0); push(23); push(0x33); push(0x77); push(isr); push(KI);
+        kcall("KeInitializeInterrupt");
+        push(KI);
+        kcall("KeConnectInterrupt");
+        mov_mem_imm(0xFD000140u, 1);                 /* PMC_INTR_EN_0 */
+        mov_mem_imm(0xFD600140u, 1);                 /* PCRTC_INTR_EN_0: el vblank */
+        if (modo == 0) {
+            b1(0xB9); d4(4000000);                   /* mov ecx, vueltas: lo que descomprime */
+            uint32_t l = here();
+            b1(0x49);                                /* dec ecx */
+            b1(0x75); b1((uint8_t)(l - (here() + 1))); /* jnz l */
+        } else {
+            uint32_t l = here();
+            b1(0x83); b1(0x3D); d4(NISR); b1(30);    /* cmp dword [vblanks], 30 */
+            b1(0x72); b1((uint8_t)(l - (here() + 1))); /* jb l */
+        }
+        mov_mem_imm(FIN, 1);
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        wr(NISR, 0), wr(FIN, 0);
+        k.ns_per_instr = 1;
+        k.carga_prueba = modo == 0;
+        hw_set_pace(true);
+        k.now_ns += 16683350u;
+        hw_tick(&k); /* el freno cuenta desde aquí */
+        if (modo == 1) {
+            static XDisc disc;
+            CHECK(xdisc_open(&disc, iso));
+            kio_set_media(&k, &disc, "build-test/hdd");
+            uint32_t st = 0;
+            CHECK(call("NtCreateEvent", SCRATCH + 0x20, 0, 0, 0, 0) == ST_SUCCESS);
+            uint32_t ha = create("\\??\\D:\\default.xbe", 0x80000000u, 1, 0x40, &st);
+            CHECK(st == ST_SUCCESS);
+            CHECK(vm_alloc_at(&vm, 0x01000000u, 4096));
+            kio_async_frenar(true);
+            wr(SCRATCH + 0x3C0, 0), wr(SCRATCH + 0x3C4, 0);
+            uint32_t rc[8] = {ha, rd(SCRATCH + 0x20), 0, 0, IOSB, 0x01000000u, 2048, SCRATCH + 0x3C0};
+            CHECK(calln("NtReadFile", 8, rc) == 0x103u && kio_async_pending());
+        }
+        uint64_t v0 = hw_stats()->vblanks, g0 = k.now_ns;
+        if (modo == 0) {
+            k.now_ns += 50000000u; /* un vblank saltado antes: el juego va por delante */
+        }
+        uint64_t t0 = prof_now_ns(), dt = 0;
+        RunState st = RUN_ACTIVE;
+        while (st == RUN_ACTIVE && dt < 5000000000u) {
+            st = runner_slice(&g_run, 100000);
+            dt = prof_now_ns() - t0;
+        }
+        double ms = (double)dt / 1e6, juego = (double)(k.now_ns - g0) / 1e6;
+        CHECK(st == RUN_SYSTEM_STOP && rd(FIN) == 1);
+        if (modo == 0) {
+            printf("3k cargando con el juego por delante: %.0f ms (%u vblanks)", ms, (unsigned)(hw_stats()->vblanks - v0));
+            CHECK(ms < 4000); /* antes, nunca (holgado: con ASan) */
+        } else {
+            printf("; 30 vblanks leyendo de la SD: %.0f ms, %.0f del juego\n", ms, juego);
+            CHECK(kio_async_pending());
+            CHECK(ms > 400 && ms < 700); /* 30 vblanks: 500 ms */
+            CHECK(juego > ms * 0.9 && juego < ms * 1.1 + 5);
+            kio_async_frenar(false);
+            for (int w = 0; w < 2000 && kio_async_pending(); w++) {
+                kio_async_wait(&k, 5000000u);
+            }
+            CHECK(!kio_async_pending());
+            CHECK(rd(IOSB) == ST_SUCCESS && rd(IOSB + 4) == 2048);
+        }
+        hw_set_pace(false);
+        k.carga_prueba = false;
+    }
+}
+
 /* v0.20.37: lanzar y atrapar (tests/excepciones_prueba.s) */
 #include "excepciones_prueba.h"
 static void excepciones_tests(void)
@@ -2612,6 +2702,9 @@ int main(int argc, char **argv)
     carga_tests();
     espera_pasada_tests();
     sondeo_tests();
+    if (argc > 1) {
+        reloj_tests(argv[1]);
+    }
     excepciones_tests();
     sombras_tests();
     hw_tests();
@@ -2637,6 +2730,14 @@ int main(int argc, char **argv)
                 fclose(fi);
             }
             printf("  volcados: %s\n", d2);
+            for (int i = 0; i < 2; i++) { /* 69 MB cada uno: no se quedan */
+                static const char *const n[] = {"ram.bin", "paginas.bin", "identificador.txt", "estado.txt"};
+                for (int j = 0; j < 4; j++) {
+                    snprintf(p1, sizeof(p1), "%s/%s", i ? d2 : d1, n[j]);
+                    remove(p1);
+                }
+                CHECK(rmdir(i ? d2 : d1) == 0);
+            }
         }
         FILE *f = fopen("build-test/volcado/estado.txt", "r");
         CHECK(f != NULL);

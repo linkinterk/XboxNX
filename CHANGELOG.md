@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.41
+
+- **Conker: se quedaba pegado al iniciar.** Mientras un juego carga, XboxNX hace que su reloj no se atrase; y cuando va adelantado, duerme la diferencia. Las dos cosas podían empujarse una a la otra: el rato dormido se le sumaba otra vez al reloj del juego, había que dormir de nuevo, y la parte del juego que carga no corría nunca. Ahora el reloj de la carga llega hasta la hora de verdad, y no más. Vale para cualquier juego que dibuje mucho mientras carga.
+- **Halo 2, el sonido que se paraba** en el menú y en las cargas. El juego espera cada cuadro dando vueltas, y mientras había una lectura de la tarjeta SD en camino, su reloj se quedaba casi quieto: iba al 82 % y el sonido se quedaba sin datos (un 19 % era sonido repetido). Ahora, mientras lee, el tiempo sigue corriendo al ritmo de verdad.
+- **Al cambiar de juego se vacía el código traducido del anterior.** Se iba juntando, y después de probar varios juegos seguidos se llenaba a media partida: un tirón mientras se traducía todo otra vez.
+
 ## 0.20.40
 
 - **Need for Speed: Underground, los tirones de medio segundo.** Para esperar a la gráfica, el juego le pregunta una y otra vez si ya terminó, sin parar. Esa pregunta es veinte veces más lenta en XboxNX que en la consola: esperar un cuadro, 17 milésimas, tardaba 330, y a veces 700. Ahora XboxNX se da cuenta de que solo está esperando, y salta directo al momento en que la gráfica termina. Vale para cualquier juego que espere así.

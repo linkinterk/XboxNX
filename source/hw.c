@@ -1599,6 +1599,19 @@ void hw_set_pace(bool on) { g_pace.on = on, g_pace.real = 0; }
 uint64_t hw_paced_ns(void) { return g_pace.slept; }
 
 #define PACE_DEBT_NS 150000000ll
+
+/* v0.20.41: cuánto va el juego detrás del tiempo de verdad (negativo: delante),
+ * a lo sumo lo que se recuerda. false: sin freno, o antes del primer vblank. */
+bool hw_pace_lag(uint64_t guest, int64_t *ns)
+{
+    if (!g_pace.on || !g_pace.real || guest < g_pace.guest) {
+        return false;
+    }
+    int64_t lag = (int64_t)(prof_now_ns() - g_pace.real) - (int64_t)(guest - g_pace.guest);
+    *ns = lag < PACE_DEBT_NS ? lag : PACE_DEBT_NS;
+    return true;
+}
+
 static void pace_vblank(uint64_t guest)
 {
     if (!g_pace.on) {
