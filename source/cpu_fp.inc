@@ -479,7 +479,27 @@ static bool fpu_mem(Cpu *c, uint8_t op, int reg, uint32_t a)
             case 0: fpush(c, (double)(int16_t)mrd(c, a, 2)); return true;
             case 2: mwr(c, a, 2, (uint32_t)to_int(*st(c, 0), c->fpu_cw >> 10, 16)); return true;
             case 3: mwr(c, a, 2, (uint32_t)to_int(*st(c, 0), c->fpu_cw >> 10, 16)); fpop(c); return true;
+            case 4: { /* v0.20.47: fbld: 18 cifras decimales y el signo */
+                int64_t v = 0;
+                for (uint32_t k = 9; k-- > 0;) {
+                    uint32_t x = mrd(c, a + k, 1);
+                    v = v * 100 + (x >> 4) * 10 + (x & 0xF);
+                }
+                fpush(c, (mrd(c, a + 9, 1) & 0x80) ? -(double)v : (double)v);
+                return true;
+            }
             case 5: fpush(c, (double)(int64_t)rd64(c, a)); return true;
+            case 6: { /* fbstp */
+                int64_t v = to_int(*st(c, 0), c->fpu_cw >> 10, 64);
+                uint64_t u = v < 0 ? -(uint64_t)v : (uint64_t)v;
+                bool mal = u > 999999999999999999ull;
+                for (uint32_t k = 0; k < 9; k++, u /= 100) {
+                    mwr(c, a + k, 1, mal ? (k < 7 ? 0 : k == 7 ? 0xC0 : 0xFF) : (uint32_t)(u / 10 % 10 << 4 | u % 10));
+                }
+                mwr(c, a + 9, 1, mal ? 0xFF : signbit(*st(c, 0)) ? 0x80 : 0);
+                fpop(c);
+                return true;
+            }
             case 7: wr64(c, a, (uint64_t)to_int(*st(c, 0), c->fpu_cw >> 10, 64)); fpop(c); return true;
             default: break;
             }

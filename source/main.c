@@ -44,7 +44,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.46"
+#define APP_VER   "0.20.47"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -364,6 +364,7 @@ static void limite_aplicar(void)
 static void start_run(void)
 {
     limite_aplicar();
+    hw_gamma_hook = gfx_set_rampa; /* v0.20.47 */
     g_ui.eff_scale = 0; /* otra vez la resolución que se pidió */
     hw_set_pace(true); /* v0.22.13: nunca más rápido que un Xbox */
     load_into_memory();

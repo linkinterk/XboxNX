@@ -460,6 +460,8 @@ void hw_pfifo_stats(uint64_t *runs, uint64_t *ns_busy, uint64_t *waits, uint64_t
     *runs = PF.runs, *ns_busy = PF.ns_busy, *waits = PF.waits, *ns_waited = PF.ns_waited;
 }
 
+static void dac_init(void);
+
 bool hw_init(Kernel *k)
 {
     hw_pfifo_detach(); /* el hilo no toca nada mientras se reinicia */
@@ -480,6 +482,7 @@ bool hw_init(Kernel *k)
     nv_st(NV_PFB_CSTATUS, 64u << 20);
     nv_st(NV_PGRAPH_FIFO, 1);
     g_hw.next_vblank = FRAME_NS;
+    dac_init();
     aci_init(k);
     usb_init(k->vm->ram, VM_RAM_SIZE);
     if (pf_start()) {
@@ -1378,9 +1381,60 @@ static void sondeo(Kernel *k, uint32_t get)
     }
 }
 
+/* v0.20.47: la curva de brillo (gamma) del conversor de video: 256 pasos de
+ * rojo, verde y azul por los que pasa todo lo que sale a la pantalla. El D3D
+ * la carga byte a byte después de un vblank (D3DDevice_SetGammaRamp: el índice
+ * en 6813C8 y luego 768 datos en 6813C9). XboxNX nunca la usó: Black dibuja a
+ * media luz y con ella la dobla (127 sale como 245), y Unreal Championship 2
+ * saca 183 de 127, así que se veían oscuros. */
+#define NV_USER_DAC_READ_INDEX  0x6813C7u
+#define NV_USER_DAC_WRITE_INDEX 0x6813C8u
+#define NV_USER_DAC_DATA        0x6813C9u
+static struct { uint8_t t[768]; unsigned w, r, cambios; bool nueva; } g_dac;
+void (*hw_gamma_hook)(const uint8_t *rgb); /* 256 veces rojo, verde y azul */
+
+static void dac_init(void)
+{
+    memset(&g_dac, 0, sizeof(g_dac));
+    for (unsigned i = 0; i < 768; i++) {
+        g_dac.t[i] = (uint8_t)(i / 3);
+    }
+    if (hw_gamma_hook) {
+        hw_gamma_hook(g_dac.t);
+    }
+}
+
+/* Al vblank siguiente, ya con la curva entera. */
+static void dac_vblank(void)
+{
+    if (g_dac.nueva) {
+        g_dac.nueva = false;
+        g_dac.cambios++;
+        if (hw_gamma_hook) {
+            hw_gamma_hook(g_dac.t);
+        }
+    }
+}
+
+unsigned hw_gamma(uint8_t *rgb)
+{
+    if (rgb) {
+        memcpy(rgb, g_dac.t, sizeof(g_dac.t));
+    }
+    return g_dac.cambios;
+}
+
 static uint32_t nv_read(Kernel *k, uint32_t off, int size)
 {
     uint32_t word = off & ~3u, v;
+    if (size == 1 && (off == NV_USER_DAC_DATA || off == NV_USER_DAC_WRITE_INDEX)) {
+        if (off == NV_USER_DAC_WRITE_INDEX) {
+            return g_dac.w / 3;
+        }
+        v = g_dac.t[g_dac.r];
+        g_dac.r = (g_dac.r + 1) % 768;
+        return v;
+    }
     switch (word) {
     case NV_PMC_INTR_0: v = pmc_intr(); break;
     case NV_PFIFO_RUNOUT_STATUS:
@@ -1418,6 +1472,19 @@ static uint32_t nv_read(Kernel *k, uint32_t off, int size)
 
 static void nv_write(Kernel *k, uint32_t off, int size, uint32_t value)
 {
+    if (size == 1 && off >= NV_USER_DAC_READ_INDEX && off <= NV_USER_DAC_DATA) {
+        if (off == NV_USER_DAC_DATA) {
+            uint8_t *d = &g_dac.t[g_dac.w];
+            g_dac.nueva |= *d != (uint8_t)value;
+            *d = (uint8_t)value;
+            g_dac.w = (g_dac.w + 1) % 768;
+        } else if (off == NV_USER_DAC_WRITE_INDEX) {
+            g_dac.w = (value & 0xFF) * 3;
+        } else {
+            g_dac.r = (value & 0xFF) * 3;
+        }
+        return;
+    }
     if (size != 4) {
         uint32_t word = off & ~3u, shift = (off & 3) * 8, mask = (size == 1 ? 0xFFu : 0xFFFFu) << shift;
         nv_st(word, (nv_ld(word) & ~mask) | ((value << shift) & mask));
@@ -1648,6 +1715,7 @@ void hw_tick(Kernel *k)
         uint64_t missed = (k->now_ns - g_hw.next_vblank) / FRAME_NS;
         g_hw.next_vblank += (missed + 1) * FRAME_NS;
         g_hw.st.vblanks++;
+        dac_vblank();
         pace_vblank(k->now_ns);
         nv_st(NV_PCRTC_INTR_0, nv_ld(NV_PCRTC_INTR_0) | 1);
         if (g_flip_min > 1) {

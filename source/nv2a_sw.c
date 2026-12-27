@@ -1995,7 +1995,8 @@ static void transform(const float in[16][4], OutVert *o)
         return;
     }
     vsh_xform(&S.prog, S.consts, in, (float *)(void *)o);
-    if (!(fabsf(o->pos[3]) < 1e30f)) { /* v0.20.37: ya en pantalla con rhw = 0 (Shaolin Monks); igual en vsh_spv.c */
+    /* v0.20.37: ya en pantalla con rhw = 0 (Shaolin Monks); v0.20.47: o con un 0 en w (Black). Igual en vsh_spv.c */
+    if (!(fabsf(o->pos[3]) < 1e30f) || o->pos[3] == 0) {
         o->pos[3] = 1.0f;
     }
 }

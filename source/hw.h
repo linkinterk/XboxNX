@@ -133,6 +133,10 @@ const HwStats *hw_stats(void);
 /* v0.20.26: dibujos desde el último cuadro mostrado */
 unsigned hw_draws_since_flip(void);
 extern void (*hw_flip_hook)(void); /* v0.20.24: en cada cuadro terminado, en el hilo del push buffer (el registro de tirones) */
+/* v0.20.47: la curva de brillo que pone el juego (256 veces rojo, verde y azul):
+ * se avisa al arrancar y en el vblank en que cambia, en el hilo del juego. */
+extern void (*hw_gamma_hook)(const uint8_t *rgb);
+unsigned hw_gamma(uint8_t *rgb); /* la de ahora (NULL: no copiarla); devuelve cuántas veces cambió */
 /* v0.20.12: contar los métodos de Kelvin (2048 cuentas, por método / 4). */
 void hw_count_methods(bool on);
 const uint32_t *hw_method_counts(void);

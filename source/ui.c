@@ -1163,6 +1163,15 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             clave = ahora;
             fprintf(f, "Límite de FPS: %s · color de los videos: %s\n", hw_flip_min() >= 2 ? "30" : "no", color ? "de XboxNX" : "del juego");
         }
+        { /* v0.20.47: la curva de brillo que pone el juego */
+            static unsigned veces = ~0u;
+            uint8_t c[768];
+            unsigned v = hw_gamma(c);
+            if (v != veces) {
+                veces = v;
+                fprintf(f, "Curva de brillo del juego: 64 sale %u, 128 sale %u, 192 sale %u (cambios: %u)\n", c[64 * 3 + 1], c[128 * 3 + 1], c[192 * 3 + 1], v);
+            }
+        }
         { /* v0.20.44: la caché del disco de este juego: si la perdió, la copia otra vez */
             static int antes = -1;
             bool vacia;

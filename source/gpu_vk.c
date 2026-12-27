@@ -108,8 +108,8 @@ unsigned xbox_FramebufferGammaTexels(uint32_t *out256)
 {
     const uint8_t *l = gfx_adjust_lut(NULL);
     for (unsigned i = 0; i < 256; i++) {
-        uint32_t v = l ? l[i] : i;
-        out256[i] = 0xFF000000u | v << 16 | v << 8 | v;
+        uint32_t r = l ? l[i] : i, v = l ? l[256 + i] : i, a = l ? l[512 + i] : i;
+        out256[i] = 0xFF000000u | r << 16 | v << 8 | a; /* B8G8R8A8 */
     }
     return 256;
 }

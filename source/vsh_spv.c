@@ -57,7 +57,7 @@ static void op(Buf *b, unsigned code, unsigned n, const uint32_t *a)
 #define OP(b, code, ...) op(b, code, sizeof((uint32_t[]){__VA_ARGS__}) / 4, (uint32_t[]){__VA_ARGS__})
 
 enum { OpConstant = 43, OpConstantComposite = 44, OpFunctionCall = 57, OpLoad = 61, OpStore = 62, OpAccessChain = 65,
-       OpVectorShuffle = 79, OpFNegate = 127 };
+       OpVectorShuffle = 79, OpFNegate = 127, OpFAdd = 129 };
 
 static uint32_t cu(Gen *g, unsigned v)
 {
@@ -217,6 +217,39 @@ static uint32_t w_finita(Gen *g, uint32_t r)
     return id[7];
 }
 
+/* v0.20.47: oPos.w = 0 puesto a propósito (los menús y los videos de Black: "mov
+ * oPos.w, c191.w" con un 0 ahí). Los vértices ya están en pantalla, y la gráfica
+ * del Xbox los pinta como si fuera 1. r + (r == 0). Solo cuando w sale directo de
+ * una entrada o una constante: en los demás no hace falta, y quedan iguales. */
+#define DIRECTA 16u
+static uint32_t w_no_cero(Gen *g, uint32_t r)
+{
+    uint32_t cero = splat(g, &g->zero, 0), id[5];
+    for (int i = 0; i < 5; i++) {
+        id[i] = g->id++;
+    }
+    OP(&g->code, OpFNegate, T_V4, id[0], r);
+    OP(&g->code, OpFunctionCall, T_V4, id[1], F_MAX, r, id[0]);
+    OP(&g->code, OpFunctionCall, T_V4, id[2], F_SGE, cero, id[1]); /* 0 >= |r|, también con r = -0 */
+    OP(&g->code, OpFAdd, T_V4, id[3], r, id[2]);
+    OP(&g->code, OpVectorShuffle, T_V4, id[4], r, id[3], 0, 1, 2, 7); /* solo w: un 0 en x, y o z es un 0 */
+    return id[4];
+}
+
+static bool directa(const Nv2aVshOperation *o)
+{
+    switch (o->opcode) {
+    case NV2AOP_MOV: case NV2AOP_MUL: case NV2AOP_ADD: case NV2AOP_MAD: case NV2AOP_MIN: case NV2AOP_MAX: break;
+    default: return false;
+    }
+    for (unsigned k = 0; k < k_op[o->opcode].n; k++) {
+        if (o->inputs[k].type != NV2ART_INPUT && o->inputs[k].type != NV2ART_CONTEXT) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* qué componentes del resultado salen de un inverso: RCP, y lo que se copia,
  * multiplica o suma componente a componente (el programa de D3D para vértices
  * ya en pantalla hace r1.w = 1/v0.w; r2 = r1·escala; oPos = r2 + corrimiento) */
@@ -253,6 +286,8 @@ static bool writes(Gen *g, const Nv2aVshOperation *o, uint32_t r, unsigned inv)
             }
             if ((inv & 8) && w->index == 0 && (m & NV2AWM_W)) {
                 r = w_finita(g, r);
+            } else if ((inv & DIRECTA) && w->index == 0 && (m & NV2AWM_W)) {
+                r = w_no_cero(g, r);
             }
             p = reg_ptr(g, V_O, w->index);
             break;
@@ -300,7 +335,7 @@ static bool body(Gen *g, const Nv2aVshProgram *p)
         if (st->ilu.opcode && !srcs(g, &st->ilu, i)) {
             return false;
         }
-        unsigned vm = inversos(g, &st->mac), vi = inversos(g, &st->ilu);
+        unsigned vm = inversos(g, &st->mac) | (directa(&st->mac) ? DIRECTA : 0), vi = inversos(g, &st->ilu) | (directa(&st->ilu) ? DIRECTA : 0);
         if (st->mac.opcode && !writes(g, &st->mac, eval(g, &st->mac, m), vm)) {
             return false;
         }

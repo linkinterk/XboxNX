@@ -1397,6 +1397,127 @@ static void block_tests(void)
     CHECK(memcmp(regs[0], regs[2], sizeof(regs[0])) == 0);
 }
 
+/* v0.20.47: las instrucciones del sistema que faltaban: segmentos (las usan el
+ * Bink y otros al mirar el procesador), punteros largos, retf, iretd, bound,
+ * into, registros de control y los decimales del x87. */
+static void seg_tests(void)
+{
+    const uint32_t at = 0x00A10000, dat = at + 0x800, pila = at + 0x1F00;
+    CHECK(vm_alloc_at(&vm, at, 0x2000));
+    static const uint8_t code[] = {
+        0x16, 0x1E, 0x06, 0x0E,                               /* push ss ds es cs */
+        0x59, 0x07, 0x1F, 0x17,                               /* pop ecx; pop es ds ss */
+        0x0F, 0xA0, 0x0F, 0xA8, 0x0F, 0xA9, 0x0F, 0xA1,       /* push fs gs; pop gs fs */
+        0x9C, 0x5F, 0x81, 0xF7, 0, 0, 0x20, 0,                /* pushfd; pop edi; xor edi, 200000h (cambia el bit de cpuid) */
+        0x57, 0x9D, 0x9C, 0x5E,                               /* push edi; popfd; pushfd; pop esi (se queda) */
+        0xC4, 0x15, 0, 0, 0, 0,                               /* les edx, [dat] */
+        0x0F, 0xB4, 0x1D, 0, 0, 0, 0,                         /* lfs ebx, [dat + 4] */
+        0xB8, 5, 0, 0, 0, 0x62, 0x05, 0, 0, 0, 0,             /* mov eax, 5; bound eax, [dat + 12] */
+        0x33, 0xC0, 0xCE,                                     /* xor eax, eax; into */
+        0x0F, 0x20, 0xC5,                                     /* mov ebp, cr0 */
+        0xDB, 0x2D, 0, 0, 0, 0, 0xDF, 0x35, 0, 0, 0, 0,       /* fld tword [dat + 20h]; fbstp [dat + 30h] */
+        0xDF, 0x25, 0, 0, 0, 0, 0xDF, 0x3D, 0, 0, 0, 0,       /* fbld [dat + 30h]; fistp qword [dat + 40h] */
+        0x9C, 0x6A, 0x08, 0xE8, 1, 0, 0, 0, 0xF4,             /* pushfd; push cs; call mas; hlt */
+        0xCF,                                                 /* mas: iretd (vuelve al hlt) */
+    };
+    uint8_t b[sizeof(code)];
+    memcpy(b, code, sizeof(b));
+    static const struct { uint16_t en; uint8_t mas; } dir[] = {{30, 0}, {37, 4}, {48, 12}, {60, 0x20}, {66, 0x30}, {72, 0x30}, {78, 0x40}};
+    for (unsigned i = 0; i < 7; i++) {
+        uint32_t a = dat + dir[i].mas;
+        memcpy(b + dir[i].en, &a, 4);
+    }
+    /* 1234567890123 en 80 bits: 0x4027 y la mantisa normalizada */
+    uint8_t d[0x48] = {0};
+    static const uint32_t w[5] = {0x11223344, 0x55667788, 0x99AABBCC, 0xFFFFFFFB /* -5 */, 5};
+    memcpy(d, w, sizeof(w));
+    uint64_t man = 1234567890123ull << 23;
+    memcpy(d + 0x20, &man, 8);
+    d[0x28] = 0x27, d[0x29] = 0xC0; /* negativo */
+    for (int modo = 0; modo < 3; modo++) {
+        vm_write(&vm, at, b, sizeof(b));
+        vm_write(&vm, dat, d, sizeof(d));
+        Cpu c;
+        cpu_init(&c, &vm);
+        c.use_blocks = modo >= 1;
+        c.jit_hot = modo == 2 ? 1 : 0;
+        c.eip = at;
+        c.r[R_ESP] = pila;
+        CpuStop st = cpu_run(&c, 1000);
+        if (st != CPU_HLT) {
+            printf("  seg: parada %d en %X: %s\n", (int)st, (unsigned)(c.eip - at), c.why);
+        }
+        CHECK(st == CPU_HLT);
+        CHECK(c.r[R_ESP] == pila);
+        CHECK(c.r[R_ECX] == 0x08);
+        CHECK(((c.r[R_ESI] ^ c.r[R_EDI]) & 0x200000u) == 0);
+        CHECK(c.r[R_EDX] == 0x11223344u && c.r[R_EBX] == 0x55667788u);
+        CHECK((c.r[R_EBP] & 0x80000001u) == 0x80000001u);
+        static const uint8_t bcd[10] = {0x23, 0x01, 0x89, 0x67, 0x45, 0x23, 0x01, 0, 0, 0x80};
+        uint8_t sale[10];
+        CHECK(vm_read(&vm, dat + 0x30, sale, 10) && !memcmp(sale, bcd, 10));
+        int64_t v = (int64_t)((uint64_t)vm_rd32(&vm, dat + 0x44) << 32 | vm_rd32(&vm, dat + 0x40));
+        CHECK(v == -1234567890123ll);
+        cpu_free(&c);
+    }
+    /* fuera de los límites, el bound sí se detiene */
+    uint32_t seis = 6;
+    vm_write(&vm, dat + 12, &seis, 4);
+    Cpu c;
+    cpu_init(&c, &vm);
+    c.eip = at;
+    c.r[R_ESP] = pila;
+    CHECK(cpu_run(&c, 1000) == CPU_UNIMPL);
+    cpu_free(&c);
+}
+
+/* v0.20.47: la curva de brillo del conversor de video, como la carga el D3D. */
+static uint8_t g_curva[768];
+static unsigned g_curva_n;
+static void curva_llega(const uint8_t *rgb) { memcpy(g_curva, rgb, sizeof(g_curva)), g_curva_n++; }
+static void curva_tests(void)
+{
+    const uint32_t NVA = 0xFD000000u;
+    uint8_t t[768];
+    unsigned n0 = hw_gamma(t);
+    for (int i = 0; i < 768; i++) {
+        CHECK(t[i] == i / 3); /* al arrancar no cambia nada */
+    }
+    hw_gamma_hook = curva_llega;
+    g_curva_n = 0;
+    uint32_t v = 0;
+    hw_mmio(&k, NVA + 0x6813C8u, 1, true, &v);
+    for (int i = 0; i < 768; i++) {
+        v = (uint32_t)(i / 3 * 2 > 255 ? 255 : i / 3 * 2) >> (i % 3 == 2);
+        hw_mmio(&k, NVA + 0x6813C9u, 1, true, &v);
+    }
+    CHECK(g_curva_n == 0); /* todavía no: en el vblank, entera */
+    k.now_ns += 17000000;
+    hw_tick(&k);
+    CHECK(g_curva_n == 1 && hw_gamma(NULL) == n0 + 1);
+    CHECK(g_curva[100 * 3] == 200 && g_curva[100 * 3 + 1] == 200 && g_curva[100 * 3 + 2] == 100 && g_curva[767] == 127);
+    k.now_ns += 17000000;
+    hw_tick(&k);
+    CHECK(g_curva_n == 1); /* sin cambios no avisa */
+    v = 100;
+    hw_mmio(&k, NVA + 0x6813C7u, 1, true, &v);
+    for (int i = 0; i < 3; i++) {
+        hw_mmio(&k, NVA + 0x6813C9u, 1, false, &v);
+        CHECK(v == g_curva[300 + i]);
+    }
+    v = 0;
+    hw_mmio(&k, NVA + 0x6813C8u, 1, true, &v);
+    for (int i = 0; i < 768; i++) {
+        v = (uint32_t)i / 3;
+        hw_mmio(&k, NVA + 0x6813C9u, 1, true, &v);
+    }
+    k.now_ns += 17000000;
+    hw_tick(&k);
+    CHECK(g_curva_n == 2 && g_curva[300] == 100);
+    hw_gamma_hook = NULL;
+    printf("curva de brillo y segmentos: bien\n");
+}
+
 /* v0.20.0: una EEPROM inventada y cifrada como la de una consola (la
  * hace tests/mkeeprom.py, con su propio SHA-1 y RC4) */
 static void eeprom_tests(void)
@@ -3052,6 +3173,8 @@ int main(int argc, char **argv)
     }
 
     block_tests();
+    seg_tests();
+    curva_tests();
     sys_tests();
 
     vm_free(&vm);

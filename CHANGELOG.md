@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.47
+
+- **Black: pantalla negra con el sonido bien.** El juego dibuja sus menús y sus videos con un 0 en un dato que en la gráfica del Xbox cuenta como 1 (la profundidad `w` de lo que ya está en pantalla), y XboxNX descartaba todos esos dibujos.
+- **El brillo que pide cada juego.** El Xbox pasa la imagen por una curva de brillo que elige el juego, y XboxNX nunca la usó. Black dibuja a media luz y con la curva casi la dobla; Unreal Championship 2 también la usa en la partida. Los dos se veían más oscuros de lo que son, y cualquier otro que la use. Los ajustes de Pantalla (brillo, contraste, gamma) se suman a ella. `resumen.txt` dice qué curva puso el juego.
+- **Max Payne se detenía al abrir** con "instrucción que falta". Es la biblioteca de sus videos (Bink, la de muchos juegos) mirando qué procesador tiene la consola. Están esas y casi todas las del Pentium III que faltaban: segmentos, punteros largos, números en decimal, registros del sistema.
+
 ## 0.20.46
 
 - **Pasar juegos: la página se quedaba en "Se cortó" con el segundo juego.** Mientras la consola descomprimía el primero, el hilo que descomprime le quitaba el procesador al que atiende la red, y la página no recibía respuesta. Era un error de la 0.20.45. Ahora la red va siempre primero, y el que descomprime usa lo que sobra en los tres núcleos: se puede descomprimir un juego y recibir otro a la vez.

@@ -295,39 +295,92 @@ static void vmix(const uint32_t *a, const uint32_t *b, uint32_t *dst, int n, uin
  * imagen del juego, en cada fila ya escalada a lo ancho (una vez por fila de
  * origen). Brillo, contraste y gamma son una tabla de 256 para R, G y B;
  * la saturación mezcla con la luma (77R + 150G + 29B) / 256. */
-static uint8_t g_adj_lut[256];
-static bool g_adj_lut_on;
+static struct { uint8_t t[3][256]; bool on, gris; } g_adj_lut[2]; /* v0.20.47: rojo, verde y azul; gris: las tres iguales */
+static volatile unsigned g_adj_serial = 1; /* la que vale es la de este número (par o impar) */
 static int g_adj_sat = 256; /* 256 = sin cambio */
 
-static volatile unsigned g_adj_serial = 1;
+static struct { int brillo, contraste, gamma; } g_adj = {0, 100, 100};
+static uint8_t g_rampa[768]; /* la curva de brillo del juego (hw_gamma_hook) */
+static bool g_rampa_on;
+
+/* Las dos juntas: primero la curva del juego, como en el conversor de video
+ * del Xbox, y luego los ajustes de Pantalla. Se arma en la tabla que no se
+ * está usando: el que presenta la imagen va en otro hilo. */
+static void adj_armar1(void)
+{
+    unsigned n = g_adj_serial + 1;
+    bool ajuste = g_adj.brillo != 0 || g_adj.contraste != 100 || g_adj.gamma != 100;
+    uint8_t mia[256];
+    double ge = g_adj.gamma > 0 ? 100.0 / g_adj.gamma : 1.0;
+    for (int i = 0; i < 256 && ajuste; i++) {
+        double v = i / 255.0;
+        v = pow(v, ge);
+        v = (v - 0.5) * g_adj.contraste / 100.0 + 0.5;
+        v += g_adj.brillo * 2 / 255.0;
+        int o = (int)(v * 255.0 + 0.5);
+        mia[i] = (uint8_t)(o < 0 ? 0 : o > 255 ? 255 : o);
+    }
+    for (int c = 0; c < 3; c++) {
+        for (int i = 0; i < 256; i++) {
+            uint8_t v = g_rampa_on ? g_rampa[i * 3 + c] : (uint8_t)i;
+            g_adj_lut[n & 1].t[c][i] = ajuste ? mia[v] : v;
+        }
+    }
+    g_adj_lut[n & 1].on = ajuste || g_rampa_on;
+    g_adj_lut[n & 1].gris = !memcmp(g_adj_lut[n & 1].t[0], g_adj_lut[n & 1].t[1], 256) && !memcmp(g_adj_lut[n & 1].t[0], g_adj_lut[n & 1].t[2], 256);
+    __atomic_store_n(&g_adj_serial, n, __ATOMIC_RELEASE);
+}
+
+/* La piden dos hilos (el menú y el del juego). Sin esperarse, que en la Switch
+ * el de más prioridad no suelta el núcleo: si uno la está armando, el otro le
+ * deja dicho que la arme otra vez. */
+static void adj_armar(void)
+{
+    static unsigned pedidos;
+    if (__atomic_fetch_add(&pedidos, 1, __ATOMIC_ACQ_REL)) {
+        return;
+    }
+    unsigned v;
+    do {
+        v = __atomic_load_n(&pedidos, __ATOMIC_ACQUIRE);
+        adj_armar1();
+    } while (!__atomic_compare_exchange_n(&pedidos, &v, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED));
+}
 
 void gfx_set_adjust(int brillo, int contraste, int saturacion, int gamma)
 {
-    g_adj_lut_on = brillo != 0 || contraste != 100 || gamma != 100;
     g_adj_sat = saturacion * 256 / 100;
-    double ge = gamma > 0 ? 100.0 / gamma : 1.0;
-    for (int i = 0; i < 256; i++) {
-        double v = i / 255.0;
-        v = pow(v, ge);
-        v = (v - 0.5) * contraste / 100.0 + 0.5;
-        v += brillo * 2 / 255.0;
-        int o = (int)(v * 255.0 + 0.5);
-        g_adj_lut[i] = (uint8_t)(o < 0 ? 0 : o > 255 ? 255 : o);
-    }
-    g_adj_serial++;
+    g_adj.brillo = brillo, g_adj.contraste = contraste, g_adj.gamma = gamma;
+    adj_armar();
 }
 
-/* v0.20.0: la tabla de brillo, contraste y gamma (NULL si no cambia nada);
- * serial cambia cada vez que cambia la tabla. */
+void gfx_set_rampa(const uint8_t *rgb)
+{
+    bool on = false;
+    for (int i = 0; i < 768 && rgb && !on; i++) {
+        on = rgb[i] != i / 3;
+    }
+    if (on) {
+        memcpy(g_rampa, rgb, sizeof(g_rampa));
+    } else if (!g_rampa_on) {
+        return; /* sigue sin curva */
+    }
+    g_rampa_on = on;
+    adj_armar();
+}
+
+/* v0.20.0: la tabla de brillo, contraste y gamma (NULL si no cambia nada):
+ * 256 de rojo, 256 de verde y 256 de azul. serial cambia cada vez que cambia. */
 const uint8_t *gfx_adjust_lut(unsigned *serial)
 {
+    unsigned n = __atomic_load_n(&g_adj_serial, __ATOMIC_ACQUIRE);
     if (serial) {
-        *serial = g_adj_serial;
+        *serial = n;
     }
-    return g_adj_lut_on ? g_adj_lut : NULL;
+    return g_adj_lut[n & 1].on ? g_adj_lut[n & 1].t[0] : NULL;
 }
 
-bool gfx_adjust_on(void) { return g_adj_lut_on || g_adj_sat != 256; }
+bool gfx_adjust_on(void) { return g_adj_lut[g_adj_serial & 1].on || g_adj_sat != 256; }
 
 static inline uint8_t sat8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
@@ -362,30 +415,32 @@ static void adjust_row(uint32_t *row, int n)
             }
         }
     }
-    if (g_adj_lut_on) {
+    const uint8_t *lut = gfx_adjust_lut(NULL);
+    if (lut) {
         i = 0;
 #if defined(__aarch64__)
-        uint8x16x4_t t0 = vld1q_u8_x4(g_adj_lut), t1 = vld1q_u8_x4(g_adj_lut + 64), t2 = vld1q_u8_x4(g_adj_lut + 128),
-                     t3 = vld1q_u8_x4(g_adj_lut + 192);
-        const uint8x16_t k64 = vdupq_n_u8(64);
-        const uint8x16_t amask = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000u));
-        for (; i + 4 <= n; i += 4) {
-            uint8x16_t x = vld1q_u8(p + i * 4);
-            uint8x16_t r = vqtbl4q_u8(t0, x);
-            uint8x16_t xi = vsubq_u8(x, k64);
-            r = vqtbx4q_u8(r, t1, xi);
-            xi = vsubq_u8(xi, k64);
-            r = vqtbx4q_u8(r, t2, xi);
-            xi = vsubq_u8(xi, k64);
-            r = vqtbx4q_u8(r, t3, xi);
-            vst1q_u8(p + i * 4, vbslq_u8(amask, x, r)); /* la alfa queda */
+        if (g_adj_lut[g_adj_serial & 1].gris) {
+            uint8x16x4_t t0 = vld1q_u8_x4(lut), t1 = vld1q_u8_x4(lut + 64), t2 = vld1q_u8_x4(lut + 128), t3 = vld1q_u8_x4(lut + 192);
+            const uint8x16_t k64 = vdupq_n_u8(64);
+            const uint8x16_t amask = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000u));
+            for (; i + 4 <= n; i += 4) {
+                uint8x16_t x = vld1q_u8(p + i * 4);
+                uint8x16_t r = vqtbl4q_u8(t0, x);
+                uint8x16_t xi = vsubq_u8(x, k64);
+                r = vqtbx4q_u8(r, t1, xi);
+                xi = vsubq_u8(xi, k64);
+                r = vqtbx4q_u8(r, t2, xi);
+                xi = vsubq_u8(xi, k64);
+                r = vqtbx4q_u8(r, t3, xi);
+                vst1q_u8(p + i * 4, vbslq_u8(amask, x, r)); /* la alfa queda */
+            }
         }
 #endif
         for (; i < n; i++) {
             uint8_t *q = p + i * 4;
-            q[0] = g_adj_lut[q[0]];
-            q[1] = g_adj_lut[q[1]];
-            q[2] = g_adj_lut[q[2]];
+            q[0] = lut[q[0]];
+            q[1] = lut[256 + q[1]];
+            q[2] = lut[512 + q[2]];
         }
     }
 }

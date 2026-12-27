@@ -825,6 +825,66 @@ static void bit_op(Cpu *c, int op, const Ea *e, int sz, int32_t bit, bool reg_of
 
 /* ---- instrucciones de dos bytes (0F) ---- */
 
+/* Los selectores del Xbox (memoria plana): cargarlos no cambia nada; es cs ss ds fs gs. */
+static const uint16_t k_sel[6] = {0x10, 0x08, 0x10, 0x10, 0x28, 0x10};
+
+/* v0.20.47: les lds lss lfs lgs: el puntero, y el segmento se ignora. */
+static void load_far(Cpu *c, const Dec *d, int osz)
+{
+    uint8_t m = fetch8(c);
+    Ea e = modrm_ea(c, d, m);
+    if (e.reg) {
+        unimpl(c, d, "puntero largo con registro");
+        return;
+    }
+    uint32_t v = mrd(c, e.addr, osz);
+    (void)mrd(c, e.addr + (uint32_t)osz, 2);
+    if (c->stop == CPU_RUNNING) {
+        reg_set(c, (m >> 3) & 7, osz, v);
+    }
+}
+
+/* v0.20.47: daa das aaa aas aam aad (números en decimal) */
+static void bcd(Cpu *c, const Dec *d, uint8_t op)
+{
+    uint32_t f = FL(c), ax = c->r[R_EAX] & 0xFFFF, al = ax & 0xFF, ah = ax >> 8;
+    bool cf = f & F_CF, af = f & F_AF, bajo = (al & 0xF) > 9 || af;
+    switch (op) {
+    case 0x27: case 0x2F: { /* daa das */
+        bool alto = al > 0x99 || cf;
+        uint32_t v = (bajo ? 6 : 0) + (alto ? 0x60 : 0);
+        cf = alto || (op == 0x2F && bajo && al < 6);
+        af = bajo;
+        al = (op == 0x27 ? al + v : al - v) & 0xFF;
+        break;
+    }
+    case 0x37: case 0x3F: /* aaa aas */
+        if (bajo) {
+            ax = op == 0x37 ? ax + 0x106 : ax - 0x106;
+        }
+        cf = af = bajo;
+        al = ax & 0xF, ah = (ax >> 8) & 0xFF;
+        break;
+    default: { /* aam aad */
+        uint8_t n = fetch8(c);
+        if (op == 0xD5) {
+            al = (al + ah * n) & 0xFF, ah = 0;
+        } else if (n) {
+            ah = al / n, al %= n;
+        } else {
+            unimpl(c, d, "aam entre cero");
+            return;
+        }
+        cf = af = false;
+        break;
+    }
+    }
+    reg_set(c, R_EAX, 2, ah << 8 | al);
+    szp(c, al, 1);
+    set_flag(c, F_CF, cf);
+    set_flag(c, F_AF, af);
+}
+
 static void two_byte(Cpu *c, const Dec *d, int osz)
 {
     uint8_t op = fetch8(c);
@@ -860,6 +920,31 @@ static void two_byte(Cpu *c, const Dec *d, int osz)
         return;
     case 0x09: /* wbinvd */
     case 0x08:
+    case 0x06: /* clts */
+        return;
+    /* v0.20.47: el resto de las del sistema: lo que un Xbox contesta, y lo que se escribe se ignora */
+    case 0x20: case 0x21: { /* mov r, cr / dr */
+        uint8_t m = fetch8(c);
+        static const uint32_t cr[8] = {0x80010033u, 0, 0, 0xF000u, 0x610u};
+        c->r[m & 7] = op == 0x20 ? cr[(m >> 3) & 7] : 0;
+        return;
+    }
+    case 0x22: case 0x23: /* mov cr / dr, r */
+        fetch8(c);
+        return;
+    case 0x30: /* wrmsr */
+        return;
+    case 0x32: case 0x33: /* rdmsr rdpmc */
+        c->r[R_EAX] = c->r[R_EDX] = 0;
+        return;
+    case 0xA0: case 0xA8: /* push fs, gs */
+        push(c, osz, k_sel[op == 0xA0 ? 4 : 5]);
+        return;
+    case 0xA1: case 0xA9: /* pop fs, gs */
+        (void)pop(c, osz);
+        return;
+    case 0xB2: case 0xB4: case 0xB5: /* lss lfs lgs */
+        load_far(c, d, osz);
         return;
     case 0x18: /* prefetch */
     case 0x1F: /* nop Ev */
@@ -1173,6 +1258,57 @@ static CpuStop step(Cpu *c)
     case 0x0F:
         two_byte(c, &d, osz);
         break;
+    /* v0.20.47: push y pop de los segmentos. Los usa el Bink (los videos de
+     * RAD) al mirar si el procesador tiene MMX, y Max Payne no pasaba de ahí. */
+    case 0x06: case 0x0E: case 0x16: case 0x1E:
+        push(c, osz, k_sel[op >> 3]);
+        break;
+    case 0x07: case 0x17: case 0x1F:
+        (void)pop(c, osz);
+        break;
+    case 0x27: case 0x2F: case 0x37: case 0x3F: case 0xD4: case 0xD5:
+        bcd(c, &d, op);
+        break;
+    case 0xD6: /* salc */
+        reg_set(c, R_EAX, 1, (FL(c) & F_CF) ? 0xFF : 0);
+        break;
+    case 0x62: { /* bound: solo se detiene si se sale */
+        uint8_t m = fetch8(c);
+        Ea e = modrm_ea(c, &d, m);
+        if (e.reg) {
+            unimpl(c, &d, "bound con registro");
+            break;
+        }
+        uint32_t v = reg_get(c, (m >> 3) & 7, osz), a = mrd(c, e.addr, osz), z = mrd(c, e.addr + (uint32_t)osz, osz);
+        int64_t vs = osz == 2 ? (int16_t)v : (int32_t)v, as = osz == 2 ? (int16_t)a : (int32_t)a, zs = osz == 2 ? (int16_t)z : (int32_t)z;
+        if (c->stop == CPU_RUNNING && (vs < as || vs > zs)) {
+            unimpl(c, &d, "bound fuera de los límites");
+        }
+        break;
+    }
+    case 0xC4: case 0xC5: /* les lds */
+        load_far(c, &d, osz);
+        break;
+    case 0xCA: case 0xCB: { /* retf */
+        uint32_t n = op == 0xCA ? fetch16(c) : 0, ip = pop(c, osz);
+        (void)pop(c, osz);
+        c->r[R_ESP] += n;
+        c->eip = ip;
+        break;
+    }
+    case 0xCE: /* into: solo si se pasó */
+        if (FL(c) & F_OF) {
+            unimpl(c, &d, "into");
+        }
+        break;
+    case 0xCF: { /* iretd, en el mismo anillo */
+        uint32_t ip = pop(c, osz);
+        (void)pop(c, osz);
+        uint32_t v = pop(c, osz), keep = osz == 2 ? 0xFFFF0000u : 0;
+        FL(c) = (FL(c) & keep) | (v & 0x00244FD5u & ~keep) | 0x2u;
+        c->eip = ip;
+        break;
+    }
     case 0x60: { /* pushad */
         uint32_t esp = c->r[R_ESP];
         for (int r = 0; r < 8; r++) {
@@ -1260,9 +1396,8 @@ static CpuStop step(Cpu *c)
     case 0x8C: { /* mov Ev, Sreg: selectores planos */
         uint8_t m = fetch8(c);
         Ea e = modrm_ea(c, &d, m);
-        static const uint16_t sel[6] = {0x10, 0x08, 0x10, 0x10, 0x28, 0x10};
         int s = (m >> 3) & 7;
-        ea_set(c, &e, e.reg ? osz : 2, s < 6 ? sel[s] : 0);
+        ea_set(c, &e, e.reg ? osz : 2, s < 6 ? k_sel[s] : 0);
         break;
     }
     case 0x8D: { /* lea (sin fs) */

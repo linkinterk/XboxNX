@@ -63,7 +63,7 @@ def gen():
     """Devuelve (bytes, flags_indefinidos, nombre)."""
     p66 = b"\x66" if rnd.random() < 0.15 else b""
     osz = 2 if p66 else 4
-    k = rnd.randrange(30)
+    k = rnd.randrange(31)
     if k <= 3:  # ALU 00-3D
         op = rnd.randrange(8) << 3 | rnd.randrange(6)
         und = AF if (op >> 3) in (1, 4, 6) else 0
@@ -219,6 +219,11 @@ def gen():
         return b"\x9d", 0, "popf"
     if k == 28:  # cdq tras mul para valores grandes
         return p66 + b"\xf7" + bytes([0xE0 | rnd.randrange(8)]), SF | ZF | AF | PF, "mul-r"
+    if k == 29:  # v0.20.47: decimales
+        op = rnd.choice([0x27, 0x2F, 0x37, 0x3F, 0xD4, 0xD5, 0xD6])
+        if op in (0xD4, 0xD5):
+            return bytes([op, rnd.choice([10, 16, rnd.randrange(1, 256)])]), OF | AF | CF, "bcd"
+        return bytes([op]), 0 if op == 0xD6 else OF if op < 0x30 else OF | SF | ZF | PF, "bcd"
     m, _ = rm()
     return p66 + bytes([rnd.choice([0x00, 0x29, 0x31, 0x19, 0x11])]) + m, 0, "alu2"
 

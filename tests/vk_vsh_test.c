@@ -304,6 +304,39 @@ int main(int argc, char **argv)
         }
         nv2a_vsh_program_destroy(&prog);
         printf("vértices ya en pantalla con rhw = 0: salen\n");
+        /* v0.20.47: uno que copia la posición tal cual, con w = 0 (Black dibuja
+         * todos sus menús así): la gráfica del Xbox lo toma como 1. */
+        static const uint32_t copia[] = {0, 0x0020001B, 0x0836106C, 0x2070F800, 0, 0x0020061B, 0x0836106C, 0x2070F819};
+        Nv2aVshProgram pc = {0};
+        CHECK(nv2a_vsh_parse_program(&pc, copia, 2) == NV2AVPR_SUCCESS);
+        hex(txt, copia, 2);
+        free(vsh_spv(&pc, &l, &mask, &nc));
+        static const float w0[3] = {0, -0.0f, 1};
+        for (int q = 0; q < 3; q++) {
+            memset(in, 0, sizeof in);
+            for (int i = 0; i < 3; i++) {
+                float *v = in + i * 64;
+                v[0] = i == 1 ? 1300 : 0, v[1] = i == 2 ? 1000 : 0, v[2] = 100, v[3] = w0[q];
+                v[12] = v[13] = v[14] = v[15] = 1;
+            }
+            GpuDraw d;
+            memset(&d, 0, sizeof d);
+            d.prim = 5, d.nverts = 3, d.color_pa = FA, d.pitch = W * 4, d.fmt = 8, d.w = W, d.h = H, d.zmax = 16777215.0f;
+            d.x1 = W, d.y1 = H, d.cmask = 0xFFFFFFFFu, d.cctl = 1, d.fcw0 = 4, d.fcw1 = 0x1400, d.psize = 4;
+            d.vs_mask = mask, d.vs_consts = consts, d.vs_key = key_of(copia, 2), d.vs_in = in;
+            CHECK(gvk_vs_prepare(d.vs_key, txt));
+            unsigned g0 = st.vs_draws;
+            memset(b, 0, W * H * 4);
+            for (int t = 0; t < 400 && st.vs_draws == g0; t++) {
+                usleep(10000);
+                shot(&d, b);
+            }
+            CHECK(st.vs_draws > g0);
+            CHECK((b[5 * W + 5] & 0xFFFFFF) == 0xFFFFFF && (b[240 * W + 320] & 0xFFFFFF) == 0xFFFFFF);
+            CHECK((b[0] & 0xFFFFFF) == 0xFFFFFF && (b[200 * W] & 0xFFFFFF) == 0xFFFFFF); /* x = 0 e y = 0 siguen en 0 */
+        }
+        nv2a_vsh_program_destroy(&pc);
+        printf("la posición copiada con w = 0: sale\n");
     }
     printf("%d programas, %d puntos: %d distintos, %d con NaN/infinito distintos; %u dibujos en la GPU, %u mientras compilaba\n",
            cuantos, pts, malos, raros, st.vs_draws, st.vs_wait);
