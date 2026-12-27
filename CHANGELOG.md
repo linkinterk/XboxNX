@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.44
+
+- **Conker: el mando en el video del inicio.** Mientras corre ese video, el juego copia sus sonidos al disco duro del Xbox y no hace caso a los botones. La 0.20.42 lo hacía copiar más rápido, pero no alcanzaba: son más datos de lo que se había calculado. Ahora, si aprietas un botón, el video se acaba ahí y sale la barra de carga del propio juego hasta que termine de copiar.
+- **Cada juego guarda su caché.** El disco del Xbox tiene 3 espacios para que los juegos copien lo que más usan, y con un cuarto juego se borra el del que lleva más tiempo sin jugarse. Por eso Conker volvía a copiar todo después de probar otros juegos. Ahora hay 7, y la copia se hace una vez. Usan más espacio de la tarjeta SD: hasta 750 MB por juego, y casi todos mucho menos.
+- `resumen.txt` dice si el juego encontró su caché o la tuvo que hacer otra vez.
+
 ## 0.20.43
 
 - **El Límite de FPS ahora es de cada juego.** Era uno solo para todos: puesto a 30 para uno, los demás también iban a 30, y Mortal Kombat: Shaolin Monks, que cuenta con 60, corría a la mitad de su velocidad. Se cambia con el juego abierto, en el menú, pestaña General, y solo vale para ese juego. Lo que estaba puesto antes ya no se usa: todos empiezan en "Según el juego".

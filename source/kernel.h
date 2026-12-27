@@ -316,6 +316,8 @@ uint32_t kmm_stack_alloc(Kernel *k, uint32_t size);
 /* kio.c: archivos, discos, enlaces simbólicos y dispositivos (etapa 3c) */
 void kio_register(Kernel *k);
 /* El disco del juego y la carpeta del disco duro virtual (se crea si falta). */
+#define K_CACHES 7 /* v0.20.44: particiones de caché del disco (en la consola, 3) */
+int kio_cache(bool *vacia);
 void kio_set_media(Kernel *k, const struct XDisc *disc, const char *hdd_root);
 /* Se cerró el último handle de un objeto archivo. */
 void kio_close(Kernel *k, uint32_t object);

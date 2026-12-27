@@ -1163,6 +1163,15 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             clave = ahora;
             fprintf(f, "Límite de FPS: %s · color de los videos: %s\n", hw_flip_min() >= 2 ? "30" : "no", color ? "de XboxNX" : "del juego");
         }
+        { /* v0.20.44: la caché del disco de este juego: si la perdió, la copia otra vez */
+            static int antes = -1;
+            bool vacia;
+            int part = kio_cache(&vacia), cl = part * 2 + vacia;
+            if (part && cl != antes) {
+                fprintf(f, "Caché del juego en el disco: partición %d de %d%s\n", part - 2, K_CACHES, vacia ? ", vacía al abrir (es la primera vez, o llegaron otros juegos)" : ", la de antes");
+            }
+            antes = cl;
+        }
         struct tm *tm = localtime(&now);
         char ts[16] = "?";
         if (tm) {
@@ -1204,7 +1213,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 unsigned best[8] = {0};
                 uint32_t bn[8] = {0};
                 for (unsigned o = 1; o < K_ORDINAL_MAX; o++) {
-                    uint32_t d = rr->counts[o] - prev[o];
+                    uint32_t d = RDELTA(rr->counts[o], prev[o]);
                     prev[o] = rr->counts[o];
                     for (int j = 0; j < 8; j++) {
                         if (d > bn[j]) {

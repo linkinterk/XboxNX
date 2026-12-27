@@ -48,11 +48,12 @@ int main(void)
         CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0); /* ya no es ese código */
     }
     { /* v0.20.42: la copia del inicio: el código nuevo, al final del encabezado, si está vacío */
-        static const uint8_t cod[37] = {0x56, 0x57, 0x6A, 1, 0x8B, 0xF8, 0xE8, 9, 9, 9, 9, 0x83, 0xC4, 4, 0x8B, 0xF0, 0xE8, 0xFB, 0x0F, 0, 0,
-                                        0x6A, 3, 0xE8, 0xF4, 0x1F, 0, 0, 0x50, 0xE8, 0xEE, 0x2F, 0, 0, 0x85, 0xC0, 0x75};
-        static const uint8_t cero[80];
-        const uint32_t va = BASE + 0x5000, cv = BASE + 0x1000 - 80;
-        uint8_t r[37], c[80];
+        static const uint8_t cod[56] = {0x56, 0x57, 0x6A, 1, 0x8B, 0xF8, 0xE8, 9, 9, 9, 9, 0x83, 0xC4, 4, 0x8B, 0xF0, 0xE8, 0xFB, 0x0F, 0, 0,
+                                        0x6A, 3, 0xE8, 0xF4, 0x1F, 0, 0, 0x50, 0xE8, 0xEE, 0x2F, 0, 0, 0x85, 0xC0, 0x75, 8,
+                                        0xF7, 0x46, 8, 0x10, 0x41, 0, 0, 0xC3, 0xA1, 9, 9, 9, 9, 0x85, 0xC0, 0x75, 9, 0xE8};
+        static const uint8_t cero[112];
+        const uint32_t va = BASE + 0x5000, cv = BASE + 0x1000 - 112;
+        uint8_t r[56], c[112];
         imagen(0x4D530051u);
         CHECK(vm_write(&vm, va, cod, sizeof(cod)));
         vm_wr32(&vm, BASE + 0x108, 0xE40);
@@ -67,6 +68,16 @@ int main(void)
         memcpy(r + 17, cod + 17, 4);
         CHECK(!memcmp(r, cod, sizeof(r))); /* solo a dónde llama */
         CHECK(vm_read(&vm, cv, c, sizeof(c)) && c[0] == 0x53 && c[7] == 0xE8 && cv + 12 + vm_rd32(&vm, cv + 8) == va + 21 + 0xFFB);
+        unsigned j = 0;
+        for (unsigned i = 0; i + 5 < sizeof(c); i++) { /* con un botón: a donde sigue cuando el video se acaba */
+            j += c[i] == 0xE9 && cv + i + 5 + vm_rd32(&vm, cv + i + 1) == va + 38 + 8 + 9;
+        }
+        CHECK(j == 1);
+        imagen(0x4D530051u); /* si lo que sigue es otra cosa, no se toca */
+        CHECK(vm_write(&vm, va, cod, sizeof(cod)) && vm_write(&vm, cv, cero, sizeof(cero)));
+        vm_wr32(&vm, BASE + 0x108, 0xE40);
+        *vm_host(&vm, va + 55) = 0x90;
+        CHECK(parches_aplicar(&vm, BASE, SPAN, 0x80014700u) == 0);
     }
     /* otro juego; apagado; dos veces; ninguna */
     imagen(0x4D530064u);

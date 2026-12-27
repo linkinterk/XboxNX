@@ -195,7 +195,7 @@ bool kernel_init(Kernel *k, Vm *vm)
         wr32(vm_host(vm, va), 10000); /* 1 ms en unidades de 100 ns */
     }
     if ((va = kernel_data_va(k, "HalDiskCachePartitionCount")) != 0) {
-        wr32(vm_host(vm, va), 3);
+        wr32(vm_host(vm, va), K_CACHES);
     }
     if ((va = kernel_data_va(k, "IdexChannelObject")) != 0) {
         /* cola de dispositivo vacía en +0x24 (KDEVICE_QUEUE) */

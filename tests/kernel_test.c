@@ -797,6 +797,39 @@ static void ocupa_tests(void)
     CHECK(!system("rm -f build-test/hdd/Partition1/TDATA/ocupa*"));
 }
 
+/* v0.20.44: una caché del disco para cada uno de siete juegos (en la consola, 3) */
+static void cache_tests(void)
+{
+    uint32_t st;
+    bool vacia;
+    CHECK(rd(kernel_data_va(&k, "HalDiskCachePartitionCount")) == K_CACHES && K_CACHES == 7);
+    CHECK(!system("rm -rf build-test/hdd/Partition[3-9] build-test/hdd/raw-partition[3-9].bin"));
+    kio_set_media(&k, k.disc, "build-test/hdd");
+    CHECK(kio_cache(&vacia) == 0 && !vacia);
+    for (int p = 3; p < 3 + K_CACHES; p++) {
+        char nm[80];
+        snprintf(nm, sizeof(nm), "\\Device\\Harddisk0\\Partition%d\\x.bin", p);
+        uint32_t h = create(nm, 0xC0100000u, 2, 0x60, &st);
+        CHECK(h && st == ST_SUCCESS && kio_cache(&vacia) == p && !vacia);
+        call("NtClose", h, 0, 0, 0, 0);
+    }
+    CHECK(!create("\\Device\\Harddisk0\\Partition10\\x.bin", 0xC0100000u, 2, 0x60, &st));
+    /* XapiFormatFATVolume: el superbloque FATX, en crudo; vacía esa y nada más */
+    uint32_t h = create("\\Device\\Harddisk0\\Partition9", 0xC0100000u, 1, 0x10, &st);
+    CHECK(h && st == ST_SUCCESS);
+    vm_write(&vm, SCRATCH + 0x1000, "FATX\1\2\3\4\40\0\0\0", 12);
+    wr(SCRATCH + 0x3C0, 0), wr(SCRATCH + 0x3C4, 0);
+    uint32_t w[8] = {h, 0, 0, 0, IOSB, SCRATCH + 0x1000, 512, SCRATCH + 0x3C0};
+    CHECK(calln("NtWriteFile", 8, w) == ST_SUCCESS);
+    uint32_t v[5] = {h, IOSB, SCRATCH + 0x3E0, 24, 3};
+    CHECK(calln("NtQueryVolumeInformationFile", 5, v) == ST_SUCCESS && rd(SCRATCH + 0x3E0) == 0x2EE00000u / 0x4000u);
+    call("NtClose", h, 0, 0, 0, 0);
+    kio_cache(&vacia);
+    CHECK(vacia && access("build-test/hdd/Partition9/x.bin", F_OK) != 0 && access("build-test/hdd/Partition8/x.bin", F_OK) == 0);
+    CHECK(!system("rm -rf build-test/hdd/Partition[3-9] build-test/hdd/raw-partition[3-9].bin"));
+    kio_set_media(&k, k.disc, "build-test/hdd");
+}
+
 static void io_tests(const char *iso)
 {
     static XDisc disc;
@@ -1281,6 +1314,7 @@ static void io_tests(const char *iso)
            k.writes);
     xdisc_close(&disc);
     ocupa_tests();
+    cache_tests();
 }
 
 /* ---- etapa 3d: sistema ---- */
@@ -1911,16 +1945,22 @@ static void sondeo_tests(void)
 
 /* v0.20.42: el video del inicio de Conker. Cada cuadro llama una vez a la función
  * de carga; aquí, una de mentira que termina un pedazo cada 3 ms. Con el parche,
- * varios pedazos por cuadro, sin pasar de unos 8 ms, y nada cuando ya terminó. */
+ * varios pedazos por cuadro, sin pasar de unos 8 ms, y nada cuando ya terminó.
+ * v0.20.44: y con un botón apretado mientras copia, el video se acaba ahí. */
 static void copia_tests(void)
 {
-    const uint32_t EN = SCRATCH + 0x570, FALTA = SCRATCH + 0x574, T0 = SCRATCH + 0x578, CUADROS = SCRATCH + 0x57C, BASE = 0x10000u, IV = SCRATCH + 0x580, PEOR = SCRATCH + 0x588;
-    unsigned cuadros[2] = {0, 0}, peor[2] = {0, 0};
-    for (int con = 0; con < 2; con++) {
+    const uint32_t EN = SCRATCH + 0x570, FALTA = SCRATCH + 0x574, T0 = SCRATCH + 0x578, CUADROS = SCRATCH + 0x57C, BASE = 0x10000u, IV = SCRATCH + 0x580, PEOR = SCRATCH + 0x588, PAD = SCRATCH + 0x590, FINV = SCRATCH + 0x5A0, VIDEO = SCRATCH + 0x5A4;
+    unsigned cuadros[3] = {0}, peor[3] = {0};
+    for (int con = 0; con < 3; con++) {
         g_pc = 0;
         const uint32_t tick = kernel_data_va(&k, "KeTickCount");
-        uint32_t botones = here();
-        b1(0xC3);
+        uint32_t botones = here();                    /* el mando: apretado (en 2, siempre; si no, cuando ya copió) */
+        b1(0x83); b1(0x3D); d4(FALTA); b1(0);         /* cmp dword [falta], 0 */
+        b1(0xB8); d4(0x10);                           /* mov eax, Start */
+        b1(con == 2 ? 0xEB : 0x74); b1(5);            /* je / jmp */
+        b1(0xB8); d4(0);
+        store_eax(PAD + 8);
+        b1(0xB8); d4(PAD); b1(0xC3);
         uint32_t cargar = here();                     /* si pasaron 3 ms desde la última: un pedazo menos */
         b1(0xA1); d4(tick);
         b1(0x2B); b1(0x05); d4(T0);                   /* sub eax, [t0] */
@@ -1946,8 +1986,15 @@ static void copia_tests(void)
         b1(0xE8); d4(gestor - (here() + 4));
         b1(0x50);
         b1(0xE8); d4(falta - (here() + 4));
-        b1(0x85); b1(0xC0); b1(0x75); b1(6);          /* sigue copiando: no mira los botones */
+        b1(0x85); b1(0xC0); b1(0x75); b1(18);         /* sigue copiando: no mira los botones */
+        b1(0xF7); b1(0x46); b1(8); d4(0x4110);        /* test dword [esi + 8], botones */
+        b1(0x74); b1(9);
         b1(0xFF); b1(0x05); d4(EN);                   /* inc dword [en] */
+        b1(0x5F); b1(0x5E); b1(0xC3);
+        b1(0xA1); d4(VIDEO);                          /* ¿sigue el video? */
+        b1(0x85); b1(0xC0); b1(0x75); b1(15);
+        b1(0xE8); d4(gestor - (here() + 4));          /* se acabó */
+        mov_mem_imm(FINV, 1);
         b1(0x5F); b1(0x5E); b1(0xC3);
         uint32_t main_va = here();
         uint32_t cuadro = here();
@@ -1964,7 +2011,10 @@ static void copia_tests(void)
         b1(0x74); b1(1); b1(0xCC);                    /* je; int3 */
         push(IV); push(0); push(0);
         kcall("KeDelayExecutionThread");              /* el resto del cuadro: 20 ms */
-        b1(0x83); b1(0x3D); d4(EN); b1(3);            /* cmp dword [en], 3 */
+        b1(0xA1); d4(FINV);
+        b1(0x6B); b1(0xC0); b1(3);                    /* imul eax, 3 */
+        b1(0x03); b1(0x05); d4(EN);                   /* add eax, [en] */
+        b1(0x83); b1(0xF8); b1(3);                    /* cmp eax, 3 */
         b1(0x72); b1((uint8_t)(cuadro - (here() + 1))); /* jb cuadro */
         push(7);
         kcall("HalReturnToFirmware");
@@ -1975,16 +2025,17 @@ static void copia_tests(void)
         if (con) {
             CHECK(parches_aplicar(&vm, BASE, CODE - BASE + sizeof(g_code), tick) == 1);
         }
-        wr(EN, 0), wr(FALTA, 40), wr(T0, 0), wr(CUADROS, 0), wr(PEOR, 0), wr(IV, (uint32_t)-200000), wr(IV + 4, 0xFFFFFFFFu);
+        wr(EN, 0), wr(FINV, 0), wr(VIDEO, 1), wr(FALTA, 40), wr(T0, 0), wr(CUADROS, 0), wr(PEOR, 0), wr(IV, (uint32_t)-200000), wr(IV + 4, 0xFFFFFFFFu);
         k.ns_per_instr = 1;
         RunState st = RUN_ACTIVE;
         for (int i = 0; i < 2000000 && st == RUN_ACTIVE; i++) {
             st = runner_slice(&g_run, 100000);
         }
-        CHECK(st == RUN_SYSTEM_STOP && !rd(FALTA) && rd(EN) == 3);
+        CHECK(st == RUN_SYSTEM_STOP && (con == 2 ? rd(FALTA) > 30 && rd(FINV) == 1 && !rd(EN) : !rd(FALTA) && rd(EN) == 3 && !rd(FINV)));
         cuadros[con] = rd(CUADROS), peor[con] = rd(PEOR);
     }
-    printf("3l la copia del inicio de Conker: %u cuadros sin el parche, %u con él (la llamada más larga, %u y %u ms)\n", cuadros[0], cuadros[1], peor[0], peor[1]);
+    printf("3l la copia del inicio de Conker: %u cuadros sin el parche, %u con él (la llamada más larga, %u y %u ms), %u con un botón apretado\n", cuadros[0], cuadros[1], peor[0], peor[1], cuadros[2]);
+    CHECK(cuadros[2] == 1);
     CHECK(cuadros[0] >= 40 && cuadros[1] * 2 < cuadros[0] && cuadros[1] >= 10);
     CHECK(peor[1] >= 6 && peor[1] <= 11);
 }

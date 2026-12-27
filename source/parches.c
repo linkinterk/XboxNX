@@ -27,11 +27,16 @@ typedef struct Parche {
  * que haga falta (el propio juego lo hace en un bucle cuando espera algo): aquí,
  * mientras quede algo por copiar, se llama durante 8 ms de cada cuadro, durmiendo
  * de a 1 ms entre una y otra, que es cuando la tarjeta trabaja.
+ * v0.20.44: y si se aprieta un botón antes de que termine, se sigue por donde
+ * sigue el juego cuando el video se acaba solo: carga el menú con su barra, que
+ * espera lo que falte. (Saltarlo de una vez no: el menú saldría sin sus sonidos.)
  * va: push esi / push edi / push 1 / mov edi, eax / call botones / add esp, 4 /
  * mov esi, eax / call CARGAR / push 3 / call GESTOR / push eax / call FALTA /
- * test eax, eax / jne (sin mirar los botones). El código nuevo va al final de la
- * página del encabezado, que está vacío, y se le llama en lugar de a CARGAR. */
-#define CUEVA_N 80u
+ * test eax, eax / jne SIGUE (sin mirar los botones) / test [esi + 8], BOTONES ...
+ * SIGUE: mov eax, [video] / test eax, eax / jne (sigue el video) / ACABA...
+ * El código nuevo va al final de la página del encabezado, que está vacío, y se
+ * le llama en lugar de a CARGAR. */
+#define CUEVA_N 112u
 #define ORD_KeDelayExecutionThread 99u
 static uint32_t destino(Vm *vm, uint32_t call) { return call + 5 + vm_rd32(vm, call + 1); }
 static unsigned cueva_copia(Vm *vm, uint32_t base, uint32_t va, uint32_t tick)
@@ -43,6 +48,12 @@ static unsigned cueva_copia(Vm *vm, uint32_t base, uint32_t va, uint32_t tick)
         !vm_host(vm, gestor) || !vm_host(vm, falta)) {
         return 0;
     }
+    uint8_t s[9], q[10]; /* desde el jne: a dónde, y los botones; y lo que hay allá */
+    if (!vm_read(vm, va + 36, s, sizeof(s)) || s[2] != 0xF7 || s[3] != 0x46 || s[4] != 0x08 || s[1] > 0x7F ||
+        !vm_read(vm, va + 38 + s[1], q, sizeof(q)) || q[0] != 0xA1 || q[5] != 0x85 || q[6] != 0xC0 || q[7] != 0x75 || q[9] != 0xE8) {
+        return 0;
+    }
+    const uint32_t acaba = va + 38 + s[1] + 9;
     unsigned n = 0;
 #define B1(x) (c[n++] = (uint8_t)(x))
 #define B4(x) do { uint32_t x_ = (x); memcpy(c + n, &x_, 4); n += 4; } while (0)
@@ -60,18 +71,27 @@ static unsigned cueva_copia(Vm *vm, uint32_t base, uint32_t va, uint32_t tick)
     B1(0xA1); B4(tick);                       /* mov eax, [KeTickCount] */
     B1(0x2B), B1(0xC3);                       /* sub eax, ebx */
     B1(0x83), B1(0xF8), B1(8);                /* cmp eax, 8 */
-    B1(0x73); const unsigned s2 = n; B1(0);   /* jae fin */
+    B1(0x73); const unsigned s2 = n; B1(0);   /* jae tope */
     B1(0x68); B4(cv + CUEVA_N - 8);           /* push &(-1 ms) */
     B1(0x6A), B1(0);                          /* push 0: no alertable */
     B1(0x6A), B1(1);                          /* push UserMode */
     B1(0xB8); B4(K_VA + K_TRAMPS + ORD_KeDelayExecutionThread * 8u);
     B1(0xFF), B1(0xD0);                       /* call eax */
     B1(0xEB); const unsigned s3 = n; B1(0);   /* jmp otra */
-    c[s1] = (uint8_t)(n - (s1 + 1)), c[s2] = (uint8_t)(n - (s2 + 1)), c[s3] = (uint8_t)(otra - (s3 + 1));
+    c[s1] = (uint8_t)(n - (s1 + 1)), c[s3] = (uint8_t)(otra - (s3 + 1));
     B1(0x5B), B1(0xC3);                       /* fin: pop ebx / ret */
+    c[s2] = (uint8_t)(n - (s2 + 1));
+    B1(0x5B);                                 /* tope: pop ebx */
+    for (unsigned i = 2; i < 9; i++) {
+        B1(s[i]);                             /* test dword [esi + 8], BOTONES */
+    }
+    B1(0x75), B1(1), B1(0xC3);                /* jne / ret: nadie apretó */
+    B1(0x83), B1(0xC4), B1(4);                /* add esp, 4: no vuelve ahí */
+    B1(0xE9); B4(acaba - (cv + n + 4));       /* jmp ACABA */
 #undef B1
 #undef B4
 #undef CALL
+    _Static_assert(CUEVA_N < 128, "saltos cortos");
     if (n > CUEVA_N - 8) {
         return 0;
     }
@@ -90,7 +110,7 @@ static const Parche k_parches[] = {
      {0x51, 0x55, 0x56, 0x8B, 0xE9, 0xE8, 0, 0, 0, 0, 0x8B, 0x75, 0x18, 0x8B, 0xC8, 0x2B, 0xCE, 0x83, 0xF9, 0x10, 0x0F, 0x82},
      {1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
      22, 19, 0x10, 0x02, NULL},
-    {0x4D530051u, "Conker: la copia del inicio, varios pedazos por cuadro",
+    {0x4D530051u, "Conker: el video del inicio se puede saltar mientras copia",
      {0x56, 0x57, 0x6A, 0x01, 0x8B, 0xF8, 0xE8, 0, 0, 0, 0, 0x83, 0xC4, 0x04, 0x8B, 0xF0, 0xE8, 0, 0, 0, 0, 0x6A, 0x03,
       0xE8, 0, 0, 0, 0, 0x50, 0xE8, 0, 0, 0, 0, 0x85, 0xC0, 0x75},
      {1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1},

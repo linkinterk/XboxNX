@@ -274,12 +274,23 @@ static bool aio_write(FILE *fp, uint32_t id, uint64_t off, uint8_t *buf, uint32_
 #define RAW_KEEP 0x80000u
 #define DISC_SECTOR 2048u
 
-/* El disco duro de la consola (8 GB): offset y tamaño de cada partición. */
+/* El disco duro de la consola (8 GB): offset y tamaño de cada partición.
+ * v0.20.44: de la 3 en adelante son la caché de los juegos, una para cada uno, y
+ * la del que lleva más tiempo sin jugarse es para el que llega. En la consola son
+ * 3: con cuatro juegos, cada uno vuelve a copiar lo suyo (Conker, más de 130 MB,
+ * y mientras no hace caso a los botones). La XDK pregunta cuántas hay
+ * (HalDiskCachePartitionCount; admite 41), así que aquí hay más, después del
+ * final del disco de siempre. Hasta la 9: una sola cifra en el nombre. */
 #define HDD_BYTES 0x1DD156000ull
-static const uint64_t k_parts[6][2] = {
+#define PARTES (3 + K_CACHES)
+#define CACHE_BYTES 0x2EE00000ull
+static const uint64_t k_parts[PARTES][2] = {
     {0x00000000ull, 0x00080000ull}, {0xABE80000ull, 0x1312D6000ull}, {0x8CA80000ull, 0x1F400000ull},
-    {0x00080000ull, 0x2EE00000ull}, {0x2EE80000ull, 0x2EE00000ull}, {0x5DC80000ull, 0x2EE00000ull},
+    {0x00080000ull, CACHE_BYTES}, {0x2EE80000ull, CACHE_BYTES}, {0x5DC80000ull, CACHE_BYTES},
+    {HDD_BYTES, CACHE_BYTES}, {HDD_BYTES + CACHE_BYTES, CACHE_BYTES},
+    {HDD_BYTES + 2 * CACHE_BYTES, CACHE_BYTES}, {HDD_BYTES + 3 * CACHE_BYTES, CACHE_BYTES},
 };
+_Static_assert(PARTES == 10, "una cifra por partición, y k_parts completa");
 
 typedef enum { F_DISC, F_HOST, F_VOLUME, F_LINK } FKind;
 
@@ -300,7 +311,7 @@ typedef struct KFile {
     bool size_ok;       /* size vale (todo lo que lo cambia pasa por aquí) */
     uint64_t size;
     unsigned reading;   /* un hilo del juego espera una lectura de este handle */
-    int partition;      /* -1 disco, 0..5 partición */
+    int partition;      /* -1 disco, 0..9 partición */
     uint64_t pos;
     unsigned dir_next;
     char mask[64];
@@ -319,7 +330,9 @@ static struct {
     char name[64];
     uint32_t object;
 } g_devices[MAX_DEVICES];
-static uint32_t g_cluster_sectors[6];
+static uint32_t g_cluster_sectors[PARTES];
+static int g_cache_part;    /* v0.20.44: la de este juego (0: no la usó) */
+static bool g_cache_vacia;  /* y si la vació al abrir */
 static uint8_t g_buf[1u << 16];
 
 /* ------------------------------------------------------------- utilidades */
@@ -481,7 +494,7 @@ static bool canon(const char *in, char *out, size_t cap)
     return true;
 }
 
-/* -1 el disco, 0..5 una partición, -2 desconocido; rel: la ruta dentro. */
+/* -1 el disco, 0..9 una partición, -2 desconocido; rel: la ruta dentro. */
 static int device_of(const char *path, const char **rel)
 {
     static const char cd[] = "\\Device\\CdRom0";
@@ -494,7 +507,7 @@ static int device_of(const char *path, const char **rel)
         const char *p = path + sizeof(hd) - 1;
         int part = *p - '0';
         p++;
-        if ((*p && *p != '\\') || part > 5) {
+        if ((*p && *p != '\\') || part >= PARTES) {
             return -2;
         }
         *rel = p;
@@ -517,7 +530,7 @@ static void mkdirs(const char *path)
     mkdir(tmp, 0775);
 }
 
-static bool g_part_hecha[6];
+static bool g_part_hecha[PARTES];
 
 /* Ruta en la SD de algo dentro de una partición, buscando cada nombre sin
  * distinguir mayúsculas. 1 si existe, 0 si solo falta el último, -1 si
@@ -525,11 +538,12 @@ static bool g_part_hecha[6];
 static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap)
 {
     size_t len = (size_t)snprintf(out, cap, "%s/Partition%d", k->hdd_root, part);
-    if (part < 0 || part > 5 || !g_part_hecha[part]) { /* v0.20.43: una vez; eran cinco idas a la SD por cada archivo abierto */
+    if (part < 0 || part >= PARTES || !g_part_hecha[part]) { /* v0.20.43: una vez; eran cinco idas a la SD por cada archivo abierto */
         mkdirs(out);
-        if (part >= 0 && part <= 5) {
+        if (part >= 0 && part < PARTES) {
             g_part_hecha[part] = true;
         }
+        g_cache_part = part >= 3 ? part : g_cache_part;
     }
     char tmp[300];
     snprintf(tmp, sizeof(tmp), "%s", rel);
@@ -794,7 +808,7 @@ static KFile *host_opened(const char *host)
 static struct {
     bool ok;
     uint64_t usado;
-} g_ocupa[6];
+} g_ocupa[PARTES];
 
 static uint64_t en_clusters(int part, uint64_t n)
 {
@@ -804,7 +818,7 @@ static uint64_t en_clusters(int part, uint64_t n)
 
 static void ocupa_cambio(int part, uint64_t antes, uint64_t ahora)
 {
-    if (part >= 1 && part <= 5 && g_ocupa[part].ok) {
+    if (part >= 1 && part < PARTES && g_ocupa[part].ok) {
         uint64_t mas = g_ocupa[part].usado + en_clusters(part, ahora), menos = en_clusters(part, antes);
         g_ocupa[part].usado = mas > menos ? mas - menos : 0;
     }
@@ -812,7 +826,7 @@ static void ocupa_cambio(int part, uint64_t antes, uint64_t ahora)
 
 static void ocupa_olvidar(int part)
 {
-    if (part >= 1 && part <= 5) {
+    if (part >= 1 && part < PARTES) {
         g_ocupa[part].ok = false;
     }
 }
@@ -2280,6 +2294,7 @@ static uint64_t NtWriteFile(KCall *c)
             g_cluster_sectors[raw] = get32(g_buf + 8);
             remove_tree(f->host, false);
             ocupa_olvidar(raw);
+            g_cache_vacia = true;
         }
         io_moved(f, named, off + len);
         return io_finish(c, f, ST_SUCCESS, len, true);
@@ -2598,7 +2613,7 @@ static uint32_t volume_info(Kernel *k, const KFile *f, uint32_t cls, uint32_t bu
             spu = 1;
             bps = 2048;
         } else {
-            int part = f->partition >= 1 && f->partition <= 5 ? f->partition : 1;
+            int part = f->partition >= 1 && f->partition < PARTES ? f->partition : 1;
             spu = cluster_sectors(k, part);
             bps = 512;
             uint64_t cluster = (uint64_t)spu * 512u, size = k_parts[part][1];
@@ -2873,7 +2888,7 @@ static uint32_t disk_ioctl(Kernel *k, const KFile *f, uint32_t code, uint32_t ou
     int part = f->partition;
     uint8_t o[32];
     memset(o, 0, sizeof(o));
-    if (part < 0 || part > 5) {
+    if (part < 0 || part >= PARTES) {
         *status = ST_INVALID_DEVICE_REQUEST;
         return 0;
     }
@@ -3283,6 +3298,13 @@ void kio_exit(void)
     g_aio.quit = false;
 }
 
+/* La partición de caché de este juego (0: no la usa), y si la vació al abrir. */
+int kio_cache(bool *vacia)
+{
+    *vacia = g_cache_vacia;
+    return g_cache_part;
+}
+
 void kio_set_media(Kernel *k, const XDisc *disc, const char *hdd_root)
 {
     ard_exit(); /* lecturas en curso de la sesión anterior */
@@ -3291,6 +3313,8 @@ void kio_set_media(Kernel *k, const XDisc *disc, const char *hdd_root)
     snprintf(k->hdd_root, sizeof(k->hdd_root), "%s", hdd_root);
     memset(g_part_hecha, 0, sizeof(g_part_hecha));
     memset(g_ocupa, 0, sizeof(g_ocupa));
+    g_cache_part = 0;
+    g_cache_vacia = false;
     mkdirs(k->hdd_root);
 }
 
