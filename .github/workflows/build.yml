@@ -53,6 +53,7 @@ jobs:
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/vibra_test tests/vibra_test.c source/vibra.c source/usb/xid.c && ASAN_OPTIONS=detect_leaks=0 ./build-test/vibra_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/parches_test tests/parches_test.c source/parches.c source/vm.c && ASAN_OPTIONS=detect_leaks=0 ./build-test/parches_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/agacha_test tests/agacha_test.c source/agacha.c -lm && ./build-test/agacha_test
+          gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/qr_test tests/qr_test.c source/qr.c && ./build-test/qr_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/sound_test tests/sound_test.c source/sound.c source/estira.c source/apu/vp/resample.c -lm && ASAN_OPTIONS=detect_leaks=0 ./build-test/sound_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize=alignment -g -Isource -o build-test/arc_test tests/arc_test.c source/descomprime.c source/7z/*.c && ASAN_OPTIONS=allocator_may_return_null=1 timeout 300 python3 tests/arc_test.py ./build-test/arc_test # v0.20.45
           python3 tools/pagina.py --revisa

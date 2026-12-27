@@ -275,6 +275,8 @@ typedef struct Kernel {
     unsigned hambrientos, impulsos; /* turnos dados así */
     unsigned excepciones;        /* v0.20.37: las que lanzó el juego */
     char excepcion[96];          /* la última */
+    unsigned dsp_esperas;        /* v0.20.48: esperas al DSP de los efectos (kps_espera_dsp), y cuánto tiempo del juego */
+    uint64_t dsp_ns;
     unsigned pasadas;            /* v0.20.36: esperas a la GPU que ya habían pasado (kps_espera_pasada) */
 } Kernel;
 
@@ -374,6 +376,7 @@ void kps_apc_return(Kernel *k, struct Cpu *c);
 uint32_t kernel_status_to_dos(uint32_t status);
 /* El hilo actual espera en un bucle: si nadie más puede correr, el tiempo
  * virtual salta al siguiente evento (como mucho 20 ms). */
+bool kps_espera_dsp(Kernel *k, uint32_t va); /* v0.20.48: el bucle mira va: si espera al DSP de los efectos, se atiende aquí */
 void kps_idle_skip(Kernel *k, bool own); /* own: el bucle solo mira variables del juego */
 /* Avanza el tiempo, dispara temporizadores, despierta esperas y elige el
  * siguiente hilo (o un DPC). Devuelve false si no hay nada que correr. */

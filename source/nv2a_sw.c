@@ -2791,10 +2791,10 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         d.fmt = 5, d.pitch = t->pitch / t->bpp * 4;
     }
     /* y las de 16 lineales: el resplandor de Mortal Kombat: Shaolin Monks lo
-     * hacía la CPU, 75 de los 82 ms de cada cuadro. Tan ancha como la pantalla
-     * puede ser la pantalla, y esa sale de la RAM. */
-    if (!t->swz && t->bpp == 2 && t->fmt <= 3 && t->pitch < 640 * 2 && gpu_vulkan()) {
-        d.b8 = 3;
+     * hacía la CPU, 75 de los 82 ms de cada cuadro. v0.20.48: también la
+     * pantalla, si es de 16 bits (Max Payne): 130 ms por cuadro. */
+    if (!t->swz && t->bpp == 2 && t->fmt <= 3 && gpu_vulkan()) {
+        d.b8 = t->fmt == 3 ? 3 : 4;
         d.fmt = 5, d.pitch = t->pitch * 2;
     }
     d.w = (int)(t->pitch / (t->bpp ? t->bpp : 4));

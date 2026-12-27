@@ -509,11 +509,12 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_
         dsp_start_frame(d->gp.dsp);
         d->gp.dsp->core.is_idle = false;
         d->gp.dsp->core.cycle_count = 0;
-        /* hakuX: while a vCPU waits (mcpx_apu_spin_wait), up to one
-         * hardware frame of cycles (160 MHz / 1500 Hz) */
-        bool boost = !d->gp.realtime &&
-                     apu_ld(&d->gp_boost_until_us) >
-                         apu_host_us();
+        /* hakuX: while a vCPU waits, up to one hardware frame of cycles
+         * (160 MHz / 1500 Hz). XboxNX: v0.20.48, por cuadros (apu_gp_espera) */
+        bool boost = !d->gp.realtime && __atomic_load_n(&d->gp_boost_frames, __ATOMIC_ACQUIRE) > 0;
+        if (boost) {
+            __atomic_fetch_sub(&d->gp_boost_frames, 1, __ATOMIC_ACQ_REL);
+        }
         /* XboxNX: a lo sumo 8 cuadros de ciclos (un programa que nunca
          * termina su cuadro no cuelga al juego) */
         do {

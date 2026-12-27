@@ -716,11 +716,11 @@ static void clear_color(Kernel *k, uint32_t flags)
     if (swz) {
         return;
     }
-    if (bpp == 2 && pitch < 640 * 2 && gpu_enabled() && gpu_vulkan() && (flags & 0x70)) { /* v0.20.39: de 16 bits, también en la gráfica */
+    if (bpp == 2 && gpu_enabled() && gpu_vulkan() && (flags & 0x70)) { /* v0.20.39: de 16 bits, también en la gráfica */
         const uint32_t c = val, r = fmt == 3 ? c >> 11 & 31 : c >> 10 & 31, g = fmt == 3 ? (c >> 5 & 63) * 255 / 63 : (c >> 5 & 31) * 255 / 31;
         const unsigned m = (flags & 0x10 ? 4u : 0) | (flags & 0x20 ? 2u : 0) | (flags & 0x40 ? 1u : 0);
         if (gpu_clear_color(base, pitch * 2, (int)y2, (int)x1, (int)y1, (int)x2, (int)y2,
-                            0xFF000000u | r * 255 / 31 << 16 | g << 8 | (c & 31) * 255 / 31, m | 8u | 3u << 5)) {
+                            0xFF000000u | r * 255 / 31 << 16 | g << 8 | (c & 31) * 255 / 31, m | 8u | (fmt == 3 ? 3u : 4u) << 5)) {
             g_hw.st.clears++;
             return;
         }
@@ -769,6 +769,10 @@ static unsigned inline_stride(void)
  * puesto otro destino (una textura con swizzle de la pantalla de carga): se
  * mostraba ese, leído como 640x480, y se veía como ruido de colores. */
 static uint32_t g_screen_target;
+/* v0.20.48: la última del ancho exacto de la pantalla en la que se dibujó, y si
+ * fue en este cuadro (con antialiasing hay otra, del doble: esa no se muestra) */
+static uint32_t g_exact_target;
+static bool g_exact_now;
 
 static bool screen_like(void)
 {
@@ -784,6 +788,10 @@ static void note_screen(void)
 {
     if (screen_like()) {
         g_screen_target = dma_base(g_hw.color_inst) + g_hw.color_offset;
+        if (g_hw.av_pitch && (g_hw.surf_pitch & 0xFFFF) == g_hw.av_pitch) {
+            g_exact_target = g_screen_target;
+            g_exact_now = true;
+        }
     }
 }
 
@@ -1102,6 +1110,10 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
         uint32_t done = !g_hw.color_inst ? 0 : screen_like() || !g_screen_target
                                                   ? dma_base(g_hw.color_inst) + g_hw.color_offset
                                                   : g_screen_target;
+        if (g_exact_now && done && (g_hw.surf_pitch & 0xFFFF) != g_hw.av_pitch) {
+            done = g_exact_target;
+        }
+        g_exact_now = false;
         if (done && !screen_like()) {
             g_hw.st.flip_other++;
         }
@@ -1763,6 +1775,9 @@ bool hw_next_event(const Kernel *k, uint64_t *ns)
 void hw_set_display(Kernel *k, uint32_t format, uint32_t pitch, uint32_t fb)
 {
     (void)k;
+    /* v0.20.48: el ancho, para saber qué superficie es la pantalla */
+    gpu_display_mode(pitch / (format == 0x10 || format == 0x11 || format == 0x1C ? 2 : 4),
+                     (g_hw.av_pitch && g_hw.av_pitch != pitch) || (g_hw.av_format && g_hw.av_format != format));
     g_hw.av_format = format;
     g_hw.av_pitch = pitch;
     g_hw.av_fb = fb;

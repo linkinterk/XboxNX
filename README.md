@@ -42,7 +42,7 @@ crea XboxNX. Las primeras partidas dan más tirones, mientras se preparan los ef
 ### Pasar juegos por Wi-Fi
 
 1. En la biblioteca: **+ y −** → **General** → **Pasar juegos por Wi-Fi** (si no hay ningún juego, basta **A**).
-2. En la computadora o el teléfono, en el mismo Wi-Fi, abre el navegador y escribe la dirección que sale en la consola, por ejemplo `192.168.1.7:8080`.
+2. Con el teléfono, en el mismo Wi-Fi, escanea el código QR de la pantalla y se abre la página. En la computadora, abre el navegador y escribe la dirección que sale al lado, por ejemplo `192.168.1.7:8080`.
 3. Elige tus ISO. Al terminar, **B** en la consola, y ya están en la biblioteca.
 
 **De una Switch a otra**, sin computadora: abre esa misma pantalla en las dos (con XboxNX 0.20.38 o más nueva). En la que tiene

@@ -37,6 +37,8 @@ void apu_tick(struct Kernel *k);
 bool apu_next_frame(uint64_t *ns);
 bool apu_irq(void);
 bool apu_busy(void);
+bool apu_gp_espera(uint32_t pa);   /* v0.20.48: el juego da vueltas mirando pa: ¿es del DSP de los efectos? (y que se apure) */
+uint64_t apu_espera(uint64_t max); /* espera de verdad a que el hilo del sonido termine lo que tiene; devuelve cuánto */
 /* Los DSP completos (true: los efectos del juego, muy lento en la Switch) o
  * la mezcla directa de las voces. Vale desde el próximo apu_init. */
 void apu_set_dsp(bool on);

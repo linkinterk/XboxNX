@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "cpu.h"
+#include "apu/apu.h"
 #include "hw.h"
 #include "kernel.h"
 #define EXC_SOLO_ENTRADAS
@@ -858,6 +859,41 @@ static uint64_t recuperar(Kernel *k, uint64_t max)
     uint64_t n = (uint64_t)atras < max ? (uint64_t)atras : max;
     k->now_ns += n;
     return n;
+}
+
+/* v0.20.48: el juego espera a que el DSP de los efectos lea una orden (ver
+ * apu_gp_espera). El tiempo salta al próximo cuadro del sonido; si el hilo que
+ * los hace todavía está en uno, se le espera de verdad: saltando, el reloj del
+ * juego se iría por delante de él. */
+bool kps_espera_dsp(Kernel *k, uint32_t va)
+{
+    const uint8_t *h = va >= 0xF0000000u ? NULL : vm_host(k->vm, va);
+    if (!h || h < k->vm->ram || h >= k->vm->ram + VM_RAM_SIZE || !apu_gp_espera((uint32_t)(h - k->vm->ram))) {
+        return false;
+    }
+    if (k->in_isr || k->in_dpc) {
+        return false;
+    }
+    int prio = k->cur >= 0 ? k->threads[k->cur].priority : -1000;
+    for (int i = 0; i < K_MAX_THREADS; i++) {
+        const KThread *t = &k->threads[i];
+        if (i != k->cur && t->state == KT_READY && !t->suspend && t->priority >= prio) {
+            return false; /* que ese rato lo use el otro */
+        }
+    }
+    uint64_t t0 = k->now_ns, sig, otro;
+    uint64_t w = apu_espera(2000000u);
+    if (w) {
+        k->now_ns += w;
+    } else if (apu_next_frame(&sig) && sig > t0) {
+        k->now_ns = kps_next_deadline(k, &otro) && otro > t0 && otro < sig ? otro : sig;
+    } else {
+        return false;
+    }
+    k->dsp_esperas++;
+    k->dsp_ns += k->now_ns - t0;
+    k->idle_ns_skipped += k->now_ns - t0;
+    return true;
 }
 
 void kps_idle_skip(Kernel *k, bool own)

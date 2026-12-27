@@ -92,7 +92,7 @@ typedef struct MCPXAPUState {
     int64_t frame_count_time_ms;
     int64_t next_frame_time_us;
     bool pace_gp;               /* pace the GP frames of this EP frame */
-    int64_t gp_boost_until_us;  /* a CPU thread waits; GP frames run to completion */
+    int gp_boost_frames;        /* XboxNX: el juego espera al GP: tantos cuadros suyos, enteros (apu_gp_espera) */
 
     /* the guest's ISTS writes (its acknowledges), and the frame thread's
      * once-a-second look at states that last (apu.c stuck_check) */

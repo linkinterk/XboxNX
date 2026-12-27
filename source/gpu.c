@@ -5010,6 +5010,15 @@ bool gpu_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1,
     return true;
 }
 
+void gpu_display_mode(uint32_t w, bool otro)
+{
+#ifdef XBOXNX_VULKAN
+    gvk_display_mode(w, otro);
+#else
+    (void)w, (void)otro;
+#endif
+}
+
 void gpu_flush_surface_async(uint32_t pa)
 {
     if (!Q.on) {
@@ -5290,6 +5299,7 @@ uint32_t gpu_query_collect(void) { return 0; }
 void gpu_query_reset(void) {}
 bool gpu_query_report(uint32_t pa, uint64_t stamp) { (void)pa, (void)stamp; return false; }
 void gpu_flush_surface_async(uint32_t pa) { (void)pa; }
+void gpu_display_mode(uint32_t w, bool otro) { (void)w, (void)otro; }
 int gpu_frames_behind(void) { return -1; }
 void gpu_prof_text(char *out, size_t n) { if (n) out[0] = 0; }
 void gpu_fsx_set(int mode) { (void)mode; }

@@ -5,6 +5,7 @@
  * superficies grises y el verde de la época de Xbox aclarado para leerse.
  */
 #include "net.h"
+#include "qr.h"
 #include "ui.h"
 #include "actualizar.h"
 #include "enviar.h"
@@ -1239,10 +1240,15 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                         const KExport *ke = kernel_export(best[j]);
                         fprintf(f, " %s×%u", ke ? ke->name : "?", bn[j]);
                     }
-                    static unsigned pwz;
-                    unsigned wz = rr->k ? rr->k->waits_zero : 0;
-                    fprintf(f, " · esperas de plazo 0 sin cumplir %u · esperas a la GPU preguntando: %u\n", wz - pwz, rr->k ? rr->k->sondeos : 0);
-                    pwz = wz;
+                    static unsigned pwz, pde;
+                    static uint64_t pdn;
+                    unsigned wz = rr->k ? rr->k->waits_zero : 0, de = rr->k ? rr->k->dsp_esperas : 0;
+                    uint64_t dn = rr->k ? rr->k->dsp_ns : 0;
+                    if (de < pde || dn < pdn) {
+                        pde = 0, pdn = 0; /* otro juego */
+                    }
+                    fprintf(f, " · esperas de plazo 0 sin cumplir %u · esperas a la GPU preguntando: %u · al DSP del sonido: %u (%llu ms)\n", wz - pwz, rr->k ? rr->k->sondeos : 0, de - pde, (unsigned long long)((dn - pdn) / 1000000u));
+                    pwz = wz, pde = de, pdn = dn;
                 }
                 if (rr->k) { /* v0.20.35: en qué hilo se va el tiempo, y dónde esperan */
                     static uint64_t p_ins[K_MAX_THREADS];
@@ -2298,6 +2304,35 @@ static void draw_versions(const UiState *s)
 
 /* ---- v0.20.30: pasar juegos ---- */
 
+/* v0.20.48: la dirección de la página como código QR; devuelve cuánto mide de lado */
+static int dibuja_qr(const char *ip, int x, int y)
+{
+    static bool q[QR_N][QR_N];
+    static char hecho[40];
+    static bool sirve;
+    char u[64];
+    const int m = 6, borde = 3 * m, lado = QR_N * m + 2 * borde + 2 * m;
+    snprintf(u, sizeof(u), "http://%s:%d/", ip, REC_WEB);
+    if (strcmp(u, hecho)) {
+        snprintf(hecho, sizeof(hecho), "%s", u);
+        sirve = qr_hacer(u, q);
+    }
+    gfx_rrect(x, y, lado, lado, 12, HEX(0xFFFFFF)); /* blanco alrededor: 4 módulos */
+    for (int f = 0; sirve && f < QR_N; f++) {
+        for (int c = 0; c < QR_N; c++) {
+            int n = 0;
+            while (c + n < QR_N && q[f][c + n]) {
+                n++;
+            }
+            if (n) {
+                gfx_rect(x + borde + m + c * m, y + borde + m + f * m, n * m, m, HEX(0x000000));
+                c += n;
+            }
+        }
+    }
+    return lado;
+}
+
 static void draw_recibir(const UiState *s)
 {
     const RecInfo *r = &s->rec;
@@ -2312,22 +2347,30 @@ static void draw_recibir(const UiState *s)
         gfx_text(x + 28, y + 30, 26, C_WARN, r->ip[0] ? "No se puede todavía" : "Sin Wi-Fi");
         gfx_text_fit(x + 28, y + 76, 19, w - 56, C_ON_VAR, r->ip[0] ? r->error : "Conecta la consola en sus ajustes de Internet.");
     } else {
-        static const char *const paso[] = {"Computadora o teléfono en el mismo Wi-Fi",
-                                           "Abre su navegador (Chrome, Edge...) y escribe:", "Elige tus ISO (o .zip y .7z) en la página"};
-        int py[] = {y + 30, y + 92, y + 268};
+        static const char *const paso[] = {"Teléfono o computadora en el mismo Wi-Fi",
+                                           "Teléfono: escanea el código con la cámara", "Elige tus ISO (o .zip y .7z) en la página"};
+        const int py[] = {y + 20, y + 66, y + 332};
         for (int i = 0; i < 3; i++) {
             char n[2] = {(char)('1' + i), 0};
             gfx_circle(x + 44, py[i] + 14, 17, C_GREEN_BG);
             gfx_text_center(x + 27, 34, py[i] + 3, 20, C_GREEN, n);
             gfx_text_fit(x + 76, py[i] + 3, 19, w - 100, C_ON, paso[i]);
         }
-        gfx_rrect(x + 28, y + 138, w - 56, 96, 18, C_GREEN_BG);
+        const int lado = dibuja_qr(r->ip, x + 28, y + 108), x2 = x + 28 + lado + 24, w2 = x + w - 24 - x2;
+        gfx_text_fit(x2, y + 116, 18, w2, C_ON_VAR, "Computadora: escribe");
+        gfx_text_fit(x2, y + 140, 18, w2, C_ON_VAR, "esto en el navegador");
+        gfx_rrect(x2, y + 176, w2, 76, 18, C_GREEN_BG);
         snprintf(t, sizeof(t), "%s:%d", r->ip, REC_WEB);
-        gfx_text_center(x + 28, w - 56, y + 162, 42, C_GREEN, t);
-        gfx_rect(x + 28, y + 330, w - 56, 1, C_OUTLINE);
-        gfx_text(x + 28, y + 352, 18, C_ON_VAR, "¿Usas un programa de FTP? Conéctalo a:");
-        snprintf(t, sizeof(t), "%s   puerto %d   (sin usuario ni clave)", r->ip, REC_FTP);
-        gfx_text_fit(x + 28, y + 382, 20, w - 56, C_ON, t);
+        int tam = 34;
+        while (tam > 14 && gfx_text_width(tam, t) > w2 - 24) {
+            tam--;
+        }
+        gfx_text_center(x2, w2, y + 214 - tam * 5 / 8, tam, C_GREEN, t);
+        gfx_text_fit(x2, y + 270, 16, w2, C_ON_VAR, "Las dos cosas abren");
+        gfx_text_fit(x2, y + 292, 16, w2, C_ON_VAR, "la misma página.");
+        gfx_rect(x + 28, y + 382, w - 56, 1, C_OUTLINE);
+        snprintf(t, sizeof(t), "FTP: %s   puerto %d   (sin usuario ni clave)", r->ip, REC_FTP);
+        gfx_text_fit(x + 28, y + 398, 17, w - 56, C_ON_VAR, t);
         gfx_rect(x + 28, y + 428, w - 56, 1, C_OUTLINE);
         if (r->notras) { /* v0.20.38 */
             snprintf(t, sizeof(t), r->notras == 1 ? "Se ve otra Switch: %s" : "Se ven otras Switch: %s y %d más", r->otra[0].nombre, r->notras - 1);

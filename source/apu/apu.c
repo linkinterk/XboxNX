@@ -326,6 +326,7 @@ static void route(uint32_t *off, ApuRead *rd, ApuWrite *wr)
  * a que terminara el cuadro de audio en el otro núcleo. */
 static volatile bool g_dsp_busy; /* el hilo de los cuadros corre el DSP sin g_mx */
 static pthread_cond_t g_cv_dsp = PTHREAD_COND_INITIALIZER;
+static volatile bool g_en_cuadro; /* v0.20.48: haciendo un cuadro (ya descontado de g_next_frame_ns) */
 static volatile bool g_sleeping; /* el hilo de los cuadros espera (hay que avisarle) */
 static volatile bool g_quit; /* al salir de la app: el hilo de los cuadros termina */
 
@@ -493,6 +494,7 @@ static void se_frame_(MCPXAPUState *d)
         pthread_mutex_unlock(&d->lock);
         mx_lock();
         g_dsp_busy = false;
+        g_en_cuadro = false;
         pthread_cond_broadcast(&g_cv_dsp);
     } else {
         mcpx_apu_dsp_frame(d, mixbins);
@@ -525,6 +527,7 @@ static void run_frames(MCPXAPUState *d, uint64_t now)
         __atomic_store_n(&g_next_frame_ns, now - 100000000ull, __ATOMIC_RELAXED);
     }
     while (g_next_frame_ns <= now && !g_quit) {
+        g_en_cuadro = g_thread_on;
         __atomic_store_n(&g_next_frame_ns, g_next_frame_ns + GP_FRAME_NS, __ATOMIC_RELAXED);
         uint32_t fectl = d->regs[NV_PAPU_FECTL];
         if (GET_MASK(d->regs[NV_PAPU_SECTL], NV_PAPU_SECTL_XCNTMODE) == NV_PAPU_SECTL_XCNTMODE_OFF ||
@@ -540,6 +543,7 @@ static void run_frames(MCPXAPUState *d, uint64_t now)
         apu_spin_lock(&d->vp.walk_spin);
         if (frames_stopped(d)) {
             apu_spin_unlock(&d->vp.walk_spin);
+            g_en_cuadro = false;
             /* VOICE_OFF esperando cuadros que no vienen: avisados a los 64 */
             if (!mcpx_apu_vp_off_pending()) {
                 g_off_frames = 0;
@@ -687,6 +691,54 @@ bool apu_busy(void)
 {
     return g_thread_on && g_state &&
            __atomic_load_n(&g_target_ns, __ATOMIC_RELAXED) >= __atomic_load_n(&g_next_frame_ns, __ATOMIC_RELAXED);
+}
+
+/* v0.20.48: el juego le dejó una orden al DSP de los efectos (el GP) y da vueltas
+ * hasta que la lea: DirectSound hace eso en CommitEffectData. En un Xbox el DSP
+ * termina su programa en cada cuadro (0,67 ms), pero aquí solo se le dan 1000
+ * instrucciones, porque lo que calcula no se oye (se mezclan las voces
+ * directas): con los efectos de Black tardaba unos 20 cuadros en leerla, y el
+ * juego perdía ahí 26 ms de cada uno de los suyos. Si lo que mira (pa) está en
+ * la memoria del GP, sus próximos cuadros van enteros. */
+bool apu_gp_espera(uint32_t pa)
+{
+    MCPXAPUState *d = __atomic_load_n(&g_state, __ATOMIC_ACQUIRE);
+    const uint32_t anda = NV_PAPU_GPRST_GPRST | NV_PAPU_GPRST_GPDSPRST;
+    if (!d || (d->gp.regs[NV_PAPU_GPRST] & anda) != anda) {
+        return false;
+    }
+    uint32_t t = d->regs[NV_PAPU_GPSADDR], n = d->regs[NV_PAPU_GPSMAXSGE];
+    for (uint32_t i = 0; i <= n && i < 64 && t + i * 8 + 4 <= d->ram_size && t + i * 8 >= t; i++) {
+        uint32_t pag;
+        memcpy(&pag, d->ram_ptr + t + i * 8, 4);
+        if (((pag ^ pa) & ~0xFFFu) == 0) {
+            __atomic_store_n(&d->gp_boost_frames, 3, __ATOMIC_RELEASE);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Espera de verdad, a lo sumo max, a que el hilo de los cuadros se ponga al
+ * día; devuelve cuánto (0: no tenía nada que hacer). */
+uint64_t apu_espera(uint64_t max)
+{
+    if (!g_thread_on || !(apu_busy() || g_en_cuadro)) {
+        return 0;
+    }
+    uint64_t t0 = mono_ns(), t = 0;
+    pthread_mutex_lock(&g_mx);
+    while ((apu_busy() || g_en_cuadro) && !g_quit && t < max) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        uint64_t ns = (uint64_t)ts.tv_nsec + (max - t);
+        ts.tv_sec += (time_t)(ns / 1000000000u);
+        ts.tv_nsec = (long)(ns % 1000000000u);
+        pthread_cond_timedwait(&g_cv_dsp, &g_mx, &ts);
+        t = mono_ns() - t0;
+    }
+    pthread_mutex_unlock(&g_mx);
+    return t;
 }
 
 void apu_set_dsp(bool on) { g_apu_config.use_dsp = on; }

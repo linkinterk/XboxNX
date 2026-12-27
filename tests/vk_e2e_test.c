@@ -58,6 +58,9 @@ static float g_w, g_clip;
 static int g_corre;
 static unsigned g_fmt;  /* el formato de la textura, si no es A8R8G8B8 */
 static bool g_escribe; /* con zeta: escribe la profundidad */
+static unsigned g_b8;  /* la superficie es de 8 o 16 bits (GpuDraw.b8) */
+static int g_dw;       /* el ancho del destino, si no es el de la pantalla */
+static float g_esc = 1; /* la coordenada de la textura, por cuánto */
 static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, uint32_t zeta, bool query)
 {
     static float v[4 * GPU_VERT_FLOATS];
@@ -68,7 +71,7 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
         float *o = v + i * GPU_VERT_FLOATS;
         o[0] = (float)X[i], o[1] = (float)Y[i], o[2] = 8000000.0f, o[3] = 1;
         o[4] = o[5] = o[6] = o[7] = 1;
-        o[12] = (float)(X[i] + g_corre), o[13] = (float)Y[i], o[15] = 1;
+        o[12] = (float)(X[i] + g_corre) * g_esc, o[13] = (float)Y[i], o[15] = 1;
     }
     d.prim = 8, d.nverts = 4, d.verts = v, d.color_pa = dst, d.pitch = W * 4, d.fmt = 8, d.w = W, d.h = H, d.x1 = W, d.y1 = H;
     d.zmax = 16777215.0f, d.cmask = 0x01010101, d.cctl = 1;
@@ -77,6 +80,8 @@ static void quad(uint32_t dst, uint32_t tex_pa, int x0, int y0, int x1, int y1, 
     d.c_ocw[0] = d.a_ocw[0] = 0xC0, d.fcw0 = 0x0C, d.fcw1 = 0x1C00;
     d.query = query;
     if (g_escribe) d.dmask = true;
+    if (g_dw) d.w = d.x1 = g_dw, d.pitch = (uint32_t)g_dw * 4;
+    if (g_b8) d.b8 = g_b8, d.fmt = 5, d.cmask &= 0xFFFFFF;
     d.epoch = g_gpu_epoch;
     if (g_w > 0) {
         d.wbuf = true, d.clip_min = g_clip, d.dmask = true;
@@ -115,6 +120,112 @@ static uint64_t cuadro(int reps, uint32_t *out)
     sw_frame_end();
     memcpy(out, ram + FA, W * H * 4);
     return t0;
+}
+
+/* v0.20.48: la pantalla de 16 bits (Max Payne, y muchos). La dibuja la gráfica,
+ * y a la RAM va de 16 bits: antes iba como de 32 y tapaba el doble, los vértices
+ * del juego incluidos. */
+static void pantalla16(void)
+{
+    for (unsigned f = 0; f < 2; f++) { /* R5G6B5 y X1R5G5B5 */
+        const uint32_t a = 0x02400000u + f * 0x200000u, n = W * H * 2;
+        uint16_t *p = (uint16_t *)(void *)(ram + a);
+        memset(p, 0xA5, 2 * n);
+        gpu_display_mode(0, true);
+        const uint16_t fondo = f ? 0x8000 | 4 << 10 | 8 << 5 | 24 : 4 << 11 | 16 << 5 | 24;
+        g_b8 = 3 + f;
+        for (int k = 0; k < 5; k++) {
+            CHECK(gpu_clear_color(a, W * 4, H, 0, 0, W, H, 0xFF2040C0u, 0xFu | g_b8 << 5));
+            quad(a, 0, 100 + k, 100, 200, 200, 0, false);
+            gpu_flush_surface_async(a), gpu_end_frame();
+        }
+        gpu_flush_surface(a);
+        gpu_flush_all();
+        CHECK(p[0] == fondo && p[W * H - 1] == fondo && p[150 * W + 150] == 0xFFFF && p[150 * W + 200] == fondo);
+        unsigned mal = 0;
+        for (uint32_t i = W * H; i < 2 * W * H; i++) mal += p[i] != 0xA5A5;
+        CHECK(!mal); /* lo que está después, igual */
+        g_b8 = 0;
+        /* y por los métodos del NV2A: sin pasar por el procesador */
+        static uint32_t b[W * H];
+        const uint32_t px0 = p[150 * W + 150];
+        sw_method(0x210, a), sw_method(0x208, f ? 0x121 : 0x123), sw_method(0x20C, W * 2 | W * 2 << 16);
+        const unsigned long long d0 = gpu_stats()->draws;
+        cuadro(1, b);
+        gpu_flush_surface(a);
+        gpu_flush_all();
+        CHECK(gpu_stats()->draws > d0);
+        unsigned otros = 0;
+        mal = 0;
+        for (uint32_t i = 0; i < W * H; i++) otros += p[i] != fondo && p[i] != px0;
+        for (uint32_t i = W * H; i < 2 * W * H; i++) mal += p[i] != 0xA5A5;
+        printf("pantalla de 16 bits (%s): %u puntos de la malla, %u tapados después\n", f ? "555" : "565", otros, mal);
+        CHECK(otros > 10000 && !mal);
+        sw_method(0x210, FA), sw_method(0x208, 0x128), sw_method(0x20C, W * 4 | W * 4 << 16);
+    }
+    gpu_display_mode(0, true);
+    for (int k = 0; k < 3; k++) gpu_flush_surface_async(FA), gpu_end_frame();
+}
+
+/* v0.20.48: con antialiasing, el juego dibuja en una superficie del doble de
+ * ancho y la reduce a la pantalla (Max Payne). La pantalla sigue siendo de su
+ * medida, sale entera, y al juego siguiente no le queda nada. */
+static void doble_ancho(void)
+{
+    const uint32_t A = 0x02800000u, F[2] = {0x02B00000u, 0x02D00000u};
+    static uint32_t b[W * H];
+    gpu_display_mode(W, true);
+    /* antes, sin antialiasing: la misma memoria fue pantalla */
+    for (int k = 0; k < 3; k++) {
+        gpu_clear_color(A, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        quad(A, 0, 0, 0, 10, 10, 0, false);
+        gpu_flush_surface_async(A), gpu_end_frame();
+    }
+    int mal = 0;
+    for (int k = 0; k < 12; k++) {
+        const uint32_t f = F[k & 1];
+        gpu_clear_color(A, 2 * W * 4, H, 0, 0, 2 * W, H, 0xFF103050u, 0xF);
+        g_dw = 2 * W;
+        quad(A, 0, 1000, 100, 1200, 300, 0, false); /* en la mitad derecha */
+        g_dw = 0;
+        g_rw = 2 * W, g_esc = 0;
+        gpu_clear_color(f, W * 4, H, 0, 0, W, H, 0xFFFF0000u, 0xF);
+        g_esc = 2;
+        /* el alto no se escala: solo se mira en x */
+        quad(f, A, 0, 0, W, H, 0, false);
+        g_esc = 1, g_rw = 0;
+        gpu_flush_surface_async(f);
+        gpu_flush_surface(f);
+        gpu_end_frame();
+        gpu_flush_all();
+        memcpy(b, ram + f, sizeof b);
+        if (k >= 4) { /* ya se sabe cuáles son las pantallas */
+            mal += (b[100 * W + 100] & 0xFFFFFF) != 0x103050;
+            mal += (b[100 * W + 550] & 0xFFFFFF) != 0xFFFFFF; /* 1100 / 2 */
+            mal += (b[100 * W + 630] & 0xFFFFFF) != 0x103050;
+            mal += gpu_stats()->main_w != W || gpu_stats()->main_h != H;
+        }
+    }
+    printf("antialiasing (del doble de ancho): %d mal, la pantalla de %ux%u\n", mal, gpu_stats()->main_w, gpu_stats()->main_h);
+    CHECK(!mal);
+    /* y uno que muestra la ancha misma: se ve esa */
+    gpu_display_mode(W, true);
+    for (int k = 0; k < 8; k++) {
+        gpu_clear_color(A, 2 * W * 4, H, 0, 0, 2 * W, H, 0xFF103050u, 0xF);
+        gpu_flush_surface_async(A), gpu_end_frame();
+    }
+    gpu_flush_all();
+    CHECK(gpu_stats()->main_w == 2 * W);
+    gpu_reset(); /* otro juego */
+    gpu_display_mode(W, false);
+    for (int k = 0; k < 3; k++) {
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u + (uint32_t)k, 0xF);
+        gpu_flush_surface_async(FA), gpu_end_frame();
+    }
+    gpu_flush_all();
+    CHECK(gpu_stats()->main_w == W && gpu_stats()->main_h == H);
+    gpu_display_mode(0, true);
+    for (int k = 0; k < 3; k++) gpu_flush_surface_async(FA), gpu_end_frame();
 }
 
 /* v0.20.26: los modelos que no cambian quedan convertidos de un cuadro al otro.
@@ -627,6 +738,8 @@ int main(int argc, char **argv)
         printf("dos pasadas con la misma profundidad: %d píxeles de %d\n", z_lit, z_ref);
         CHECK(z_ref > W * H / 2 && z_lit == z_ref);
     }
+    pantalla16();
+    doble_ancho();
     { /* v0.20.39: una superficie de 8 bits (B8) y leerla como Y8, A8Y8...: el
        * azul de lo mismo dibujado en 32 bits. Con los vértices en la CPU y en la GPU */
         enum { RW = 600 }; /* menos ancha que la pantalla */

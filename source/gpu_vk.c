@@ -49,19 +49,54 @@ static GpuStats *g_st;
 static uint32_t s_front[8];
 static int s_nfront;
 static uint32_t s_w, s_h, s_pitch; /* el destino principal */
+static unsigned s_b16; /* v0.20.48: en el Xbox es de 16 bits (1: R5G6B5, 2: X1R5G5B5; 0: de 32). Aquí siempre de 32 */
 static float s_zmax;
 static uint32_t s_frame;
 static uint8_t *s_pix;
 static size_t s_pix_n;
 
-static bool is_front(uint32_t pa)
+/* v0.20.48: el ancho de la pantalla (AvSetDisplayMode), y las que aunque se
+ * mostraron alguna vez no van al principal. Con antialiasing el juego dibuja en
+ * una del doble de ancho y la reduce a la que se ve. En la 0.20.47 las dos iban al
+ * principal, que crecía a la más grande y así se quedaba, también con los juegos
+ * siguientes: después de Max Payne, todos salían en la mitad de la pantalla. */
+static uint32_t s_disp_w;
+static bool s_fuera[8];
+static uint32_t s_exacta; /* el último cuadro (+ 1) en que se dibujó una del ancho de la pantalla */
+
+static int front_i(uint32_t pa)
 {
     for (int i = 0; i < s_nfront; i++) {
         if (s_front[i] == pa) {
-            return true;
+            return i;
         }
     }
-    return false;
+    return -1;
+}
+
+static bool is_front(uint32_t pa) { return front_i(pa) >= 0; }
+
+/* ¿Está en el destino principal? */
+static bool is_main(uint32_t pa)
+{
+    int i = front_i(pa);
+    return i >= 0 && !s_fuera[i];
+}
+
+/* ¿Va al principal? Si se sabe el ancho de la pantalla, las de ese ancho; las más
+ * anchas, solo si el juego no dibuja de las otras (muestra esa misma). */
+static bool al_principal(uint32_t pa, uint32_t w)
+{
+    int i = front_i(pa);
+    if (i < 0) {
+        return false;
+    }
+    bool si = !s_disp_w || w == s_disp_w || (w > s_disp_w && (!s_exacta || s_frame + 1 > s_exacta + 4));
+    if (s_disp_w && w == s_disp_w) {
+        s_exacta = s_frame + 1;
+    }
+    s_fuera[i] = !si;
+    return si;
 }
 
 static void note_front(uint32_t pa)
@@ -69,12 +104,13 @@ static void note_front(uint32_t pa)
     if (is_front(pa)) {
         return;
     }
-    if (s_nfront < 8) {
-        s_front[s_nfront++] = pa;
-    } else {
+    if (s_nfront == 8) {
         memmove(s_front, s_front + 1, 7 * sizeof s_front[0]);
-        s_front[7] = pa;
+        memmove(s_fuera, s_fuera + 1, 7 * sizeof s_fuera[0]);
+        s_nfront = 7;
     }
+    s_fuera[s_nfront] = false;
+    s_front[s_nfront++] = pa;
     vk_say("[VK] superficie de pantalla %08X\n", pa);
 }
 
@@ -88,6 +124,7 @@ static volatile int s_fill;
 static bool s_direct_on;      /* vulkan_directo.txt al abrir la app */
 static int s_pend = -1;       /* el cuadro mandado que falta copiar a la RAM */
 static uint32_t s_pend_pa, s_pend_pitch;
+static unsigned s_pend_b16;
 static unsigned a_scale, a_w, a_h; /* lo que ya tiene vkr */
 
 /* el contador de FPS: main.c lo dibuja, el hilo de la GPU lo sube */
@@ -154,15 +191,29 @@ bool gvk_wanted(void) { return vk_option("vulkan_render.txt", "XBOXNX_VULKAN_REN
 
 static void vs_load(void);
 
-static void to_ram(uint32_t pa, uint32_t pitch, const uint8_t *px)
+static void to_ram(uint32_t pa, uint32_t pitch, unsigned b16, const uint8_t *px)
 {
     uint32_t w = vkr_width(V), h = vkr_height(V);
-    pitch = pitch ? pitch : w * 4;
+    const uint32_t bpp = b16 ? 2 : 4;
+    pitch = pitch ? pitch : w * bpp;
     uint32_t rw = w < s_w ? w : s_w, rh = h < s_h ? h : s_h;
-    if (rw * 4 > pitch) {
-        rw = pitch / 4;
+    if (rw * bpp > pitch) {
+        rw = pitch / bpp;
     }
     if ((uint64_t)pa + (uint64_t)pitch * rh > g_ram_size) {
+        return;
+    }
+    if (b16) { /* v0.20.48: Max Payne. Como de 32 bits, tapaba el doble: sus vértices, que están después */
+        const unsigned sr = b16 == 1 ? 8 : 9, mr = b16 == 1 ? 0xF800 : 0x7C00, sg = b16 == 1 ? 5 : 6, mg = b16 == 1 ? 0x07E0 : 0x03E0;
+        const uint32_t alfa = b16 == 1 ? 0 : 0x8000;
+        for (uint32_t y = 0; y < rh; y++) {
+            uint16_t *o = (uint16_t *)(void *)(g_ram + pa + (size_t)y * pitch);
+            const uint32_t *in = (const uint32_t *)(const void *)(px + (size_t)y * w * 4);
+            for (uint32_t x = 0; x < rw; x++) {
+                const uint32_t v = in[x]; /* B8G8R8A8 */
+                o[x] = (uint16_t)(alfa | (v >> sr & mr) | (v >> sg & mg) | (v >> 3 & 0x1F));
+            }
+        }
         return;
     }
     for (uint32_t y = 0; y < rh; y++) {
@@ -170,10 +221,40 @@ static void to_ram(uint32_t pa, uint32_t pitch, const uint8_t *px)
     }
 }
 
+/* v0.20.48: el juego cambió de modo de video (Max Payne pasa de 32 a 16 bits):
+ * las pantallas de antes ya no lo son, y donde iba el cuadro que falta copiar a
+ * la RAM ahora hay otra cosa. Lo pide el hilo del juego; aquí se hace. */
+static uint32_t s_modo_w;
+static int s_modo_nuevo;
+void gvk_display_mode(uint32_t w, bool otro)
+{
+    __atomic_store_n(&s_modo_w, w, __ATOMIC_RELAXED);
+    __atomic_fetch_or(&s_modo_nuevo, otro ? 3 : 1, __ATOMIC_ACQ_REL);
+}
+
+static void modo_nuevo(void)
+{
+    if (__builtin_expect(__atomic_load_n(&s_modo_nuevo, __ATOMIC_ACQUIRE), 0) && V) {
+        int que = __atomic_exchange_n(&s_modo_nuevo, 0, __ATOMIC_ACQ_REL);
+        s_disp_w = __atomic_load_n(&s_modo_w, __ATOMIC_RELAXED);
+        if (que & 2) {
+            if (s_pend >= 0) {
+                vkr_frame_release(V, s_pend);
+                s_pend = -1;
+            }
+            s_nfront = 0;
+            s_w = s_h = 0;
+            s_exacta = 0;
+        }
+        vk_say("[VK] modo de video: %u de ancho%s\n", s_disp_w, que & 2 ? ", otro" : "");
+    }
+}
+
 /* El cuadro que faltaba, a la RAM, y su lugar queda libre. Hay que llamarla
  * antes de rehacer el destino: vkr espera a que todos los lugares se suelten. */
 static void collect(void)
 {
+    modo_nuevo();
     if (s_pend < 0) {
         return;
     }
@@ -181,7 +262,7 @@ static void collect(void)
     s_pend = -1;
     const uint8_t *px = vkr_frame_pixels(V, slot);
     if (px && g_ram) {
-        to_ram(s_pend_pa, s_pend_pitch, px);
+        to_ram(s_pend_pa, s_pend_pitch, s_pend_b16, px);
         g_st->flushes++;
     }
     vkr_frame_release(V, slot);
@@ -383,12 +464,13 @@ static uint32_t part_size(void)
 }
 
 static uint32_t s_off_pa, s_off_frame; /* la última superficie puesta */
-/* kind (v0.20.39): 0 de 32 bits (o de 16 con swizzle), 1 B8, 2 G8B8, 3 de 16 lineal */
+/* kind (v0.20.39): 0 de 32 bits (o de 16 con swizzle), 1 B8, 2 G8B8, 3 y 4 de 16 lineal (565, 555) */
 static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int w, int h, uint32_t zeta, float zmax)
 {
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
         return false;
     }
+    modo_nuevo();
     if (vkr_heavy(V, part_size())) { /* v0.20.20: un cuadro enorme (cargando un nivel), por partes */
         collect();
         vkr_split(V);
@@ -396,23 +478,26 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int
             vk_say("[VK] cuadro %u: es demasiado para un envío, va por partes (van %u)\n", (unsigned)s_frame, g_st->splits);
         }
     }
-    if (is_front(pa) && !swz && !kind && w >= 320 && h >= 240) {
+    if (!swz && (!kind || kind >= 3) && w >= 320 && h >= 240 && al_principal(pa, (uint32_t)w)) {
+        s_b16 = kind ? kind - 2 : 0;
         vkr_offscreen_done(V);
-        if ((uint32_t)w > s_w || (uint32_t)h > s_h) {
-            uint32_t nw = (uint32_t)w > s_w ? (uint32_t)w : s_w, nh = (uint32_t)h > s_h ? (uint32_t)h : s_h;
+        if ((uint32_t)w > s_w || (uint32_t)h > s_h || (s_disp_w && (uint32_t)w != s_w)) {
+            const bool ancho = s_disp_w && (uint32_t)w != s_w; /* de una de otro ancho: su medida, no la más grande */
+            uint32_t nw = ancho || (uint32_t)w > s_w ? (uint32_t)w : s_w, nh = ancho || (uint32_t)h > s_h ? (uint32_t)h : s_h;
             collect(); /* con las medidas de antes, y para que vkr no espere su lugar */
             if (!vkr_set_target(V, nw, nh, zmax)) {
                 return false;
             }
             s_w = nw;
             s_h = nh;
+            g_st->main_w = nw, g_st->main_h = nh;
             s_zmax = zmax;
             vk_say("[VK] destino principal %ux%u\n", nw, nh);
         } else if (zmax != s_zmax) {
             vkr_set_main_zmax(V, zmax);
             s_zmax = zmax;
         }
-        s_pitch = pitch;
+        s_pitch = s_b16 ? pitch / 2 : pitch; /* el de la RAM */
     } else {
         uint32_t full_w = swz ? 0 : pitch / 4;
         if (full_w < (uint32_t)w || full_w > 4096) {
@@ -421,7 +506,7 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int
         if (!vkr_offscreen_use(V, pa, (uint32_t)w, (uint32_t)h, full_w, 1.0f, zmax)) {
             return false;
         }
-        vkr_offscreen_b8(V, kind);
+        vkr_offscreen_b8(V, kind > 3 ? 3 : kind);
         if (s_off_pa != pa || s_off_frame != s_frame) {
             Marca *m = marca(pa, swz || kind);
             if (swz || kind) {
@@ -528,7 +613,7 @@ static VkrTex *texture_for(const GpuTex *t)
     /* v0.22.4: la pantalla misma como textura (el menú de Halo 2, el
      * resplandor): lo dibujado hasta ahora. Antes salía el primer cuadro de esa
      * dirección, de cuando todavía no se sabía que era la pantalla, congelado. */
-    if (!t->cube && t->linear && is_front(t->addr) && s_w) {
+    if (!t->cube && t->linear && is_main(t->addr) && s_w) {
         VkrTex *mt = vkr_main_tex(V);
         if (mt) {
             g_st->swz_direct++;
@@ -858,7 +943,7 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
         st->linear[k] = !t->bilinear ? 0 : (t->mip || t->cube) ? 1 : 2;
         if (t->linear && !t->cube) {
             uint32_t tw = t->w, th = t->h;
-            if (is_front(t->addr) && s_w) {
+            if (is_main(t->addr) && s_w) {
                 tw = s_w, th = s_h; /* el destino puede ser más grande que lo que pide */
             } else if (s_tex_w && s_tex_h) { /* v0.20.39: también las demás superficies */
                 tw = s_tex_w, th = s_tex_h;
@@ -1118,7 +1203,11 @@ static bool vs_cpu(const GpuDraw *d, const VsProg *p, const float *pk, uint32_t 
         if (!p->mask) {
             pk += 4;
         }
-        vsh_xform(&p->prog, (float *)(uintptr_t)d->vs_consts, (const float (*)[4])in, s_tv + (size_t)i * GPU_VERT_FLOATS);
+        float *o = s_tv + (size_t)i * GPU_VERT_FLOATS;
+        vsh_xform(&p->prog, (float *)(uintptr_t)d->vs_consts, (const float (*)[4])in, o);
+        if (!(fabsf(o[3]) < 1e30f) || o[3] == 0) {
+            o[3] = 1.0f; /* v0.20.48: como en vsh_spv.c y nv2a_sw.c (ya en pantalla). Faltaba aquí: en Burnout Revenge, sin letreros ni la imagen final mientras se preparaban sus efectos */
+        }
     }
     return true;
 }
@@ -1300,7 +1389,7 @@ bool gvk_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1,
     if (swz) {
         h = 1 << ((mask >> 8) & 0xF);
     }
-    const unsigned b8k = mask >> 5 & 3; /* v0.20.39: de 8 bits */
+    const unsigned b8k = mask >> 5 & 7; /* v0.20.39: de 8 bits (y de 16) */
     mask &= 0xF;
     int w = (int)(pitch / 4);
     if (swz) {
@@ -1376,6 +1465,7 @@ bool gvk_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1,
 
 static void read_main(uint32_t pa)
 {
+    vkr_offscreen_done(V); /* v0.20.48: con otra superficie puesta, las medidas eran las de esa, y si era más chica se escribía fuera de s_pix */
     uint32_t w = vkr_width(V), h = vkr_height(V);
     size_t n = (size_t)w * h * 4;
     if (!w || !h) {
@@ -1397,7 +1487,7 @@ static void read_main(uint32_t pa)
         return;
     }
     g_st->flushes++;
-    to_ram(pa, s_pitch, s_pix);
+    to_ram(pa, s_pitch, s_b16, s_pix);
 }
 
 /* El cuadro terminado, a la ventana; el anterior, a la RAM. */
@@ -1412,6 +1502,7 @@ static void show_main(uint32_t pa)
     s_pend = slot;
     s_pend_pa = pa;
     s_pend_pitch = s_pitch;
+    s_pend_b16 = s_b16;
     if (!vkr_presenting(V)) {
         return;
     }
@@ -1431,6 +1522,7 @@ static void show_main(uint32_t pa)
 
 void gvk_flush_surface(uint32_t pa)
 {
+    modo_nuevo();
     if (V && is_front(pa) && s_w) {
         read_main(pa);
     }
@@ -1441,6 +1533,7 @@ void gvk_flush_surface_async(uint32_t pa)
     if (!V) {
         return;
     }
+    modo_nuevo();
     if (!is_front(pa)) {
         note_front(pa); /* desde el cuadro siguiente se dibuja en el principal */
         return;
@@ -1563,6 +1656,10 @@ void gvk_reset(void)
         collect();
         vkr_tex_purge(V);
     }
+    /* v0.20.48: nada de la pantalla del juego anterior */
+    __atomic_store_n(&s_modo_nuevo, 0, __ATOMIC_RELEASE);
+    s_nfront = 0;
+    s_w = s_h = s_disp_w = s_exacta = 0;
     memset(s_memo, 0, sizeof s_memo);
 }
 

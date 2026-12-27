@@ -293,6 +293,7 @@ static bool kernel_fast(Cpu *c, unsigned ord)
                 if (!k->in_isr && !apu_busy()) { /* v0.20.24: en un DPC también */
                     c->idle = true;
                     c->idle_own = false;
+                    c->idle_ea = 0;
                     k->irq_kick = 1; /* cpu_run vuelve en el próximo bloque */
                     r->spin_skips++;
                 }
@@ -607,7 +608,10 @@ RunState runner_slice(Runner *r, uint64_t max)
                     }
                     continue;
                 }
-                kps_idle_skip(k, r->cpu.idle_own);
+                if (!r->cpu.idle_ea || !kps_espera_dsp(k, r->cpu.idle_ea)) {
+                    kps_idle_skip(k, r->cpu.idle_own);
+                }
+                r->cpu.idle_ea = 0;
                 r->cpu.idle_own = false;
                 r->quantum_left = 0;
                 r->idle_skips++;

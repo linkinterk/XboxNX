@@ -2736,12 +2736,18 @@ static bool is_spin(const Block *b)
 static bool spin_own(Cpu *c, const Block *b)
 {
     unsigned mem = 0;
+    c->idle_ea = 0;
     for (unsigned i = 0; i + 1 < b->n; i++) {
         const Insn *in = &b->in[i];
         if (in->is_reg || in->fn == x_nop || in->fn == x_lea) {
             continue;
         }
-        if (in->fs || b_ea(c, in) >= 0x80000000u) {
+        if (in->fs) {
+            return false;
+        }
+        uint32_t a = b_ea(c, in);
+        if (a >= 0x80000000u) {
+            c->idle_ea = a;
             return false;
         }
         mem++;

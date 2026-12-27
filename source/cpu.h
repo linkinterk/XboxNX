@@ -116,6 +116,7 @@ typedef struct Cpu {
     uint8_t jit_hot;
     bool idle;                  /* cpu_run paró en un bucle que solo espera (lee y compara) */
     bool idle_own;              /* v0.22.10: ese bucle solo mira variables del juego (ni registros ni memoria que escriba la GPU) */
+    uint32_t idle_ea;           /* v0.20.48: la dirección que mira, si es de la memoria contigua o de más arriba (0: ninguna) */
     uint32_t spin_eip, spin_n, spin_r[8];            /* JIT a ARM64 (2d.2): veces que corre un bloque antes de traducirlo; 0 sin JIT */
     void *blocks;               /* su tabla (cpu.c) */
     uint32_t fetch_page;        /* la página del código en curso (cpu.c) */

@@ -2,6 +2,15 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.48
+
+- **Black y Burnout Revenge, más rápidos.** En cada cuadro estos juegos le dejan una orden al procesador de efectos del sonido y esperan a que la lea. XboxNX tardaba unos 20 turnos del sonido en leerla, y el juego perdía ahí 26 ms de cada cuadro: Black iba a 25 FPS con la mitad del procesador sin usar. Ahora la lee en uno o dos. Vale para cualquier juego que cambie los efectos del sonido mientras se juega.
+- **Max Payne: lento, y la imagen en un pedazo de la pantalla.** Al empezar pasa a una pantalla de 16 bits de color. XboxNX la dibujaba con el procesador (130 ms por cuadro) y la guardaba como si fuera de 32 bits: salía achicada y repetida, y tapaba los modelos del juego, que están justo después. Ahora la dibuja la gráfica, y cada pantalla ocupa lo suyo. Vale para todos los juegos con pantalla de 16 bits.
+- **La imagen en la mitad de la pantalla, en todos los juegos, después de abrir Max Payne.** En sus menús usa antialiasing: dibuja al doble de ancho y lo reduce. XboxNX agrandaba su pantalla a ese ancho y así se quedaba hasta cerrarlo. Ahora la pantalla es siempre de la medida que pide el juego, y al abrir otro empieza de cero.
+- **Burnout Revenge, al empezar una carrera:** mientras se preparaban sus efectos (la primera vez, unos segundos) faltaban los letreros y la imagen final, y se veía una mezcla de cuadros viejos. Era el mismo dato en 0 de Black, en el camino que se usa mientras tanto.
+- **Pasar juegos: un código QR** en la pantalla de la consola. Se escanea con la cámara del teléfono y abre la página, sin escribir la dirección.
+- `resumen.txt` dice cuánto esperó el juego al procesador del sonido.
+
 ## 0.20.47
 
 - **Black: pantalla negra con el sonido bien.** El juego dibuja sus menús y sus videos con un 0 en un dato que en la gráfica del Xbox cuenta como 1 (la profundidad `w` de lo que ya está en pantalla), y XboxNX descartaba todos esos dibujos.

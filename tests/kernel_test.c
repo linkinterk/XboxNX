@@ -2064,6 +2064,81 @@ static void sondeo_tests(void)
     printf("3j esperar a la GPU preguntando: se salta\n");
 }
 
+/* v0.20.48: el juego deja una orden al DSP de los efectos y da vueltas hasta que
+ * la lea. Aquí, un programa del DSP que hace 30000 instrucciones por cuadro y
+ * luego pone la orden en 0: con 1000 instrucciones por cuadro son 20 ms por
+ * orden; dejándole terminar, uno o dos cuadros (0,67 ms). */
+static void dsp_tests(void)
+{
+    const uint32_t AP = 0xFE800000u, SCR = 0x3A0000u, TAB = 0x3B0000u, ORDEN = SCR + 0x2800, SI = SCRATCH + 0x5B0;
+    static const uint32_t prog[] = {
+        0x0A8581, 0x000000,           /*  0 jclr #1, x:FFFFC5, 0: el cuadro empieza */
+        0x08F485, 0x000002,           /*  2 movep #2, x:FFFFC5 */
+        0x061E80, 0x000009,           /*  4 do #30, 9 */
+        0x06E883, 0x000008,           /*  6 do #1000, 8 */
+        0x000000, 0x000000,           /*  8 nop / 9 nop */
+        0x08F494, 0x000100,           /*  A movep #100h, x:FFFFD4: la lista de transferencias */
+        0x08F496, 0x000001,           /*  C movep #1, x:FFFFD6: ya */
+        0x08F484, 0x000001,           /*  E movep #1, x:FFFFC4: terminó el cuadro */
+        0x0C0000,                     /* 10 jmp 0 */
+    };
+    uint64_t tardo[2] = {0};
+    for (int modo = 0; modo < 2; modo++) { /* bloques (y JIT en ARM64), y de a una */
+        g_pc = 0;
+        uint32_t main_va = here();
+        b1(0xB8); d4(0x80000000u | (ORDEN - 0x10));        /* mov eax, orden - 10h */
+        b1(0xB9); d4(5);                                   /* mov ecx, 5 */
+        uint32_t otra = here();
+        b1(0xC7); b1(0x40); b1(0x10); d4(2);               /* mov [eax + 10h], 2 */
+        uint32_t l = here();
+        b1(0x83); b1(0x78); b1(0x10); b1(0x00);            /* cmp [eax + 10h], 0 */
+        b1(0x75); b1((uint8_t)(l - (here() + 1)));         /* jne l */
+        b1(0x49);                                          /* dec ecx */
+        b1(0x75); b1((uint8_t)(otra - (here() + 1)));      /* jnz otra */
+        mov_mem_imm(SI, 1);
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        g_run.cpu.use_blocks = modo == 0;
+        g_run.cpu.jit_hot = modo == 0 ? 1 : 0;
+        wr(SI, 0);
+        memset(vm.ram + SCR, 0, 0x4000);
+        memcpy(vm.ram + SCR, prog, sizeof(prog));
+        for (uint32_t i = 0; i < 4; i++) {
+            uint32_t e[2] = {SCR + i * 0x1000, 0};
+            memcpy(vm.ram + TAB + i * 8, e, 8);
+        }
+        static const uint32_t lista[7] = {0x4000, 0x9E2, 1, 0x110, 0x2800, 0, 0}; /* una palabra de x:110h a la orden */
+#define AW(o, val) (v = (val), hw_mmio(&k, AP + (o), 4, true, &v))
+        uint32_t v;
+        for (int i = 0; i < 3; i++) {
+            AW(0x2054 + i * 0xC, 0xFFFF); /* sin voces */
+        }
+        AW(0x2040, TAB), AW(0x20D4, 3);
+        AW(0x2000, 0x18), AW(0x1100, 0); /* SECTL, FECTL */
+        AW(0x3FFFC, 1), AW(0x3FFFC, 3);
+        for (uint32_t i = 0; i < 7; i++) {
+            AW(0x30000 + 4 * (0x100 + i), lista[i]);
+        }
+        AW(0x30000 + 4 * 0x110, 0);
+#undef AW
+        uint64_t t0 = k.now_ns;
+        RunState st = RUN_ACTIVE;
+        for (int i = 0; i < 400000 && st == RUN_ACTIVE && k.now_ns - t0 < 2000000000u; i++) {
+            st = runner_slice(&g_run, 100000);
+        }
+        tardo[modo] = k.now_ns - t0;
+        v = 0;
+        hw_mmio(&k, AP + 0x3FFFC, 4, true, &v); /* el DSP, apagado */
+        CHECK(st == RUN_SYSTEM_STOP && rd(SI) == 1);
+        if (modo == 0) {
+            CHECK(k.dsp_esperas >= 5 && k.dsp_esperas <= 40 && k.dsp_ns <= tardo[0]);
+            CHECK(tardo[0] < 25000000u); /* 5 órdenes; antes, unos 100 ms */
+        }
+    }
+    printf("5 esperar al DSP de los efectos: 5 órdenes en %.1f ms (sin saltos %.1f)\n", tardo[0] / 1e6, tardo[1] / 1e6);
+}
+
 /* v0.20.42: el video del inicio de Conker. Cada cuadro llama una vez a la función
  * de carga; aquí, una de mentira que termina un pedazo cada 3 ms. Con el parche,
  * varios pedazos por cuadro, sin pasar de unos 8 ms, y nada cuando ya terminó.
@@ -3119,6 +3194,7 @@ int main(int argc, char **argv)
     carga_tests();
     espera_pasada_tests();
     sondeo_tests();
+    dsp_tests();
     copia_tests();
     xmv_tests();
     if (argc > 1) {

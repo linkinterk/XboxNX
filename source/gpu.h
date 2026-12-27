@@ -60,7 +60,7 @@ typedef struct GpuDraw {
     bool swz;               /* v0.18.65: con swizzle (pitch = ancho * 4, potencias de 2) */
     int swz_h;              /* su alto entero (la superficie tiene este alto) */
     unsigned fmt;           /* 4..8: 32 bits (8: con alfa) */
-    unsigned b8;            /* v0.20.39: en el Xbox es de 8 bits (1: B8), de dos canales (2: G8B8) o de 16 lineal (3); aquí, de 32 */
+    unsigned b8;            /* v0.20.39: en el Xbox es de 8 bits (1: B8), de dos canales (2: G8B8) o de 16 lineal (3: 565, 4: 555); aquí, de 32 */
     int w, h;               /* tamaño de la superficie (pitch/4 x y1) */
     uint32_t zeta_pa, zpitch;
     unsigned zfmt;          /* 1 Z16, 2 Z24S8; 0 sin Z */
@@ -154,6 +154,7 @@ void gpu_flush_surface(uint32_t pa);
 /* Etapa 5: igual pero sin esperar a la GPU (la RAM se pone al día después:
  * gpu_readback_poll o cuando algo necesite esa RAM). */
 void gpu_flush_surface_async(uint32_t pa);
+void gpu_display_mode(uint32_t w, bool otro); /* v0.20.48: el ancho de la pantalla que puso el juego, y si cambió de modo (desde cualquier hilo) */
 void gpu_readback_poll(void);
 /* Las pruebas de visibilidad: la suma de los píxeles que pasaron desde el
  * último reset (espera a la GPU), y empezar de nuevo. */
@@ -183,6 +184,7 @@ bool gpu_present_ui(const uint32_t *rgba, int w, int h);
 
 typedef struct GpuStats {
     unsigned draws, fallbacks, uploads, flushes, surfaces, textures;
+    unsigned main_w, main_h;   /* v0.20.48: el destino principal (Vulkan) */
     unsigned tex_checks;       /* v0.20.23: texturas leídas enteras para ver si cambiaron, y cuántos bytes */
     uint64_t tex_check_bytes;
     uint64_t ztex;   /* v0.20.21: la profundidad leída como textura */

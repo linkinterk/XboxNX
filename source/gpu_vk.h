@@ -24,6 +24,7 @@ bool gvk_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1,
                     unsigned flags);
 void gvk_flush_surface(uint32_t pa);
 void gvk_flush_surface_async(uint32_t pa);
+void gvk_display_mode(uint32_t w, bool otro); /* v0.20.48 */
 void gvk_end_frame(void);
 uint32_t gvk_query_collect(void);
 /* v0.22.4: las pruebas de visibilidad de verdad (en el hilo de la GPU) */
