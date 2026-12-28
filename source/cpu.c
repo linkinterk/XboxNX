@@ -2813,13 +2813,43 @@ static Block *get_block(Cpu *c, uint32_t eip)
     Rd r = {c->vm->ram + ((size_t)pp << 12), eip & 0xFFFu, false};
     uint32_t page_va = eip & ~0xFFFu;
     unsigned n = 0;
+    static int corta = -1;
+    if (corta < 0) {
+        corta = getenv("CPU_CORTA") ? atoi(getenv("CPU_CORTA")) : 0;
+    }
+    uint32_t meta[BLK_MAX];
+    unsigned nmeta = 0;
     while (n < BLK_MAX) {
         Rd save = r;
+        if (corta & 1) {
+            unsigned k = 0;
+            while (k < nmeta && meta[k] != page_va + r.pos) {
+                k++;
+            }
+            if (k < nmeta) {
+                break;
+            }
+        }
         if (!decode(&r, page_va, &tmp[n])) {
             r = save;
             break;
         }
         n++;
+        if (tmp[n - 1].fn == x_jcc) {
+            uint32_t im = tmp[n - 1].imm;
+            if (im > tmp[n - 1].start) {
+                meta[nmeta++] = im;
+            } else if ((corta & 2) && im > eip) {
+                unsigned k = n - 1;
+                while (k > 0 && tmp[k].start != im) {
+                    k--;
+                }
+                if (k > 0) {
+                    n = k;
+                    break;
+                }
+            }
+        }
         /* etapa 5, superbloques: un jcc no termina el bloque (si salta, se
          * sale ahí); sí el que vuelve al principio (bucles, esperas) */
         if (ends_block(tmp[n - 1].fn) && !(tmp[n - 1].fn == x_jcc && tmp[n - 1].imm != eip && g_superblocks)) {

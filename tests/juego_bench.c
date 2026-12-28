@@ -169,8 +169,19 @@ int main(int argc, char **argv)
     double t2 = seg();
     CpuJitStats s;
     cpu_jit_stats(&s);
-    printf("%u funciones, %u KB del x86, %u KB de objetos: %.0f M instrucciones por segundo (%s; %llu bloques, %.1f MB que corren)\n",
+    printf("%u funciones, %u KB del x86, %u KB de objetos: %.0f M instrucciones por segundo (%s; %llu bloques, %.1f MB que corren; %u sin grupos, %u por x87, %u por flags)\n",
            (unsigned)g_nf, (unsigned)(g_pc >> 10), (unsigned)kb, (double)(c.icount - i0) / 1e6 / (t2 - t1), cpu_stop_text(p),
-           (unsigned long long)s.compiled, (double)s.corre / 1048576.0);
+           (unsigned long long)s.compiled, (double)s.corre / 1048576.0, c.st_nogrp, c.st_x87miss, c.st_flret);
+    if (getenv("VOLCAR")) { /* el código, para mirarlo */
+        uintptr_t rx;
+        size_t n;
+        cpu_jit_range(&rx, &n);
+        FILE *f = fopen(getenv("VOLCAR"), "wb");
+        fwrite((void *)rx, 1, 1 << 20, f);
+        fclose(f);
+        f = fopen("/tmp/vm86.bin", "wb");
+        fwrite(g_code, 1, g_pc, f);
+        fclose(f);
+    }
     return p != CPU_LIMIT;
 }
