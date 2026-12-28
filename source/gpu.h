@@ -163,6 +163,20 @@ void gpu_flush_surface(uint32_t pa);
 /* Etapa 5: igual pero sin esperar a la GPU (la RAM se pone al día después:
  * gpu_readback_poll o cuando algo necesite esa RAM). */
 void gpu_flush_surface_async(uint32_t pa);
+/* v0.20.57: lo que la gráfica copia a la RAM llega tarde (el cuadro terminado, al
+ * terminar el siguiente). Si mientras tanto el juego soltó esa memoria, ahí ya hay
+ * otra cosa y no se escribe. turno: el momento en que el juego lo pidió; suelta: la
+ * memoria contigua que devuelve; entra/sale: alrededor de cada copia (con entra
+ * false no se copia, y sale no se llama). */
+uint32_t gpu_ram_turno(void);
+void gpu_ram_suelta(uint32_t pa, uint32_t len);
+bool gpu_ram_entra(uint32_t pa, uint32_t len, uint32_t turno);
+void gpu_ram_sale(void);
+unsigned gpu_ram_tarde(void); /* copias que ya no valían */
+/* v0.20.57: antes de soltar esa memoria: si el hilo de la GPU todavía va a leer de
+ * ahí la textura de un dibujo que el juego ya dio por hecho, lo espera. */
+void gpu_ram_lee(uint32_t pa, uint32_t len);
+unsigned gpu_ram_esperas(void);
 void gpu_display_mode(uint32_t w, bool otro); /* v0.20.48: el ancho de la pantalla que puso el juego, y si cambió de modo (desde cualquier hilo) */
 void gpu_readback_poll(void);
 /* Las pruebas de visibilidad: la suma de los píxeles que pasaron desde el

@@ -167,6 +167,32 @@ static void pantalla16(void)
     for (int k = 0; k < 3; k++) gpu_flush_surface_async(FA), gpu_end_frame();
 }
 
+/* v0.20.57: el juego suelta una textura cuando el push buffer ya pasó sus dibujos,
+ * y ahí pone otra cosa; el hilo de la GPU, atrasado, todavía no la leyó. */
+static void suelta_textura(void)
+{
+    const uint32_t D = 0x03000000u, T = 0x03200000u;
+    unsigned mal[2] = {0, 0};
+    for (int k = 0; k < 24; k++) {
+        const bool espera = k & 1;
+        const uint32_t t = T + (uint32_t)(k >> 1) * 0x10000u; /* una nueva cada vez: sin caché */
+        for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + t))[i] = 0xFF00FF00u - (uint32_t)k;
+        gpu_clear_color(D, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        for (int i = 0; i < 400; i++) quad(D, 0, i % 600, 0, i % 600 + 9, 20, 0, false); /* trabajo de antes */
+        quad(D, t, 0, 100, W, H, 0, false);
+        if (espera) gpu_ram_lee(t & ~0xFFFu, W * H * 4);
+        gpu_ram_suelta(t, W * H * 4);
+        for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + t))[i] = 0xFFFF0000u; /* lo que pone después */
+        gpu_flush_surface_async(D), gpu_end_frame();
+        gpu_flush_surface(D);
+        gpu_flush_all();
+        const uint32_t v = ((uint32_t *)(void *)(ram + D))[300 * W + 300] & 0xFFFFFF;
+        mal[espera] += k > 5 && v != 0x00FF00u - (uint32_t)k;
+    }
+    printf("textura soltada con dibujos en la cola: sin esperar %u mal de 9, esperando %u (%u esperas)\n", mal[0], mal[1], gpu_ram_esperas());
+    CHECK(!mal[1] && gpu_ram_esperas() > 0);
+}
+
 /* v0.20.48: con antialiasing, el juego dibuja en una superficie del doble de
  * ancho y la reduce a la pantalla (Max Payne). La pantalla sigue siendo de su
  * medida, sale entera, y al juego siguiente no le queda nada. */
@@ -821,6 +847,7 @@ int main(int argc, char **argv)
     }
     pantalla16();
     doble_ancho();
+    suelta_textura();
     { /* v0.20.39: una superficie de 8 bits (B8) y leerla como Y8, A8Y8...: el
        * azul de lo mismo dibujado en 32 bits. Con los vértices en la CPU y en la GPU */
         enum { RW = 600 }; /* menos ancha que la pantalla */

@@ -45,7 +45,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.56"
+#define APP_VER   "0.20.57"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -523,6 +523,7 @@ static void load_into_memory(void)
     present();
     net_detach(); /* v0.23.0 */
     hw_pfifo_detach(); /* v0.18.79: el hilo del push buffer suelta el juego anterior (antes de soltar su RAM) */
+    gpu_ram_suelta(0, VM_RAM_SIZE); /* v0.20.57: lo que falte copiar, ya no */
     vm_free(&g_vm);
     memset(&g_load, 0, sizeof(g_load));
     u64 t0 = armGetSystemTick();
@@ -2572,6 +2573,7 @@ int main(int argc, char **argv)
     cpu_free(&g_run.cpu);
     cpu_jit_exit();
     crash_step("soltar la RAM del Xbox");
+    gpu_ram_suelta(0, VM_RAM_SIZE);
     vm_free(&g_vm);
     crash_step("cerrar el juego");
     game_close(&g_game);

@@ -3214,6 +3214,16 @@ static void memoria_tests(void)
             }
         }
         CHECK(vm_free_pages(&vm) > hay);
+        /* v0.20.57: lo que la gráfica copie tarde a un bloque ya soltado no entra */
+        const uint32_t b = (uint32_t)call("MmAllocateContiguousMemoryEx", 0x12C000, 0, 0x7FFFFFF, 0x4000, 0x404), pa = b & 0x7FFFFFFFu;
+        uint32_t turno = gpu_ram_turno();
+        CHECK(b && gpu_ram_entra(pa, 0x12C000, turno));
+        gpu_ram_sale();
+        call("MmFreeContiguousMemory", b, 0, 0, 0, 0);
+        CHECK(!gpu_ram_entra(pa, 0x12C000, turno) && !gpu_ram_entra(pa + 0x12B000, 4, turno));
+        turno = gpu_ram_turno(); /* lo que termine después de soltarlo, sí */
+        CHECK(gpu_ram_entra(pa, 0x12C000, turno));
+        gpu_ram_sale();
     }
 }
 

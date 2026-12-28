@@ -3,6 +3,48 @@
 #include "gpu_vk.h"
 #include <stdio.h>
 
+/* v0.20.57: ver gpu.h */
+#include <pthread.h>
+#define RT_PAG 4096u
+#define RT_N (0x4000000u / RT_PAG)
+static uint32_t rt_pag[RT_N]; /* en qué turno se soltó cada página, la última vez */
+static uint32_t rt_turno;
+static unsigned rt_tarde;
+static pthread_mutex_t rt_mx = PTHREAD_MUTEX_INITIALIZER;
+uint32_t gpu_ram_turno(void) { return __atomic_load_n(&rt_turno, __ATOMIC_ACQUIRE); }
+void gpu_ram_suelta(uint32_t pa, uint32_t len)
+{
+    pthread_mutex_lock(&rt_mx);
+    const uint32_t t = __atomic_add_fetch(&rt_turno, 1, __ATOMIC_ACQ_REL);
+    const uint64_t fin = (uint64_t)pa + len;
+    for (uint32_t p = pa / RT_PAG; p < RT_N && (uint64_t)p * RT_PAG < fin; p++) {
+        rt_pag[p] = t;
+    }
+    pthread_mutex_unlock(&rt_mx);
+}
+bool gpu_ram_entra(uint32_t pa, uint32_t len, uint32_t turno)
+{
+    pthread_mutex_lock(&rt_mx);
+    const uint64_t fin = (uint64_t)pa + len;
+    for (uint32_t p = pa / RT_PAG; p < RT_N && (uint64_t)p * RT_PAG < fin; p++) {
+        if ((int32_t)(rt_pag[p] - turno) > 0) {
+            rt_tarde++;
+            pthread_mutex_unlock(&rt_mx);
+            return false;
+        }
+    }
+    return true;
+}
+void gpu_ram_sale(void) { pthread_mutex_unlock(&rt_mx); }
+unsigned gpu_ram_tarde(void)
+{
+#if defined(XBOXNX_VULKAN) && !defined(XBOXNX_NO_GL)
+    return __atomic_load_n(&rt_tarde, __ATOMIC_RELAXED) + gvk_pisado();
+#else
+    return __atomic_load_n(&rt_tarde, __ATOMIC_RELAXED);
+#endif
+}
+
 #ifndef XBOXNX_NO_GL /* las pruebas en la PC compilan sin GL: ver el final */
 
 #include <math.h>
@@ -171,12 +213,14 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n)
 #define RING_SIZE (16u << 20) /* el anillo de los vértices (vbo2) */
 #define IRING_SIZE (4u << 20) /* el de los índices */
 
+static uint32_t g_flip_turno; /* v0.20.57: el turno del último cuadro terminado (lo dibujado después es de ahí en adelante) */
 typedef struct Surf {
     uint32_t pa, pitch;
     int w, h;
     unsigned fmt;
     GLuint tex, fbo;   /* fbo: solo color (para leerla) */
     bool dirty;        /* la GPU tiene datos que la RAM no */
+    uint32_t turno;    /* v0.20.57: ver gpu_ram_entra */
     unsigned used;     /* cuadro en que se usó */
     uint8_t params;    /* filtro y repetición puestos al usarla de textura (1 + clave) */
     bool swz;          /* v0.18.65: en la RAM va con swizzle (en la GPU, textura normal) */
@@ -2291,6 +2335,7 @@ static int surf_find_t(uint32_t pa, bool swz)
 static void surf_wrote(Surf *s)
 {
     s->dirty = true;
+    s->turno = g_flip_turno;
     s->seq = ++g_surf_seq;
     if (s->alias) {
         for (int j = 0; j < MAX_SURF; j++) {
@@ -2343,7 +2388,7 @@ static struct {
     size_t cap;
     GLsync fence;
     bool on;
-    uint32_t pa, bytes;
+    uint32_t pa, bytes, turno;
     /* etapa 5: glReadPixels tardaba ~14 ms por cuadro en la Switch. Se prueban
      * dos formas (0: BGRA como la RAM del Xbox; 1: RGBA, el formato de la
      * textura, y R/B se cambian en la CPU al copiar) y se queda la más rápida. */
@@ -2500,7 +2545,7 @@ static void rb_finish_(bool wait)
     GLenum tgt = RB.via_cs ? GL_SHADER_STORAGE_BUFFER : GL_PIXEL_PACK_BUFFER;
     glBindBuffer(tgt, RB.via_cs ? RB.ssbo : RB.pbo);
     const void *p = glMapBufferRange(tgt, 0, (GLsizeiptr)RB.bytes, GL_MAP_READ_BIT);
-    if (p && G.ram && (uint64_t)RB.pa + RB.bytes <= G.ram_size) {
+    if (p && G.ram && (uint64_t)RB.pa + RB.bytes <= G.ram_size && gpu_ram_entra(RB.pa, RB.bytes, RB.turno)) {
         if (RB.swz && !RB.via_cs) { /* RGBA -> BGRA (como la RAM del Xbox) */
             const uint32_t *src = p;
             uint32_t *dst = (uint32_t *)(void *)(G.ram + RB.pa);
@@ -2511,6 +2556,7 @@ static void rb_finish_(bool wait)
         } else {
             memcpy(G.ram + RB.pa, p, RB.bytes);
         }
+        gpu_ram_sale();
     }
     if (p) {
         glUnmapBuffer(tgt);
@@ -2573,6 +2619,7 @@ static void surf_flush_async(int i)
         RB.via_cs = true;
         RB.swz = false;
         RB.pa = s->pa;
+        RB.turno = s->turno;
         RB.bytes = (uint32_t)bytes;
         s->dirty = false;
         G.st.flushes++;
@@ -2617,6 +2664,7 @@ static void surf_flush_async(int i)
     RB.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     RB.on = RB.fence != NULL;
     RB.pa = s->pa;
+    RB.turno = s->turno;
     RB.bytes = (uint32_t)bytes;
     s->dirty = false;
     G.st.flushes++;
@@ -2635,6 +2683,10 @@ static void surf_flush(int i)
     }
     uint64_t end = (uint64_t)s->pa + (uint64_t)s->pitch * (uint64_t)s->h;
     if (end > G.ram_size) {
+        s->dirty = false;
+        return;
+    }
+    if (!gpu_ram_entra(s->pa, s->pitch * (uint32_t)s->h, s->turno)) { /* v0.20.57: ahí ya hay otra cosa */
         s->dirty = false;
         return;
     }
@@ -2668,6 +2720,7 @@ static void surf_flush(int i)
             G.st.flushes++;
             G.st.ns_sflush += now_ns() - t0;
             g_zone = zprev;
+            gpu_ram_sale();
             return;
         }
     }
@@ -2687,6 +2740,7 @@ static void surf_flush(int i)
     G.st.flushes++;
     G.st.ns_sflush += now_ns() - t0;
     g_zone = zprev;
+    gpu_ram_sale();
 }
 
 static void surf_upload(Surf *s)
@@ -2940,17 +2994,18 @@ static void impl_flush_surface(uint32_t pa)
     }
 }
 
-static void impl_flush_surface_async(uint32_t pa)
+static void impl_flush_surface_async(uint32_t pa, uint32_t turno)
 {
 #if defined(XBOXNX_VULKAN)
     if (g_vk) {
-        gvk_flush_surface_async(pa);
+        gvk_flush_surface_async(pa, turno);
         return;
     }
 #endif
     if (!G.ready) {
         return;
     }
+    g_flip_turno = turno;
     int i = surf_find_t(pa, false); /* lo que se muestra: lineal */
     if (i < 0) {
         i = surf_find(pa);
@@ -4137,6 +4192,43 @@ static void q_wake_consumer(void)
     }
 }
 
+/* v0.20.57: hasta qué lugar de la cola hay dibujos que leen una textura (o su
+ * paleta) que empieza en cada página. El juego da un dibujo por hecho cuando pasa
+ * por el push buffer, y el hilo de la GPU lee la textura después: si entre los dos
+ * la suelta y pone ahí otra cosa, se dibujaba con lo nuevo. */
+static uint64_t rt_tex[RT_N];
+static unsigned rt_esperas;
+static void rt_usa(const uint8_t *p, uint64_t hasta)
+{
+    const size_t o = p && G.ram ? (size_t)(p - G.ram) / RT_PAG : RT_N;
+    if (o < RT_N) {
+        __atomic_store_n(&rt_tex[o], hasta, __ATOMIC_RELEASE);
+    }
+}
+void gpu_ram_lee(uint32_t pa, uint32_t len)
+{
+    uint64_t hasta = 0;
+    const uint64_t fin = (uint64_t)pa + len;
+    for (uint32_t p = pa / RT_PAG; p < RT_N && (uint64_t)p * RT_PAG < fin; p++) {
+        const uint64_t t = __atomic_load_n(&rt_tex[p], __ATOMIC_ACQUIRE);
+        hasta = t > hasta ? t : hasta;
+    }
+    if (!Q.on || __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE) >= hasta) {
+        return;
+    }
+    rt_esperas++;
+    const uint64_t t0 = now_ns();
+    while (Q.on && __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE) < hasta && now_ns() - t0 < 100000000ull) {
+        q_wake_consumer();
+#ifdef __SWITCH__
+        svcSleepThread(50000);
+#else
+        nanosleep(&(struct timespec){0, 50000}, NULL);
+#endif
+    }
+}
+unsigned gpu_ram_esperas(void) { return rt_esperas; }
+
 /* Espacio para una orden de len bytes (contiguos). */
 static uint8_t *q_reserve(uint32_t len)
 {
@@ -4552,10 +4644,10 @@ static void q_exec(const QHdr *h)
         break;
     }
     case C_FLIP: {
-        uint32_t pa;
-        memcpy(&pa, body, 4);
+        uint32_t v[2]; /* v0.20.57: y el turno en que el juego lo terminó */
+        memcpy(v, body, 8);
         g_zone = Z_FLIP; /* en el perfil del hilo: "flip", no "otro" */
-        impl_flush_surface_async(pa);
+        impl_flush_surface_async(v[0], v[1]);
         break;
     }
     case C_END_FRAME:
@@ -4577,7 +4669,7 @@ static void q_exec(const QHdr *h)
     case C_QREPORT: {
         uint64_t v[2];
         memcpy(v, body, 16);
-        gvk_query_report((uint32_t)v[0], v[1]);
+        gvk_query_report((uint32_t)v[0], v[1], (uint32_t)(v[0] >> 32));
         break;
     }
 #endif
@@ -4764,6 +4856,7 @@ bool gpu_thread_start(void)
     qc_init(&Q.space);
     qc_init(&Q.synced);
     Q.head = Q.tail = Q.visto = Q.wpos = 0;
+    memset(rt_tex, 0, sizeof(rt_tex));
     Q.quit = Q.ready = Q.failed = false;
     Q.last_c_ok = false;
     eglMakeCurrent(G.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); /* el contexto, al otro hilo */
@@ -4978,6 +5071,12 @@ bool gpu_draw(const GpuDraw *d)
     if (n_pk) memcpy(p + o_pk, d->vs_pk, n_pk);
     if (n_idx) memcpy(p + o_idx, d->vs_idx, n_idx);
     if (n_src) memcpy(p + o_src, d->vs_src, n_src);
+    for (int i = 0; i < 4; i++) { /* antes de dejarlo ver */
+        if (d->tex[i].on) {
+            rt_usa(d->tex[i].data, Q.wpos + len);
+            rt_usa(d->tex[i].pal, Q.wpos + len);
+        }
+    }
     q_commit(len, true);
     G.st.ns_enq += now_ns() - t0;
     G.st.mt_draws++;
@@ -5026,11 +5125,12 @@ void gpu_display_mode(uint32_t w, bool otro)
 
 void gpu_flush_surface_async(uint32_t pa)
 {
+    uint32_t v[2] = {pa, gpu_ram_turno()};
     if (!Q.on) {
-        impl_flush_surface_async(pa);
+        impl_flush_surface_async(v[0], v[1]);
         return;
     }
-    q_simple(C_FLIP, &pa, 4);
+    q_simple(C_FLIP, v, 8);
 }
 
 void gpu_end_frame(void)
@@ -5078,9 +5178,9 @@ bool gpu_query_report(uint32_t pa, uint64_t stamp)
 #if defined(XBOXNX_VULKAN)
     if (g_vk && G.on) {
         if (!Q.on) {
-            return gvk_query_report(pa, stamp);
+            return gvk_query_report(pa, stamp, gpu_ram_turno());
         }
-        uint64_t v[2] = {pa, stamp};
+        uint64_t v[2] = {pa | (uint64_t)gpu_ram_turno() << 32, stamp};
         q_simple(C_QREPORT, v, 16);
         return true;
     }
@@ -5311,6 +5411,8 @@ void gpu_query_reset(void) {}
 bool gpu_query_report(uint32_t pa, uint64_t stamp) { (void)pa, (void)stamp; return false; }
 void gpu_flush_surface_async(uint32_t pa) { (void)pa; }
 void gpu_display_mode(uint32_t w, bool otro) { (void)w, (void)otro; }
+void gpu_ram_lee(uint32_t pa, uint32_t len) { (void)pa, (void)len; }
+unsigned gpu_ram_esperas(void) { return 0; }
 int gpu_frames_behind(void) { return -1; }
 void gpu_prof_text(char *out, size_t n) { if (n) out[0] = 0; }
 void gpu_fsx_set(int mode) { (void)mode; }

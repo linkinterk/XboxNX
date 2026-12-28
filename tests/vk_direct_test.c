@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gpu.h"
 #include "gpu_vk.h"
 #include "vk/vkr.h"
 
@@ -28,7 +29,7 @@ static void frame(uint32_t pa, uint32_t c, uint32_t box)
 {
     CHECK(gvk_clear_color(pa, W * 4, H, 0, 0, W, H, 0xFF000000u | c, 0xF));
     CHECK(gvk_clear_color(pa, W * 4, H, 100, 50, 200, 150, 0xFF000000u | box, 0xF));
-    gvk_flush_surface_async(pa);
+    gvk_flush_surface_async(pa, gpu_ram_turno());
     gvk_end_frame();
 }
 
@@ -67,11 +68,34 @@ int main(void)
         CHECK(px(FB, 5, 5) == 0x777777 && px(FB, 199, 149) == 0x888888 && px(FB, 200, 150) == 0x777777);
     }
 
+    /* v0.20.57: Max Payne al terminar el video: suelta la pantalla con su último
+     * cuadro (negro) todavía sin copiar, y ahí mismo pone las voces del sonido */
+    gvk_direct(true);
+    for (int k = 0; k < 3; k++) { /* 0: suelta y aún no escribe; 1: suelta y escribe; 2: escribe sin soltar */
+        const unsigned t0 = gpu_ram_tarde();
+        frame(FB, 0x111111, 0x222222);
+        frame(FA, 0x0C0C0C, 0);
+        const uint32_t habia = px(FA, 5, 5);
+        if (k < 2) {
+            gpu_ram_suelta(FA, W * H * 4);
+        }
+        if (k) {
+            memset(ram + FA, 0x5A, W * H * 4);
+        }
+        frame(FB, 0x333333, 0x444444);
+        CHECK(px(FA, 5, 5) == (k ? 0x5A5A5Au : habia) && px(FA, 639, 479) == (k ? 0x5A5A5Au : habia));
+        CHECK(gpu_ram_tarde() == t0 + 1);
+        frame(FA, 0x0A0B0C, 0x0D0E0F); /* y si vuelve a ser pantalla, se copia como siempre */
+        frame(FB, 0x333333, 0x444444);
+        CHECK(px(FA, 5, 5) == 0x0A0B0C && px(FA, 150, 100) == 0x0D0E0F);
+    }
+    gvk_direct(false);
+
     /* otro tamaño de pantalla con un cuadro pendiente: no se traba */
     gvk_direct(true);
     frame(FA, 0x010101, 0x020202);
     CHECK(gvk_clear_color(FB, 800 * 4, 600, 0, 0, 800, 600, 0xFF333333u, 0xF));
-    gvk_flush_surface_async(FB);
+    gvk_flush_surface_async(FB, gpu_ram_turno());
     gvk_reset();
     gvk_direct(false);
     CHECK((*(uint32_t *)(void *)(ram + FB) & 0xFFFFFF) == 0x333333);

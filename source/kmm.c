@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "cpu.h"
+#include "gpu.h"
 #include "kernel.h"
 
 #include <stdio.h>
@@ -58,6 +59,7 @@ bool kmm_pool_init(Kernel *k)
     k->stack_next = STACK_AREA;
     k->spare_used = 0;
     k->contig_fails = k->contig_juntos = k->contig_fallo = 0;
+    gpu_ram_suelta(0, VM_RAM_SIZE); /* v0.20.57: lo que falte copiar del juego anterior, no aquí */
     return true;
 }
 
@@ -263,6 +265,8 @@ static void contig_free(Kernel *k, uint32_t va)
 {
     KContig *b = contig_at(k, va);
     if (b) {
+        gpu_ram_lee(va & ~VM_MIRROR_BASE, b->size); /* v0.20.57 */
+        gpu_ram_suelta(va & ~VM_MIRROR_BASE, b->size);
         vm_free_phys(k->vm, va & ~VM_MIRROR_BASE, b->size);
         *b = k->contig[--k->ncontig];
     }

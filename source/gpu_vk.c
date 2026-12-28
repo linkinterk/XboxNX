@@ -124,7 +124,10 @@ static volatile unsigned s_want_paso, s_win_w = 1280, s_win_h = 720; /* v0.20.51
 static volatile int s_fill;
 static bool s_direct_on;      /* vulkan_directo.txt al abrir la app */
 static int s_pend = -1;       /* el cuadro mandado que falta copiar a la RAM */
-static uint32_t s_pend_pa, s_pend_pitch;
+static uint32_t s_pend_pa, s_pend_pitch, s_pend_turno, s_pend_bytes;
+static uint64_t s_pend_h; /* v0.20.57: cómo estaba esa RAM */
+static uint64_t marca_hash(uint32_t pa, uint32_t n);
+static unsigned s_pisado;
 static unsigned s_pend_b16;
 static unsigned a_w, a_h; /* lo que ya tiene vkr (a_w 0: nada) */
 static float a_sx, a_sy;
@@ -193,7 +196,7 @@ bool gvk_wanted(void) { return vk_option("vulkan_render.txt", "XBOXNX_VULKAN_REN
 
 static void vs_load(void);
 
-static void to_ram(uint32_t pa, uint32_t pitch, unsigned b16, const uint8_t *px)
+static void to_ram(uint32_t pa, uint32_t pitch, unsigned b16, const uint8_t *px, uint32_t turno)
 {
     uint32_t w = vkr_width(V), h = vkr_height(V);
     const uint32_t bpp = b16 ? 2 : 4;
@@ -203,6 +206,12 @@ static void to_ram(uint32_t pa, uint32_t pitch, unsigned b16, const uint8_t *px)
         rw = pitch / bpp;
     }
     if ((uint64_t)pa + (uint64_t)pitch * rh > g_ram_size) {
+        return;
+    }
+    /* v0.20.57: el juego ya soltó esa pantalla, y lo que hay ahora ahí es de otra
+     * cosa. Max Payne, al terminar el video, abre el sonido justo en su lugar: las
+     * voces quedaban en cero, y el juego se detenía (o el sonido se rompía). */
+    if (!rh || !gpu_ram_entra(pa, pitch * (rh - 1) + rw * bpp, turno)) {
         return;
     }
     if (b16) { /* v0.20.48: Max Payne. Como de 32 bits, tapaba el doble: sus vértices, que están después */
@@ -216,11 +225,13 @@ static void to_ram(uint32_t pa, uint32_t pitch, unsigned b16, const uint8_t *px)
                 o[x] = (uint16_t)(alfa | (v >> sr & mr) | (v >> sg & mg) | (v >> 3 & 0x1F));
             }
         }
+        gpu_ram_sale();
         return;
     }
     for (uint32_t y = 0; y < rh; y++) {
         memcpy(g_ram + pa + (size_t)y * pitch, px + (size_t)y * w * 4, (size_t)rw * 4);
     }
+    gpu_ram_sale();
 }
 
 /* v0.20.48: el juego cambió de modo de video (Max Payne pasa de 32 a 16 bits):
@@ -263,8 +274,12 @@ static void collect(void)
     int slot = s_pend;
     s_pend = -1;
     const uint8_t *px = vkr_frame_pixels(V, slot);
-    if (px && g_ram) {
-        to_ram(s_pend_pa, s_pend_pitch, s_pend_b16, px);
+    /* v0.20.57: y si el juego escribió ahí después de terminar el cuadro (algunos
+     * reparten la memoria por su cuenta y no la sueltan), lo suyo es más nuevo */
+    if (px && g_ram && marca_hash(s_pend_pa, s_pend_bytes) != s_pend_h) {
+        s_pisado++;
+    } else if (px && g_ram) {
+        to_ram(s_pend_pa, s_pend_pitch, s_pend_b16, px, s_pend_turno);
         g_st->flushes++;
     }
     vkr_frame_release(V, slot);
@@ -302,6 +317,7 @@ void gvk_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h)
 }
 
 static volatile bool s_detalle = true;
+unsigned gvk_pisado(void) { return s_pisado; }
 void gvk_detalle(bool on) { s_detalle = on; }
 
 /* v0.20.51: lo que lleva trabajando la gráfica, y en cuántos cuadros (para resauto.c) */
@@ -1523,7 +1539,7 @@ bool gvk_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1,
 
 /* ------------------------------------------------------------ a la RAM */
 
-static void read_main(uint32_t pa)
+static void read_main(uint32_t pa, uint32_t turno)
 {
     vkr_offscreen_done(V); /* v0.20.48: con otra superficie puesta, las medidas eran las de esa, y si era más chica se escribía fuera de s_pix */
     uint32_t w = vkr_width(V), h = vkr_height(V);
@@ -1547,7 +1563,7 @@ static void read_main(uint32_t pa)
         return;
     }
     g_st->flushes++;
-    to_ram(pa, s_pitch, s_b16, s_pix);
+    to_ram(pa, s_pitch, s_b16, s_pix, turno);
 }
 
 /* Entre cuadros: la resolución y el tamaño de la ventana (rehace el destino, con lo que tenía). */
@@ -1567,7 +1583,7 @@ static void cambia_medida(void)
 }
 
 /* El cuadro terminado, a la ventana; el anterior, a la RAM. */
-static void show_main(uint32_t pa)
+static void show_main(uint32_t pa, uint32_t turno)
 {
     vkr_set_present_fill(V, s_fill);
     int slot = vkr_flip_submit(V);
@@ -1579,6 +1595,9 @@ static void show_main(uint32_t pa)
     s_pend_pa = pa;
     s_pend_pitch = s_pitch;
     s_pend_b16 = s_b16;
+    s_pend_turno = turno;
+    s_pend_bytes = s_pitch * s_h;
+    s_pend_h = marca_hash(pa, s_pend_bytes);
     if (!vkr_presenting(V)) {
         return;
     }
@@ -1595,11 +1614,11 @@ void gvk_flush_surface(uint32_t pa)
 {
     modo_nuevo();
     if (V && is_front(pa) && s_w) {
-        read_main(pa);
+        read_main(pa, gpu_ram_turno()); /* lo está esperando */
     }
 }
 
-void gvk_flush_surface_async(uint32_t pa)
+void gvk_flush_surface_async(uint32_t pa, uint32_t turno)
 {
     if (!V) {
         return;
@@ -1611,9 +1630,9 @@ void gvk_flush_surface_async(uint32_t pa)
     }
     if (s_w) {
         if (s_allow && !s_lost) {
-            show_main(pa);
+            show_main(pa, turno);
         } else {
-            read_main(pa);
+            read_main(pa, turno);
 #ifndef __SWITCH__
             cambia_medida(); /* pruebas en la PC (tools/replay.c, PASO) */
 #endif
@@ -1624,8 +1643,10 @@ void gvk_flush_surface_async(uint32_t pa)
 /* v0.22.4: un informe listo: a la RAM, como el NV2A (hora, cuenta y al final
  * la marca de hecho; mientras, D3D lo ve pendiente y usa el anterior) */
 static uint64_t s_rep_t[256]; /* cuándo se pidió cada uno (por su dirección) */
+static uint32_t s_rep_turno[256];
 static void report_write(uint32_t pa, uint64_t stamp, uint32_t count)
 {
+    const uint32_t turno = s_rep_turno[(pa >> 4) & 255];
     uint64_t dt = ns_now() - s_rep_t[(pa >> 4) & 255];
     g_st->zp_reports++;
     g_st->zp_zero += count == 0;
@@ -1635,10 +1656,14 @@ static void report_write(uint32_t pa, uint64_t stamp, uint32_t count)
     if (!g_ram || pa + 16 > g_ram_size) {
         return;
     }
+    if (!gpu_ram_entra(pa, 16, turno)) {
+        return;
+    }
     uint8_t *p = g_ram + pa;
     memcpy(p, &stamp, 8);
     memcpy(p + 8, &count, 4);
     __atomic_store_n((uint32_t *)(void *)(p + 12), 0u, __ATOMIC_RELEASE);
+    gpu_ram_sale();
 }
 
 void gvk_query_reset(void)
@@ -1648,9 +1673,10 @@ void gvk_query_reset(void)
     }
 }
 
-bool gvk_query_report(uint32_t pa, uint64_t stamp)
+bool gvk_query_report(uint32_t pa, uint64_t stamp, uint32_t turno)
 {
     s_rep_t[(pa >> 4) & 255] = ns_now();
+    s_rep_turno[(pa >> 4) & 255] = turno;
     if (!V || !vkr_zpass_report(V, pa, stamp)) {
         report_write(pa, stamp, 0x10000); /* sin dónde anotarla: visible */
     }

@@ -23,16 +23,17 @@ bool gvk_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1,
 bool gvk_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
                     unsigned flags, const GpuDest *d);
 void gvk_flush_surface(uint32_t pa);
-void gvk_flush_surface_async(uint32_t pa);
+void gvk_flush_surface_async(uint32_t pa, uint32_t turno);
 void gvk_display_mode(uint32_t w, bool otro); /* v0.20.48 */
 void gvk_end_frame(void);
+unsigned gvk_pisado(void); /* v0.20.57: cuadros sin copiar porque el juego ya había escrito ahí */
 uint32_t gvk_query_collect(void);
 /* v0.22.4: las pruebas de visibilidad de verdad (en el hilo de la GPU) */
 void gvk_query_reset(void);
 /* v0.22.7: los informes que la gráfica ya terminó, a la RAM (sin esperar) */
 void gvk_query_poll(void);
 void gvk_perf_text(char *out, size_t n);
-bool gvk_query_report(uint32_t pa, uint64_t stamp);
+bool gvk_query_report(uint32_t pa, uint64_t stamp, uint32_t turno);
 void gvk_reset(void);
 /* etapa 2: la pantalla directa (ver gpu_vk.c) */
 bool gvk_direct_ready(void);

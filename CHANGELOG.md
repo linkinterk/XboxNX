@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.57
+
+- **Max Payne se paraba después del video de la intro, o el sonido quedaba roto.** La causa de fondo, la misma de varias versiones. XboxNX copia cada cuadro terminado a la memoria del Xbox un cuadro después. Al acabar el video, el juego suelta esa pantalla y pone el sonido justo en ese lugar; la copia del último cuadro (negro) llegaba después y borraba las voces. Ahora, si el juego ya soltó esa memoria, no se copia. **Le podía pasar a cualquier juego** al cambiar de pantalla o de nivel: lo que hubiera ahí (sonido, modelos, texturas) quedaba roto.
+- También si el juego ya escribió ahí sin soltarla: vale lo suyo.
+- **Una textura que el juego suelta mientras la gráfica todavía la va a usar** se dibujaba con lo que el juego puso después. Ahora se espera a que la lea.
+- El registro dice cuántas veces pasó cada cosa ("la gráfica y la memoria que el juego suelta").
+
 ## 0.20.56
 
 - **Texturas nítidas a lo lejos, en todos los juegos.** Lo que se ve de lado (la pista, el piso, las paredes de un pasillo) salía borroso a pocos metros, como en el Xbox. Ahora se distinguen las líneas de la calle y los ladrillos hasta el fondo. Encendido de serie; si la gráfica no alcanza, se apaga solo. En el menú: Pantalla → Texturas nítidas a lo lejos.

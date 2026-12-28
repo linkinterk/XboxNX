@@ -1413,6 +1413,8 @@ void ui_resumen_exit(Runner *r)
         char m[512];
         kmm_diag(r->k, m, sizeof(m));
         fprintf(f, "Al salir · memoria: %s · pilas devueltas %u\n", m, r->k->enterrados);
+        fprintf(f, "Al salir · la gráfica y la memoria que el juego suelta: %u copias tarde que no se hicieron, %u esperas por una textura\n",
+                gpu_ram_tarde(), gpu_ram_esperas()); /* v0.20.57 */
     }
     if (r->k && r->k->vm && r->k->xbe_base) { /* v0.20.0: qué juego era y hasta dónde llegó */
         uint32_t cert = vm_rd32(r->k->vm, r->k->xbe_base + 0x118);
