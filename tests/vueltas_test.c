@@ -237,6 +237,10 @@ static uint64_t corre(bool jit, const uint32_t main_va[2], uint64_t sem, uint64_
             h[k].fin = true;
         } else if (p != CPU_LIMIT && p != CPU_RUNNING) {
             if (g_ver) printf("paró: %s en %08X %s\n", cpu_stop_text(p), (unsigned)c.stop_eip, c.why);
+            if (g_ver && c.stop_eip - CODE < sizeof(g_code) - 8) {
+                const uint8_t *q = g_code + (c.stop_eip - CODE);
+                printf("  bytes %02X %02X %02X %02X %02X %02X %02X\n", q[0], q[1], q[2], q[3], q[4], q[5], q[6]);
+            }
             h[k].fin = true;
         }
         c.stop = CPU_RUNNING;

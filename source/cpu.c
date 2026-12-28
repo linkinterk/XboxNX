@@ -1090,7 +1090,9 @@ static void two_byte(Cpu *c, const Dec *d, int osz)
         if (op >= 0xBE) {
             v = (uint32_t)sext(v, ssz);
         }
-        reg_set(c, (m >> 3) & 7, osz, v);
+        if (c->stop == CPU_RUNNING) {
+            reg_set(c, (m >> 3) & 7, osz, v);
+        }
         return;
     }
     case 0xBC: case 0xBD: { /* bsf / bsr */
@@ -1391,7 +1393,10 @@ static CpuStop step(Cpu *c)
         int sz = op == 0x8A ? 1 : osz;
         uint8_t m = fetch8(c);
         Ea e = modrm_ea(c, &d, m);
-        reg_set(c, (m >> 3) & 7, sz, ea_get(c, &e, sz));
+        const uint32_t v = ea_get(c, &e, sz);
+        if (c->stop == CPU_RUNNING) { /* v0.20.50: si no se pudo leer, el registro queda como estaba (como en el JIT) */
+            reg_set(c, (m >> 3) & 7, sz, v);
+        }
         break;
     }
     case 0x8C: { /* mov Ev, Sreg: selectores planos */
