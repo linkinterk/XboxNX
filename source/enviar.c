@@ -476,8 +476,17 @@ static bool no_pudo(long r)
 
 /* los nombres que puede haber en el repositorio; lo demás se quita */
 #define NOM_REG "registros.txt"
-static const char *const k_nombres[] = {NOM_REG, "captura_cuadro.bin.gz", "captura_ram.bin.gz", "captura_estado.bin.gz"};
+/* v0.20.56: la RAM va en 8 pedazos (juntos, uno tras otro, son el mismo gzip) */
+static const char *const k_nombres[] = {NOM_REG, "captura_cuadro.bin.gz", "captura_estado.bin.gz", "captura_ram.bin.gz",
+                                        "captura_ram_2.bin.gz", "captura_ram_3.bin.gz", "captura_ram_4.bin.gz", "captura_ram_5.bin.gz",
+                                        "captura_ram_6.bin.gz", "captura_ram_7.bin.gz", "captura_ram_8.bin.gz"};
 #define NNOM (sizeof(k_nombres) / sizeof(k_nombres[0]))
+#define NRAM 3 /* el primero de los de la RAM */
+#ifdef ENV_PRUEBA
+#define PEDAZO (100000L)
+#else
+#define PEDAZO (8L << 20)
+#endif
 
 static bool sha_de(const char *j, const char *key, char o[41])
 {
@@ -505,8 +514,9 @@ static long sube_uno(CURL *c, const void *p, size_t n, Buf *o, char sha[41])
 }
 
 /* El repositorio queda con lo que hay en nuevo[] (los que tienen firma) y, de
- * los demás de k_nombres, con el que ya tenía. Sin historia. */
-static bool publica(CURL *c, Buf *o, char nuevo[NNOM][41])
+ * los demás de k_nombres, con el que ya tenía (al cambiar la captura, los de la
+ * captura no). Sin historia. */
+static bool publica(CURL *c, Buf *o, char nuevo[NNOM][41], bool captura)
 {
     char path[260], sha[41];
     Buf b = {0};
@@ -524,7 +534,7 @@ static bool publica(CURL *c, Buf *o, char nuevo[NNOM][41])
             snprintf(k, sizeof(k), "\"%s\"", k_nombres[i]);
             q = strstr(o->p, k);
         }
-        if (nuevo[i][0] || sha_de(q, "sha", sha)) {
+        if (nuevo[i][0] || (!(captura && i) && sha_de(q, "sha", sha))) {
             addf(&b, "%s{\"path\":\"%s\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"%s\"}", coma ? "," : "", k_nombres[i],
                  nuevo[i][0] ? nuevo[i] : sha);
             coma = true;
@@ -575,47 +585,206 @@ static bool estrena(CURL *c, Buf *o)
 static void (*g_tapa)(uint8_t *p, size_t n); /* v0.20.52 */
 void env_tapa(void (*fn)(uint8_t *p, size_t n)) { g_tapa = fn; }
 
-/* un archivo entero, comprimido (gzip); tapar: es la RAM del juego. Los últimos
- * TAPA_COLA bytes de cada pedazo esperan al siguiente: lo que caiga entre dos, entero */
-#define TAPA_COLA 16u
-static bool comprime(const char *path, Buf *b, bool tapar)
+/* ---- v0.20.56: la captura
+ *
+ * Son ~20 MB, y con un internet lento tardan más que la partida: hasta ahora los
+ * registros esperaban a que ella terminara, y al cerrar XboxNX se perdía. Ahora
+ * los registros van antes; ella se deja preparada en la SD (comprimida, en
+ * pedazos y sin lo de la consola: en otra sesión ya no se sabría qué tapar) y se
+ * manda de a un pedazo, anotando los que ya están: al volver a abrir, sigue. */
+#define NOTA "envio_captura.txt"
+#define MARGEN 64 /* lo que haya que tapar entre dos pedazos se ve entero en los dos */
+
+static void pedazo_en(char *o, size_t n, size_t i)
+{
+    char f[40];
+    snprintf(f, sizeof(f), "envio_captura_%u.gz", (unsigned)i);
+    path_of(o, n, f);
+}
+
+/* [desde, desde + n) de un archivo, comprimido (gzip); tapar: es la RAM del juego */
+static bool comprime(const char *path, long desde, long n, Buf *b, bool tapar)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
         return false;
     }
-    enum { K = 1 << 18 };
-    unsigned char *in = malloc(K + TAPA_COLA), *out = malloc(K);
-    size_t cola = 0;
+    const long ini = desde > MARGEN ? desde - MARGEN : 0;
+    uint8_t *in = malloc((size_t)(n + 2 * MARGEN));
     z_stream z = {0};
-    bool ok = in && out && deflateInit2(&z, 3, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK;
-    bool abierto = ok;
-    for (int fin = 0; ok && !fin;) {
-        z.next_in = in;
-        size_t n = fread(in + cola, 1, K, f);
-        fin = n < K;
-        n += cola;
-        cola = 0;
-        if (tapar && g_tapa) {
-            g_tapa(in, n);
-            cola = fin ? 0 : TAPA_COLA;
-        }
-        z.avail_in = (unsigned)(n - cola);
-        do {
-            z.next_out = out;
-            z.avail_out = K;
-            deflate(&z, fin ? Z_FINISH : Z_NO_FLUSH);
-            ok = add(b, out, K - z.avail_out) && !atomic_load(&E.stop);
-        } while (ok && z.avail_out == 0);
-        memmove(in, in + n - cola, cola);
+    bool ok = in && !fseek(f, ini, SEEK_SET);
+    size_t hay = ok ? fread(in, 1, (size_t)(desde - ini + n + MARGEN), f) : 0;
+    fclose(f);
+    ok = ok && hay >= (size_t)(desde - ini);
+    if (ok && tapar && g_tapa) {
+        g_tapa(in, hay);
     }
-    if (abierto) {
+    size_t q = ok ? hay - (size_t)(desde - ini) : 0;
+    q = q > (size_t)n ? (size_t)n : q;
+    ok = ok && deflateInit2(&z, 6, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK;
+    if (ok) {
+        unsigned char out[4096];
+        for (size_t k = 0; ok && (k < q || !k);) {
+            size_t v = q - k > 65536 ? 65536 : q - k;
+            z.next_in = in + (desde - ini) + k;
+            z.avail_in = (unsigned)v;
+            k += v ? v : 1;
+            do {
+                z.next_out = out;
+                z.avail_out = sizeof(out);
+                deflate(&z, k >= q ? Z_FINISH : Z_NO_FLUSH);
+                ok = add(b, out, sizeof(out) - z.avail_out) && !atomic_load(&E.stop);
+            } while (ok && z.avail_out == 0);
+        }
         deflateEnd(&z);
     }
     free(in);
-    free(out);
-    fclose(f);
     return ok;
+}
+
+static bool nota_pon(char sha[NNOM][41])
+{
+    char p[256];
+    path_of(p, sizeof(p), NOTA);
+    FILE *f = fopen(p, "wb");
+    if (!f) {
+        return false;
+    }
+    for (size_t i = 1; i < NNOM; i++) { /* "-": falta; ".": no hay ese pedazo */
+        fprintf(f, "%s\n", sha[i][0] ? sha[i] : "-");
+    }
+    bool ok = fclose(f) == 0;
+#ifdef __SWITCH__
+    fsdevCommitDevice("sdmc");
+#endif
+    return ok;
+}
+
+static bool nota_lee(char sha[NNOM][41])
+{
+    char p[256];
+    memset(sha, 0, NNOM * 41);
+    path_of(p, sizeof(p), NOTA);
+    FILE *f = fopen(p, "rb");
+    bool ok = f != NULL;
+    for (size_t i = 1; ok && i < NNOM; i++) {
+        ok = fscanf(f, "%40s", sha[i]) == 1 && (strlen(sha[i]) == 40 || !strcmp(sha[i], "-") || !strcmp(sha[i], "."));
+        if (ok && sha[i][0] == '-') {
+            sha[i][0] = 0;
+        }
+    }
+    if (f) {
+        fclose(f);
+    }
+    return ok;
+}
+
+static void captura_borra(void)
+{
+    char p[256];
+    path_of(p, sizeof(p), NOTA);
+    remove(p);
+    for (size_t i = 1; i < NNOM; i++) {
+        pedazo_en(p, sizeof(p), i);
+        remove(p);
+    }
+}
+
+/* la captura recién hecha, a la SD: lista para mandar */
+static bool captura_prepara(const char *cap)
+{
+    static const char *const partes[] = {NULL, "cuadro.bin", "cuadro_estado.bin", "cuadro_ram.bin"};
+    char sha[NNOM][41], q[320], p[256];
+    memset(sha, 0, sizeof(sha));
+    captura_borra();
+    cambia(ENV_ENVIANDO, "Preparando la captura...");
+    bool ok = true;
+    for (size_t i = 1; ok && i < NNOM; i++) {
+        struct stat st;
+        snprintf(q, sizeof(q), "%s/%s", cap, partes[i < NRAM ? i : NRAM]);
+        const long desde = i < NRAM ? 0 : (long)(i - NRAM) * PEDAZO;
+        if (stat(q, &st) != 0 || (desde && desde >= (long)st.st_size)) {
+            strcpy(sha[i], ".");
+            continue;
+        }
+        /* el último pedazo se lleva lo que quede */
+        const long n = i < NRAM || i == NNOM - 1 || desde + PEDAZO > (long)st.st_size ? (long)st.st_size - desde : PEDAZO;
+        Buf z = {0};
+        ok = comprime(q, desde, n, &z, i >= NRAM);
+        pedazo_en(p, sizeof(p), i);
+        FILE *f = ok ? fopen(p, "wb") : NULL;
+        ok = f && fwrite(z.p, 1, z.n, f) == z.n;
+        ok = f && fclose(f) == 0 && ok;
+        free(z.p);
+    }
+    ok = ok && nota_pon(sha);
+    if (!ok) {
+        captura_borra();
+    }
+    return ok;
+}
+
+/* los pedazos que falten; entre uno y otro, si hay registros nuevos, ellos primero */
+static bool captura_sube(CURL *c, Buf *o, char sha[NNOM][41])
+{
+    unsigned total = 0, va = 0;
+    for (size_t i = 1; i < NNOM; i++) {
+        total += sha[i][0] != '.';
+    }
+    for (size_t i = 1; i < NNOM; i++) {
+        va += sha[i][0] != '.';
+        if (sha[i][0]) {
+            continue;
+        }
+        if (atomic_load(&E.otra) || atomic_load(&E.stop)) {
+            return !atomic_load(&E.stop); /* se sigue en la vuelta que viene */
+        }
+        char p[256];
+        struct stat st;
+        pedazo_en(p, sizeof(p), i);
+        FILE *f = stat(p, &st) == 0 ? fopen(p, "rb") : NULL;
+        void *b = f ? malloc((size_t)st.st_size + 1) : NULL;
+        const size_t n = b ? fread(b, 1, (size_t)st.st_size, f) : 0;
+        if (f) {
+            fclose(f);
+        }
+        if (!b || n != (size_t)st.st_size) {
+            free(b);
+            captura_borra();
+            cambia(ENV_ERROR, "La captura no se pudo leer de la SD");
+            return false;
+        }
+        long r = 0;
+        for (int k = 0; k < 3 && r != 201 && !atomic_load(&E.stop); k++) {
+            cambia(ENV_ENVIANDO, "Enviando la captura a tu GitHub (%u de %u)...", va, total);
+            r = sube_uno(c, b, n, o, sha[i]);
+        }
+        free(b);
+        if (r != 201) {
+            sha[i][0] = 0;
+            return no_pudo(r);
+        }
+        nota_pon(sha);
+    }
+    for (size_t i = 1; i < NNOM; i++) {
+        if (sha[i][0] == '.') {
+            sha[i][0] = 0;
+        }
+    }
+    if (!publica(c, o, sha, true)) {
+        if (E.repo[0] == 0) { /* GitHub contestó que no: por si ya no tiene los pedazos, todos otra vez */
+            char q[NNOM][41];
+            if (nota_lee(q)) {
+                for (size_t i = 1; i < NNOM; i++) {
+                    q[i][q[i][0] != '.' ? 0 : 1] = 0;
+                }
+                nota_pon(q);
+            }
+        }
+        return false;
+    }
+    captura_borra();
+    return true;
 }
 
 static bool sube(void)
@@ -623,15 +792,24 @@ static bool sube(void)
     char p[256], cap[256], sha[NNOM][41];
     struct stat st;
     Buf reg = {0}, o = {0};
-    memset(sha, 0, sizeof(sha));
     pthread_mutex_lock(&E.lock);
     memcpy(cap, E.cap, sizeof(cap));
     pthread_mutex_unlock(&E.lock);
+    if (cap[0]) {
+        captura_prepara(cap);
+        pthread_mutex_lock(&E.lock);
+        if (!strcmp(cap, E.cap)) {
+            E.cap[0] = 0;
+        }
+        pthread_mutex_unlock(&E.lock);
+    }
+    const bool foto = nota_lee(sha);
     path_of(p, sizeof(p), "por_enviar.txt");
     bool hay = stat(p, &st) == 0 && st.st_size > 0 && (size_t)st.st_size <= PEND_MAX;
-    if (!hay && !cap[0]) {
+    if (!hay && !foto) {
         return true;
     }
+    cambia(ENV_ENVIANDO, "Enviando los registros a tu GitHub...");
     if (hay) {
         FILE *f = fopen(p, "rb");
         reg.p = f ? malloc((size_t)st.st_size) : NULL;
@@ -648,43 +826,24 @@ static bool sube(void)
     CURL *c = act_red() ? curl_easy_init() : NULL;
     bool ok = c ? E.repo[0] || busca_repo(c, &o) : sin_red();
     ok = ok && estrena(c, &o);
-    if (ok && hay) {
-        long r = sube_uno(c, reg.p, reg.n, &o, sha[0]);
-        ok = r == 201 || no_pudo(r);
+    if (ok && hay) { /* v0.20.56: ellos primero, y ya quedan publicados */
+        char s0[NNOM][41];
+        memset(s0, 0, sizeof(s0));
+        long r = sube_uno(c, reg.p, reg.n, &o, s0[0]);
+        ok = (r == 201 || no_pudo(r)) && publica(c, &o, s0, false);
+        if (ok) {
+            remove(p);
+#ifdef __SWITCH__
+            fsdevCommitDevice("sdmc");
+#endif
+        }
     }
     free(reg.p);
-    static const char *const partes[] = {"cuadro.bin", "cuadro_ram.bin", "cuadro_estado.bin"};
-    for (size_t i = 0; ok && cap[0] && i < 3; i++) { /* la captura de un cuadro */
-        char q[320];
-        Buf z = {0};
-        snprintf(q, sizeof(q), "%s/%s", cap, partes[i]);
-        cambia(ENV_ENVIANDO, "Enviando la captura a tu GitHub (%u de 3)...", (unsigned)i + 1);
-        if (comprime(q, &z, i == 1)) {
-            long r = sube_uno(c, z.p, z.n, &o, sha[1 + i]);
-            ok = r == 201 || no_pudo(r);
-        } else if (atomic_load(&E.stop)) {
-            ok = false;
-        }
-        free(z.p);
-    }
-    ok = ok && publica(c, &o, sha);
+    ok = ok && (!foto || captura_sube(c, &o, sha));
     if (c) {
         curl_easy_cleanup(c);
     }
     free(o.p);
-    if (ok && hay) {
-        remove(p);
-#ifdef __SWITCH__
-        fsdevCommitDevice("sdmc");
-#endif
-    }
-    if (ok && cap[0]) {
-        pthread_mutex_lock(&E.lock);
-        if (!strcmp(cap, E.cap)) {
-            E.cap[0] = 0;
-        }
-        pthread_mutex_unlock(&E.lock);
-    }
     return ok;
 }
 
@@ -770,7 +929,9 @@ void env_init(const char *dir, const char *version)
     junta("al abrir: lo que dejó la vez anterior"); /* ya: el juego que se abra escribe encima */
     struct stat st;
     path_of(p, sizeof(p), "por_enviar.txt");
-    if (stat(p, &st) == 0 && st.st_size > 0) {
+    char q[256];
+    path_of(q, sizeof(q), NOTA); /* v0.20.56: o una captura a medio mandar */
+    if ((stat(p, &st) == 0 && st.st_size > 0) || stat(q, &st) == 0) {
         E.juntar = false;
         lanza();
     }

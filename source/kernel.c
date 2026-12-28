@@ -127,7 +127,7 @@ bool kernel_is_partial(unsigned ordinal)
     static const char *const names[] = {
         "IoBuildSynchronousFsdRequest", "IoSynchronousFsdRequest", "IofCallDriver", "IofCompleteRequest",
         "IoStartPacket", "IoStartNextPacket", "IoMarkIrpMustComplete", "IoInvalidDeviceRequest",
-        "MmPersistContiguousMemory", "MmLockUnlockBufferPages", "MmLockUnlockPhysicalPage",
+        "MmPersistContiguousMemory",
         "HalWriteSMBusValue", "HalEnableSecureTrayEject", "HalRegisterShutdownNotification",
         "HalIsResetOrShutdownPending", "FscGetCacheSize", "FscSetCacheSize", "PhyGetLinkState", "PhyInitialize",
         "XcCryptService", "XcUpdateCrypto", "KeSaveFloatingPointState", "KeRestoreFloatingPointState",

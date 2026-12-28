@@ -119,6 +119,19 @@ static void list_init(Kernel *k, uint32_t va)
     wr(k, va + 4, va);
 }
 
+/* v0.20.56: la pila de un hilo que terminó vuelve a estar libre (en el Xbox, un DPC
+ * del kernel la recoge). Aquí se quedaba ocupada para siempre. */
+static void entierra(Kernel *k, int i)
+{
+    KThread *t = &k->threads[i];
+    if (t->state == KT_DEAD && t->stack_limit && i != k->cur) {
+        kmm_stack_free(k, t->stack_limit, t->stack_base - t->stack_limit);
+        t->stack_limit = 0;
+        k->muertos -= k->muertos > 0;
+        k->enterrados++;
+    }
+}
+
 int kps_thread_create(Kernel *k, uint32_t stack_size, uint32_t tls_size, uint32_t ext_size)
 {
     int slot = -1;
@@ -128,8 +141,20 @@ int kps_thread_create(Kernel *k, uint32_t stack_size, uint32_t tls_size, uint32_
             break;
         }
     }
+    /* v0.20.56: no queda uno sin usar: el del hilo que terminó hace más. Antes
+     * no se podía, y al hilo 65 de una partida el juego recibía un error. */
+    for (int i = 0; i < K_MAX_THREADS && (slot < 0 || k->threads[slot].state != KT_FREE); i++) {
+        const KThread *t = &k->threads[i];
+        if (t->state == KT_DEAD && !t->system && i != k->cur && i != k->isr_from - 1 && !kio_async_de(i) &&
+            (slot < 0 || t->id < k->threads[slot].id)) {
+            slot = i;
+        }
+    }
     if (slot < 0) {
         return -1;
+    }
+    if (k->threads[slot].state == KT_DEAD) {
+        entierra(k, slot);
     }
     uint32_t et = kob_create(k, OB_THREAD, ETHREAD_SIZE + ext_size);
     if (!et) {
@@ -249,6 +274,7 @@ void kps_exit(Kernel *k, uint32_t status)
         return;
     }
     t->state = KT_DEAD;
+    k->muertos++;
     t->exit_status = status;
     wr(k, t->ethread + ET_EXIT_STATUS, status);
     wr(k, t->ethread + KT_SIGNAL, 1); /* el objeto hilo queda señalado */
@@ -1352,6 +1378,9 @@ bool kps_schedule(Kernel *k, Cpu *c, bool preempt)
             k->cur = pick;
             k->threads[pick].state = KT_RUNNING;
             kps_load(k, c);
+            for (int i = 0; k->muertos && !k->in_isr && i < K_MAX_THREADS; i++) {
+                entierra(k, i);
+            }
             return true;
         }
         /* nadie listo: saltar al siguiente plazo */

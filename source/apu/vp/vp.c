@@ -522,7 +522,7 @@ static void set_hrir_coeff_tar(MCPXAPUState *d, int channel, int coeff_idx,
 
 /* v0.20.55: las últimas órdenes al procesador de voces, para el informe de una
  * parada (con fe_spin). */
-#define VP_HIST 96u
+#define VP_HIST 512u
 static struct {
     uint16_t m;
     uint32_t a, us;
@@ -2644,7 +2644,8 @@ static void idle_report(MCPXAPUState *d, const uint16_t *idle, unsigned n)
 }
 
 /* Las tres listas: el principio y las voces por las que pasan (* la que está
- * encendida) con el enlace de la última. */
+ * encendida; v0.20.56: p en pausa, f de las que se llenan por pedazos, r que da
+ * vueltas) con el enlace de la última. */
 static unsigned vp_foto(MCPXAPUState *d, uint8_t *c, char *o, unsigned n)
 {
     unsigned l = 0;
@@ -2658,7 +2659,10 @@ static unsigned vp_foto(MCPXAPUState *d, uint8_t *c, char *o, unsigned n)
             uint32_t s = voice_get_mask_nolock(d, c, (uint16_t)v, NV_PAVS_VOICE_PAR_STATE, NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
             uint32_t e = voice_get_mask_nolock(d, c, (uint16_t)v, NV_PAVS_VOICE_TAR_PITCH_LINK,
                                                NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
-            l += (unsigned)snprintf(o + l, n - l, "%s>%X", s ? "*" : "", e);
+            const uint32_t pa = voice_get_mask_nolock(d, c, (uint16_t)v, NV_PAVS_VOICE_PAR_STATE, NV_PAVS_VOICE_PAR_STATE_PAUSED);
+            const uint32_t fl = voice_get_mask_nolock(d, c, (uint16_t)v, NV_PAVS_VOICE_CFG_FMT, NV_PAVS_VOICE_CFG_FMT_DATA_TYPE);
+            const uint32_t re = voice_get_mask_nolock(d, c, (uint16_t)v, NV_PAVS_VOICE_CFG_FMT, NV_PAVS_VOICE_CFG_FMT_LOOP);
+            l += (unsigned)snprintf(o + l, n - l, "%s%s%s%s>%X", s ? "*" : "", s && pa ? "p" : "", s && fl ? "f" : "", s && re ? "r" : "", e);
             if (e == v) {
                 break;
             }

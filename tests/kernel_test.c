@@ -2196,7 +2196,20 @@ static void voz_nula_tests(void)
         if (modo < 2) {
             AW(0x20120, 0x1FFFF), AW(0x20124, 64), AW(0x20128, 64); /* encendida y apagada */
         }
-        RunState st = runner_slice(&g_run, 900000000);
+        RunState st = RUN_ACTIVE; /* de a poco: con el sonido en su hilo, que le toque el procesador */
+        const bool hilo = getenv("APU_HILO") != NULL;
+        if (hilo) { /* hasta que él haga lo suyo (10 s como mucho) */
+            wr(N1 + 8, 1000000);
+        }
+        for (int i = 0; i < 100000 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 20);
+            if (hilo && i % 4 == 0) {
+                usleep(200);
+                if (rd(N1 + 8) > 10 && ((modo < 2 ? rd(N1) >= 1 : apu_sueltas(&foto) > su) || i > 60000)) {
+                    wr(N1 + 8, 5);
+                }
+            }
+        }
         CHECK(st == RUN_SYSTEM_STOP);
         if (modo == 0) {
             CHECK(rd(N1) >= 1 && rd(N1 + 4) == 0 && k.voces_nulas == rd(N1));
@@ -2207,7 +2220,7 @@ static void voz_nula_tests(void)
         }
         printf("5 avisos de voces paradas (modo %d): %u, soltadas %u, de una voz que no está %u, sueltas en una lista %u\n", modo, rd(N1),
                rd(N1 + 4), k.voces_nulas, apu_sueltas(&foto) - su);
-        static char ap[4096];
+        static char ap[16384];
         apu_diag(ap, sizeof(ap));
         if (getenv("VER_SONIDO")) {
             printf("%s\n", ap);
@@ -3025,6 +3038,185 @@ static void excepciones_tests(void)
 }
 
 /* v0.20.56: la lista completa del kernel: lo que no se había pedido nunca. */
+/* v0.20.56: la memoria en pedazos (Max Payne, al rehacer la pantalla: 2.4 MB seguidos que
+ * no salían), las pilas de los hilos que terminan, y la de los archivos cerrados. */
+static void memoria_tests(void)
+{
+    const uint32_t P = SCRATCH + 0x700, R = 0x20000u;
+    g_pc = 0;
+    uint32_t hilo = here(); /* void hilo(ctx): PsTerminateSystemThread(0) */
+    b1(0xFF); b1(0x05); d4(P + 0x20);
+    push(0);
+    kcall("PsTerminateSystemThread");
+    uint32_t main_va = here(); /* P+0x24 hilos, uno tras otro, esperando a cada uno */
+    push(0); push(0); push(0); push(0); push(hilo); push(0); push(0); push(0x10000); push(0); push(P + 0x28);
+    kcall("PsCreateSystemThreadEx");
+    b1(0x09); b1(0x05); d4(P + 0x2C);                        /* or [P+2Ch], eax: algún error */
+    push(0); push(0); b1(0xFF); b1(0x35); d4(P + 0x28);
+    kcall("NtWaitForSingleObject");
+    b1(0xFF); b1(0x35); d4(P + 0x28);
+    kcall("NtClose");
+    b1(0xFF); b1(0x0D); d4(P + 0x24);
+    b1(0x0F); b1(0x85); d4(main_va - (here() + 4));
+    push(7);
+    kcall("HalReturnToFirmware");
+    uint32_t suma = here(); /* una función en una página que se va a mover: eax = [esp+4] + 77 */
+    b1(0x8B); b1(0x44); b1(0x24); b1(0x04);
+    b1(0x83); b1(0xC0); b1(77);
+    b1(0xC2); b1(0x04); b1(0x00);
+    uint32_t main2 = here(); /* llamar a esa función y pedir otro bloque, hasta que no haya */
+    push(5); b1(0xFF); b1(0x15); d4(P + 0x30);
+    b1(0x01); b1(0x05); d4(P + 0x34);                        /* add [P+34h], eax */
+    push(0x404); push(0x4000); push(0x7FFFFFF); push(0); push(0x258000);
+    kcall("MmAllocateContiguousMemoryEx");
+    b1(0xFF); b1(0x05); d4(P + 0x38);                        /* inc [P+38h] */
+    b1(0x85); b1(0xC0);
+    b1(0x0F); b1(0x85); d4(main2 - (here() + 4));
+    push(5); b1(0xFF); b1(0x15); d4(P + 0x30);
+    b1(0x01); b1(0x05); d4(P + 0x34);
+    push(7);
+    kcall("HalReturnToFirmware");
+    boot(main_va);
+    { /* 300 hilos: caben 64 a la vez */
+        for (uint32_t i = 0; i < 0x40; i += 4) {
+            wr(P + i, 0);
+        }
+        wr(P + 0x24, 300);
+        const uint32_t antes = vm_free_pages(&vm);
+        RunState st = RUN_ACTIVE;
+        for (int i = 0; i < 20000 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 20000);
+        }
+        CHECK(st == RUN_SYSTEM_STOP && rd(P + 0x20) == 300 && rd(P + 0x2C) == 0);
+        printf("3b 300 hilos: corrieron %u, error %X; páginas libres %u -> %u, pilas devueltas %u\n", rd(P + 0x20), rd(P + 0x2C), antes,
+               vm_free_pages(&vm), k.enterrados);
+        CHECK(vm_free_pages(&vm) + 64 >= antes && k.enterrados >= 299);
+    }
+    { /* 2000 archivos abiertos y cerrados */
+        uint32_t st, usado = 0;
+        for (int i = 0; i < 2000; i++) {
+            uint32_t h = create("\\Device\\Harddisk0\\Partition1\\muchos.bin", 0x40110080u | 0x80000000u, 5, 0x60, &st);
+            CHECK(h && call("NtClose", h, 0, 0, 0, 0) == ST_SUCCESS);
+            if (i == 400) {
+                usado = k.pool_used;
+            }
+        }
+        CHECK(k.pool_used == usado);
+    }
+    { /* todo lleno, y después libre uno sí y uno no: ningún pedazo de 2.4 MB */
+        static uint32_t va[600];
+        unsigned n = 0;
+        boot(main2);
+        for (uint32_t i = 0; i < 0x40; i += 4) {
+            wr(P + i, 0);
+        }
+        while (n < 600 && vm_free_pages(&vm) > R / VM_PAGE + 40) {
+            wr(P, 0), wr(P + 4, R);
+            if (call("NtAllocateVirtualMemory", P, 0, P + 4, 0x3000, 4) != ST_SUCCESS) {
+                break;
+            }
+            const uint32_t b = rd(P);
+            va[n] = b;
+            if (SCRATCH - va[n] < R || CODE - va[n] < R) { /* ahí van los parámetros y el programa */
+                continue;
+            }
+            for (uint32_t o = 0; o < R; o += 4) {
+                wr(va[n] + o, (va[n] + o) * 2654435761u);
+            }
+            n++;
+        }
+        const uint32_t libres = vm_free_pages(&vm);
+        wr(P, 0), wr(P + 4, 0x400000); /* más de lo que hay: nada queda a medias */
+        const unsigned reg = k.nregions;
+        CHECK(call("NtAllocateVirtualMemory", P, 0, P + 4, 0x3000, 4) == 0xC0000017u && vm_free_pages(&vm) == libres && k.nregions == reg);
+        for (unsigned i = 0; i < n; i += 2) {
+            wr(P, va[i]), wr(P + 4, 0);
+            CHECK(call("NtFreeVirtualMemory", P, P + 4, 0x8000, 0, 0) == ST_SUCCESS);
+        }
+        CHECK(vm_alloc_phys(&vm, 0x258000, 0, 0x7FFFFFF, 0x4000) == VM_NO_PHYS); /* seguidas no hay */
+        /* una función del juego en una página que se va a mover, ya traducida */
+        uint32_t F = 0; /* en la RAM baja: es la primera que se corre */
+        for (unsigned i = 1; i < n; i += 2) {
+            const uint32_t a = vm_phys(&vm, va[i]);
+            F = a >= 0x100000 && a < 0x200000 ? va[i] : F;
+        }
+        CHECK(F != 0);
+        for (uint32_t i = 0; i < 10; i++) {
+            const uint8_t b = g_code[suma - CODE + i];
+            vm_write(&vm, F + 0x100 + i, &b, 1);
+        }
+        /* fijadas: esas no */
+        const uint32_t L = va[n / 2 | 1], pl = vm_phys(&vm, L);
+        call("MmLockUnlockBufferPages", L, 0x3000, 0, 0, 0);
+        const uint32_t G = va[(n / 3) | 1] + 0x5000, pg = (uint32_t)call("MmGetPhysicalAddress", G, 0, 0, 0, 0);
+        unsigned dados = 0;
+        const uint32_t hay = vm_free_pages(&vm), pf = vm_phys(&vm, F);
+        wr(P + 0x30, F + 0x100);
+        RunState st = RUN_ACTIVE;
+        for (int i = 0; i < 20000 && st == RUN_ACTIVE; i++) {
+            st = runner_slice(&g_run, 20000);
+        }
+        printf("3c una función en %08X, página %X -> %X, llamada %u veces: suma %u, fin: %s\n", F, pf, vm_phys(&vm, F), rd(P + 0x38) + 1,
+               rd(P + 0x34), g_run.end);
+        CHECK(st == RUN_SYSTEM_STOP && rd(P + 0x34) == (rd(P + 0x38) + 1) * 82 && vm_phys(&vm, F) != pf);
+        for (unsigned i = 0; i < k.ncontig; i++) {
+            const uint32_t b = k.contig[i].va;
+            if (k.contig[i].size != 0x258000) {
+                continue;
+            }
+            CHECK((b & 0x3FFF) == 0 && b >= 0x80000000u && (b & 0x7FFFFFFFu) + 0x258000 <= VM_RAM_SIZE);
+            CHECK(rd(b) == 0 && rd(b + 0x257FFC) == 0);
+            for (uint32_t o = 0; o < 0x258000; o += 0x1000) {
+                wr(b + o, 0xDEADBEEFu);
+            }
+            dados++;
+        }
+        CHECK(dados + 1 == rd(P + 0x38));
+        unsigned mal = 0, planas = 0;
+        for (unsigned i = 1; i < n; i += 2) {
+            for (uint32_t o = 0; o < R; o += 4) {
+                if (va[i] == F && o >= 0x100 && o < 0x10C) {
+                    continue;
+                }
+                const uint32_t debe = (va[i] + o) * 2654435761u;
+                if (rd(va[i] + o) != debe && mal < 8) {
+                    printf("mal en %08X: %08X, debía %08X\n", va[i] + o, rd(va[i] + o), debe);
+                }
+                mal += rd(va[i] + o) != debe;
+                if (vm.flat && !(vm.fslow[(va[i] + o) >> 12] & VM_FS_RD)) { /* y por la memoria plana, igual */
+                    uint32_t x;
+                    memcpy(&x, vm.flat + va[i] + o, 4);
+                    mal += x != debe;
+                    planas++;
+                }
+            }
+        }
+        char t[512];
+        kmm_diag(&k, t, sizeof(t));
+        printf("3c %u reservas, %u KB libres en pedazos: %u bloques de 2.4 MB; mal %u (planas %u) · %s\n", n, hay * 4, dados, mal, planas, t);
+        CHECK(!mal && dados >= hay / 0x258 - 3 && k.contig_juntos >= dados - 1 && vm.movidas > 0);
+        CHECK(vm_phys(&vm, L) == pl && vm_phys(&vm, G & ~0xFFFu) == (pg & ~0xFFFu));
+        CHECK(!memcmp(vm_host(&vm, F + 0x100), g_code + (suma - CODE), 10));
+        call("MmLockUnlockBufferPages", L, 0x3000, 1, 0, 0);
+        CHECK((vm.fija[pl / VM_PAGE] & 127) == 0);
+        for (unsigned i = k.ncontig; i--;) {
+            if (k.contig[i].size == 0x258000) {
+                call("MmFreeContiguousMemory", k.contig[i].va, 0, 0, 0, 0);
+            }
+        }
+        for (unsigned i = 1; i < n; i += 2) {
+            wr(P, va[i]), wr(P + 4, 0);
+            const uint32_t e = (uint32_t)call("NtFreeVirtualMemory", P, P + 4, 0x8000, 0, 0);
+            if (e != ST_SUCCESS) {
+                printf("no se libró %08X (%u): %X\n", va[i], i, e);
+                CHECK(0);
+                break;
+            }
+        }
+        CHECK(vm_free_pages(&vm) > hay);
+    }
+}
+
 static void cobertura_tests(void)
 {
     { /* lo que queda sin hacer: que no crezca sin querer */
@@ -3935,12 +4127,17 @@ int main(int argc, char **argv)
     uint32_t st = kmm_stack_alloc(&k, 0x3000);
     CHECK(st >= 0xD0000000u && vm_phys(&vm, st) != VM_NO_PHYS && vm_phys(&vm, st - 1) == VM_NO_PHYS);
 
+    if (getenv("SOLO_MEMORIA")) {
+        memoria_tests();
+        return g_fail != 0;
+    }
     thread_tests();
     extra_tests();
     flat_tests();
     dpc_espera_tests();
     voz_nula_tests();
     cobertura_tests();
+    memoria_tests();
     carga_tests();
     espera_pasada_tests();
     mira_tests();

@@ -69,6 +69,20 @@ uint32_t kob_lookup(Kernel *k, uint32_t handle, ObType *type)
     return k->handles[i].object;
 }
 
+/* algún hilo espera por ese objeto */
+static bool esperado(const Kernel *k, uint32_t obj)
+{
+    for (int i = 0; i < K_MAX_THREADS; i++) {
+        const KThread *t = &k->threads[i];
+        for (unsigned w = 0; t->state == KT_WAITING && w < t->nwait; w++) {
+            if (t->wait_obj[w] == obj) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool kob_close(Kernel *k, uint32_t handle)
 {
     uint32_t i = handle / 4;
@@ -84,6 +98,16 @@ bool kob_close(Kernel *k, uint32_t handle)
      * direcciones (como hakuX); un archivo suelta lo suyo con el último handle */
     if (count <= 1 && (type == OB_FILE || type == OB_SYMLINK)) {
         kio_close(k, obj);
+        /* v0.20.56: su memoria se devuelve cuando ya se cerraron otros 256 (por
+         * si algo aún lo mira) y nadie más lo tiene: antes, nunca, y un juego que
+         * abre miles de archivos se iba quedando sin memoria */
+        uint32_t *o = &k->cerrados[k->ncerrados++ % 256];
+        const uint32_t viejo = *o;
+        *o = obj;
+        if (viejo && vm_rd32(k->vm, viejo - OB_HEADER) <= 1 && !vm_rd32(k->vm, viejo - OB_HEADER + 4) && !esperado(k, viejo)) {
+            kmm_pool_free(k, viejo - OB_HEADER, OB_HEADER + K_FILE_OBJECT);
+            k->nobjects--;
+        }
     }
     return true;
 }

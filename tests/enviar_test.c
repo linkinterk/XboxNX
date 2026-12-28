@@ -141,6 +141,7 @@ int main(int argc, char **argv)
         static char g[700000], v[700001];
         memset(g, 'x', sizeof(g));
         memcpy(g + 5, "SECRETO", 7), memcpy(g + 262144 - 3, "SECRETO", 7), memcpy(g + 262144 - 16 - 4, "SECRETO", 7);
+        memcpy(g + 100000 - 3, "SECRETO", 7), memcpy(g + 200000, "SECRETO", 7), memcpy(g + 300000 - 7, "SECRETO", 7), memcpy(g + 400000 - 1, "SECRETO", 7);
         memcpy(g + 262144 + 16 + 262144 - 16 - 2, "SECRETO", 7), memcpy(g + sizeof(g) - 7, "SECRETO", 7);
         FILE *f = fopen(D "cap/cuadro_ram.bin", "wb");
         fwrite(g, 1, sizeof(g), f);
@@ -149,7 +150,7 @@ int main(int argc, char **argv)
         CHECK(env_captura(D "cap"));
         espera();
         n0++;
-        CHECK(system("zcat build-test/github/arbol/captura_ram.bin.gz > build-test/ram_tapada") == 0);
+        CHECK(system("cd build-test/github/arbol && cat captura_ram.bin.gz captura_ram_?.bin.gz | gunzip > ../../ram_tapada && test $(ls captura_ram* | wc -l) = 7") == 0);
         f = fopen("build-test/ram_tapada", "rb");
         CHECK(f && fread(v, 1, sizeof(v), f) == sizeof(g));
         fclose(f);
@@ -163,10 +164,44 @@ int main(int argc, char **argv)
         pon("diagnostico.txt", "se detuvo \n");
         CHECK(env_captura(D "cap"));
         espera();
-        n0++;
+        n0 += 2; /* v0.20.56: los registros, antes y aparte */
+        CHECK(access("build-test/github/arbol/captura_ram_2.bin.gz", F_OK) != 0 && !hay("envio_captura.txt") && !hay("envio_captura_3.gz"));
     }
     CHECK(system("test \"$(zcat build-test/github/arbol/captura_ram.bin.gz)$(zcat build-test/github/arbol/captura_cuadro.bin.gz)$(zcat build-test/github/arbol/captura_estado.bin.gz)\" = LA-RAMEL-CUADROEL-ESTADO") == 0);
     n0++;
+
+    { /* v0.20.56: se cierra a medio mandar la captura: los registros ya quedaron, y al volver sigue donde iba */
+        static char g[700000];
+        memset(g, 'y', sizeof(g));
+        memcpy(g + 300000 - 7, "SECRETO", 7);
+        FILE *f = fopen(D "cap/cuadro_ram.bin", "wb");
+        fwrite(g, 1, sizeof(g), f);
+        fclose(f);
+        env_tapa(tapa_secreto);
+        modo("lento_captura");
+        pon("diagnostico.txt", "a medias\n");
+        CHECK(env_captura(D "cap"));
+        for (int i = 0; i < 1000 && !strstr(texto(), "(4 de 9)"); i++) {
+            usleep(10000);
+        }
+        CHECK(strstr(texto(), "(4 de 9)") && recibidos(o, sizeof(o)) == ++n0 + 2 && strstr(o, "a medias") && !hay("por_enviar.txt"));
+        pon("diagnostico.txt", "otros, a medias\n"); /* registros nuevos: entre dos pedazos */
+        env_enviar("a medio camino");
+        for (int i = 0; i < 1000 && !strstr(texto(), "(6 de 9)"); i++) {
+            usleep(10000);
+        }
+        CHECK(recibidos(o, sizeof(o)) == ++n0 + 2 && strstr(o, "otros, a medias"));
+        env_exit();
+        CHECK(hay("envio_captura.txt") && hay("envio_captura_10.gz") == false && hay("envio_captura_9.gz"));
+        env_tapa(NULL); /* en otra sesión no se sabe qué tapar: ya estaba tapado */
+        remove(D "cap/cuadro_ram.bin");
+        modo("");
+        env_init(D, "9.9.9");
+        espera();
+        CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == ++n0 + 2 && !hay("envio_captura.txt") && !hay("envio_captura_9.gz"));
+        CHECK(system("cd build-test/github/arbol && cat captura_ram.bin.gz captura_ram_?.bin.gz | gunzip > ../../ram_tapada && test $(ls captura_ram* | wc -l) = 7") == 0);
+        CHECK(system("test $(wc -c < build-test/ram_tapada) = 700000 && ! grep -q SECRETO build-test/ram_tapada") == 0);
+    }
 
     modo("caido"); /* sin red: queda guardado, y sale con lo siguiente */
     pon("vulkan.txt", "antes de cerrarse\n");

@@ -790,7 +790,7 @@ static uint64_t PsQueryStatistics(KCall *c)
     }
     uint32_t n = 0;
     for (int i = 0; i < K_MAX_THREADS; i++) {
-        n += c->k->threads[i].state != KT_FREE;
+        n += c->k->threads[i].state != KT_FREE && c->k->threads[i].state != KT_DEAD;
     }
     vm_wr32(c->vm, c->a[0] + 4, n);
     vm_wr32(c->vm, c->a[0] + 8, c->k->files_open + n);

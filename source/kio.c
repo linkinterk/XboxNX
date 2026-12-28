@@ -262,7 +262,7 @@ static bool aio_write(FILE *fp, uint32_t id, uint64_t off, uint8_t *buf, uint32_
 
 /* FILE_OBJECT: Type +0, FsContext +8, Lock (KEVENT) +0x28, Event (KEVENT)
  * +0x38; después nuestro índice y el "FCB" al que apunta FsContext. */
-#define FILE_OBJECT_SIZE 0x70u
+#define FILE_OBJECT_SIZE K_FILE_OBJECT
 #define FO_FSCONTEXT 0x08u
 #define FO_LOCK      0x28u
 #define FO_INDEX     0x48u
@@ -1927,6 +1927,16 @@ static void ard_complete(Kernel *k)
 void rc_test_forget_disc(void) { rc_drop(0); }
 
 bool kio_async_pending(void) { return g_ard.on && g_ard.head != __atomic_load_n(&g_ard.tail, __ATOMIC_RELAXED); }
+
+bool kio_async_de(int ti)
+{
+    for (unsigned i = g_ard.head; kio_async_pending() && i != __atomic_load_n(&g_ard.tail, __ATOMIC_RELAXED); i++) {
+        if (g_ard.q[i % ARD_MAX].ti == ti) {
+            return true;
+        }
+    }
+    return false;
+}
 
 void kio_async_poll(Kernel *k)
 {

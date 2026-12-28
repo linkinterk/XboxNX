@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "apu/apu.h"
 #include "dump.h"
 #include "gpu.h"
 #include "hw.h"
@@ -120,6 +121,13 @@ void diag_full(const Runner *r, const char *why)
             const KExport *x = kernel_export(o);
             fprintf(f, " %s×%u", x ? x->name : "?", (unsigned)r->counts[o]);
         }
+    }
+    { /* v0.20.56: en qué andaba el sonido, y la memoria */
+        static char ap[16384];
+        apu_diag(ap, sizeof(ap));
+        fprintf(f, "\nSONIDO %s", ap);
+        kmm_diag(r->k, ap, sizeof(ap));
+        fprintf(f, "\nMEMORIA %s", ap);
     }
     fprintf(f, "\nerrores que lanzó el juego (RtlRaiseException): %u · el último: %s", (unsigned)r->k->excepciones,
             r->k->excepcion[0] ? r->k->excepcion : "ninguno");

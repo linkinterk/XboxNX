@@ -1409,6 +1409,11 @@ void ui_resumen_exit(Runner *r)
                     r->k ? r->k->voces_nulas : 0);
         }
     }
+    if (r->k && r->k->vm && r->k->vm->rev) { /* v0.20.56 */
+        char m[512];
+        kmm_diag(r->k, m, sizeof(m));
+        fprintf(f, "Al salir · memoria: %s · pilas devueltas %u\n", m, r->k->enterrados);
+    }
     if (r->k && r->k->vm && r->k->xbe_base) { /* v0.20.0: qué juego era y hasta dónde llegó */
         uint32_t cert = vm_rd32(r->k->vm, r->k->xbe_base + 0x118);
         const HwStats *h = hw_stats();

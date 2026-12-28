@@ -71,9 +71,11 @@ static void text(FILE *f, const Runner *r)
     fprintf(f, "\nIRQL %u  in_isr %d in_dpc %d  ndpc %u  isr %u dpc %u  cur %d\n", *vm_host(vm, K_KPCR_VA + 0x24),
             k->in_isr, k->in_dpc, k->ndpc, k->isrs_run, k->dpcs_run, k->cur);
     {
-        static char ap[4096]; /* v0.20.55 */
+        static char ap[16384]; /* v0.20.55 */
         apu_diag(ap, sizeof(ap));
         fprintf(f, "SONIDO %s\n", ap);
+        kmm_diag(k, ap, sizeof(ap)); /* v0.20.56 */
+        fprintf(f, "MEMORIA %s\n", ap);
         if (k->voces_nulas) {
             fprintf(f, "avisos de una voz que el juego no tiene: %u\n", k->voces_nulas);
         }

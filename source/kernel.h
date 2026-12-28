@@ -62,7 +62,7 @@ unsigned kernel_pop_bytes(const KExport *e);
 
 
 #define K_MAX_REGIONS 1024
-#define K_MAX_CONTIG  2048
+#define K_MAX_CONTIG  8192 /* v0.20.56: 2048 los llena un juego con muchas texturas */
 #define K_POOL_RANGES 1024
 #define K_MAX_HANDLES 4096
 
@@ -203,9 +203,16 @@ typedef struct Kernel {
     unsigned pool_nfree;
     uint32_t pool_len, pool_used;
     uint32_t spare_used, contig_fails; /* v0.22.4 */
+    uint32_t contig_fallo;       /* v0.20.56: el tamaño del último que no cupo */
+    unsigned contig_juntos; /* v0.20.56: los que cupieron moviendo páginas */
     /* objetos (kob.c) */
     KHandle handles[K_MAX_HANDLES];
     unsigned nobjects;
+    /* v0.20.56: los archivos cerrados, un rato apartados antes de devolver su memoria */
+    uint32_t cerrados[256];
+    unsigned ncerrados;
+    unsigned muertos;            /* hilos que terminaron y aún tienen su pila */
+    unsigned enterrados;         /* pilas devueltas */
     /* hilos y tiempo (kps.c) */
     KThread threads[K_MAX_THREADS];
     int cur;                     /* hilo que corre (índice), -1 ninguno */
@@ -332,6 +339,8 @@ void kmm_pool_free(Kernel *k, uint32_t va, uint32_t size);
 void kmm_add_image(Kernel *k, uint32_t base, uint32_t size);
 /* Una pila en el espacio del sistema (0xD0000000+): devuelve su base (lo más
  * bajo) o 0. */
+void kmm_stack_free(Kernel *k, uint32_t base, uint32_t size); /* v0.20.56 */
+void kmm_diag(const Kernel *k, char *t, size_t n);
 uint32_t kmm_stack_alloc(Kernel *k, uint32_t size);
 
 /* kps.c: hilos, esperas y tiempo */
@@ -355,6 +364,7 @@ void kio_cache_stats(uint64_t *ram, uint64_t *hit, uint64_t *miss);
  * cuando nadie puede correr (devuelve lo esperado), y cuántas van. */
 bool kio_async_pending(void);
 void kio_async_poll(Kernel *k);
+bool kio_async_de(int ti); /* v0.20.56: ese hilo tiene lecturas en curso */
 uint64_t kio_async_wait(Kernel *k, uint64_t max_ns);
 uint64_t kio_async_waited(void); /* v0.20.49: en total, en tiempo real */
 uint64_t kio_async_count(void);
@@ -423,6 +433,7 @@ void kps_update_tick(Kernel *k);
 /* kob.c: objetos y handles */
 void kob_register(Kernel *k);
 uint32_t kob_create(Kernel *k, ObType type, uint32_t body_size);
+#define K_FILE_OBJECT 0x70u /* el cuerpo de un objeto archivo */
 uint32_t kob_handle(Kernel *k, uint32_t object, ObType type);
 uint32_t kob_lookup(Kernel *k, uint32_t handle, ObType *type);
 bool kob_close(Kernel *k, uint32_t handle);

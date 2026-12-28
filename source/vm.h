@@ -32,6 +32,8 @@ typedef struct Vm {
     uint32_t *pt;          /* página virtual -> página física + 1 (0: sin mapear) */
     uint8_t *used;         /* páginas físicas ocupadas */
     uint32_t pages_used;
+    uint8_t *fija;         /* v0.20.56: páginas físicas que no se pueden mover (ver kmm.c) */
+    unsigned movidas;      /* v0.20.56: páginas corridas para hacer lugar (vm_junta) */
     uint32_t next_free;    /* pista para buscar páginas libres */
     /* El código traducido (cpu.c, bloques): una página física con código
      * marcado en code[]; escribirla sube su gen[] y los bloques de ella se
@@ -132,6 +134,9 @@ bool vm_alloc_at(Vm *vm, uint32_t va, uint32_t len);
 uint32_t vm_alloc_phys(Vm *vm, uint32_t size, uint32_t lo, uint32_t hi, uint32_t align);
 /* Igual pero desde arriba (para lo que no debe estorbar a los bloques fijos). */
 uint32_t vm_alloc_phys_high(Vm *vm, uint32_t size);
+/* v0.20.56: como vm_alloc_phys, corriendo a otra parte las páginas de la memoria
+ * virtual que estorban (menos las fijas). VM_NO_PHYS: ni así. */
+uint32_t vm_junta(Vm *vm, uint32_t size, uint32_t lo, uint32_t hi, uint32_t align);
 void vm_free_phys(Vm *vm, uint32_t pa, uint32_t size);
 /* Quita la memoria de [va, va+len) fuera del espejo: libera sus páginas físicas. */
 void vm_unmap(Vm *vm, uint32_t va, uint32_t len);

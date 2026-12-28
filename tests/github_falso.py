@@ -51,6 +51,7 @@ class H(http.server.BaseHTTPRequestHandler):
             b += c
         if not self.auth(): return
         if modo() == "lento": time.sleep(5)
+        if modo() == "lento_captura": time.sleep(0.3)
         if modo() == "sin_permiso": return self.di(403, {"message": "Resource not accessible by personal access token"})
         j = json.loads(b)
         with lock:

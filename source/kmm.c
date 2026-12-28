@@ -13,6 +13,8 @@
 #include "cpu.h"
 #include "kernel.h"
 
+#include <stdio.h>
+
 #define MEM_COMMIT   0x1000u
 #define MEM_RESERVE  0x2000u
 #define MEM_DECOMMIT 0x4000u
@@ -55,7 +57,7 @@ bool kmm_pool_init(Kernel *k)
     k->pool_len = POOL_SIZE;
     k->stack_next = STACK_AREA;
     k->spare_used = 0;
-    k->contig_fails = 0;
+    k->contig_fails = k->contig_juntos = k->contig_fallo = 0;
     return true;
 }
 
@@ -109,6 +111,9 @@ uint32_t kmm_pool_alloc(Kernel *k, uint32_t size)
         uint32_t chunk = align_up(size > POOL_CHUNK ? size : POOL_CHUNK, POOL_CHUNK);
         uint32_t pa = vm_alloc_phys_high(k->vm, chunk);
         if (pa == VM_NO_PHYS) {
+            pa = vm_junta(k->vm, chunk, 0, 0, VM_PAGE); /* v0.20.56 */
+        }
+        if (pa == VM_NO_PHYS) {
             return 0;
         }
         k->pool_len += chunk;
@@ -125,6 +130,9 @@ static uint32_t ex_alloc(Kernel *k, uint32_t size)
     if (size + POOL_HDR > VM_PAGE) {
         uint32_t len = align_up(size + POOL_HDR, VM_PAGE);
         uint32_t pa = vm_alloc_phys_high(k->vm, len);
+        if (pa == VM_NO_PHYS) {
+            pa = vm_junta(k->vm, len, 0, 0, VM_PAGE); /* v0.20.56 */
+        }
         if (pa != VM_NO_PHYS) {
             uint32_t p = VM_MIRROR_BASE | pa;
             vm_wr32(k->vm, p, size);
@@ -183,6 +191,40 @@ static KContig *contig_holding(Kernel *k, uint32_t va)
     return NULL;
 }
 
+/* v0.20.56: una página fijada (un aparato la usa por su dirección física) no se
+ * mueve (vm_junta). vm->fija: cuántas veces, y el bit alto si el juego preguntó
+ * su dirección física alguna vez (por si se la dio a un aparato sin fijarla). */
+static void fija(Vm *vm, uint32_t pa, bool suelta)
+{
+    if (pa < VM_RAM_SIZE) {
+        uint8_t *f = &vm->fija[pa / VM_PAGE];
+        const uint8_t n = *f & 127;
+        if (suelta ? n > 0 : n < 127) {
+            *f = (uint8_t)(suelta ? *f - 1 : *f + 1);
+        }
+    }
+}
+
+/* MmLockUnlockBufferPages(BaseAddress, NumberOfBytes, UnlockPages) */
+static uint64_t MmLockUnlockBufferPages(KCall *c)
+{
+    if (!c->a[1]) {
+        return 0;
+    }
+    const uint32_t a = c->a[0] / VM_PAGE, z = (uint32_t)(((uint64_t)c->a[0] + c->a[1] - 1) / VM_PAGE);
+    for (uint32_t v = a; v <= z && v - a < VM_RAM_SIZE / VM_PAGE; v++) {
+        fija(c->vm, vm_phys(c->vm, v * VM_PAGE), c->a[2] != 0);
+    }
+    return 0;
+}
+
+/* MmLockUnlockPhysicalPage(PhysicalAddress, UnlockPage) */
+static uint64_t MmLockUnlockPhysicalPage(KCall *c)
+{
+    fija(c->vm, c->a[0] & ~VM_MIRROR_BASE, c->a[1] != 0);
+    return 0;
+}
+
 static uint32_t contig_alloc(Kernel *k, uint32_t size, uint32_t lo, uint32_t hi, uint32_t align, uint32_t prot)
 {
     if (!size || k->ncontig >= K_MAX_CONTIG) {
@@ -203,8 +245,13 @@ static uint32_t contig_alloc(Kernel *k, uint32_t size, uint32_t lo, uint32_t hi,
             k->spare_used += size;
         }
     }
+    if (pa == VM_NO_PHYS) { /* v0.20.56: hay, pero en pedazos */
+        pa = vm_junta(k->vm, size, lo, hi, align < VM_PAGE ? VM_PAGE : align);
+        k->contig_juntos += pa != VM_NO_PHYS;
+    }
     if (pa == VM_NO_PHYS) {
         k->contig_fails++;
+        k->contig_fallo = size;
         return 0;
     }
     uint32_t va = VM_MIRROR_BASE | pa;
@@ -323,6 +370,7 @@ static uint64_t NtAllocateVirtualMemory(KCall *c)
     if (!size || !(type & (MEM_COMMIT | MEM_RESERVE))) {
         return ST_INVALID_PARAMETER;
     }
+    bool nueva = false;
     if ((type & MEM_RESERVE) || !base) { /* un commit sin dirección también reserva */
         if (base) {
             uint32_t end = align_up(base + size, VM_PAGE);
@@ -341,6 +389,7 @@ static uint64_t NtAllocateVirtualMemory(KCall *c)
         if (!add_region(k, base, size, c->a[4], false)) {
             return ST_NO_MEMORY;
         }
+        nueva = true;
     } else {
         uint32_t end = align_up(base + size, VM_PAGE);
         base &= ~(VM_PAGE - 1);
@@ -350,8 +399,16 @@ static uint64_t NtAllocateVirtualMemory(KCall *c)
             return ST_NOT_COMMITTED;
         }
     }
-    if ((type & MEM_COMMIT) && !vm_alloc_at(c->vm, base, size)) {
-        return ST_NO_MEMORY;
+    if (type & MEM_COMMIT) {
+        /* v0.20.56: todo o nada (antes quedaba dado lo que sí alcanzó, y la reserva hecha) */
+        uint32_t faltan = 0;
+        for (uint32_t a = base; a < base + size; a += VM_PAGE) {
+            faltan += vm_phys(c->vm, a) == VM_NO_PHYS;
+        }
+        if (faltan > vm_free_pages(c->vm) || !vm_alloc_at(c->vm, base, size)) {
+            k->nregions -= nueva; /* es la última */
+            return ST_NO_MEMORY;
+        }
     }
     vm_wr32(c->vm, c->a[0], base);
     vm_wr32(c->vm, c->a[2], size);
@@ -473,7 +530,11 @@ static uint64_t MmQueryAllocationSize(KCall *c)
 static uint64_t MmGetPhysicalAddress(KCall *c)
 {
     uint32_t pa = vm_phys(c->vm, c->a[0]);
-    return pa == VM_NO_PHYS ? 0 : pa;
+    if (pa == VM_NO_PHYS) {
+        return 0;
+    }
+    c->vm->fija[pa / VM_PAGE] |= 128; /* v0.20.56 */
+    return pa;
 }
 
 static uint64_t MmIsAddressValid(KCall *c) { return vm_phys(c->vm, c->a[0]) != VM_NO_PHYS; }
@@ -540,6 +601,35 @@ uint32_t kmm_stack_alloc(Kernel *k, uint32_t size)
     return base;
 }
 
+void kmm_stack_free(Kernel *k, uint32_t base, uint32_t size)
+{
+    vm_unmap(k->vm, base, size);
+    if (base + size == k->stack_next) { /* era la última: su lugar sirve otra vez */
+        k->stack_next = base - VM_PAGE;
+    }
+}
+
+/* v0.20.56: cómo está la memoria, para el informe de una parada: cuánta hay libre,
+ * el pedazo seguido más grande y de quién es lo ocupado. */
+void kmm_diag(const Kernel *k, char *t, size_t n)
+{
+    const Vm *vm = k->vm;
+    uint32_t hueco = 0, va = 0, cont = 0, virt = 0;
+    for (uint32_t p = 0; p < VM_RAM_SIZE / VM_PAGE; p++) {
+        va = vm->used[p] ? 0 : va + 1;
+        hueco = va > hueco ? va : hueco;
+        virt += vm->rev[p] != 0;
+    }
+    for (unsigned i = 0; i < k->ncontig; i++) {
+        cont += k->contig[i].size;
+    }
+    snprintf(t, n,
+             "libre %u KB, el pedazo más grande %u KB · contigua %u KB en %u bloques · del juego y las pilas %u KB en %u "
+             "reservas · del kernel %u KB · juntadas %u veces (%u páginas movidas) · sin lugar %u veces (la última, %u KB)",
+             vm_free_pages(vm) * 4, hueco * 4, cont / 1024, k->ncontig, virt * 4, k->nregions, k->pool_len / 1024,
+             k->contig_juntos, vm->movidas, k->contig_fails, k->contig_fallo / 1024);
+}
+
 /* MmCreateKernelStack(NumberOfBytes, DebuggerThread) -> tope de la pila */
 static uint64_t MmCreateKernelStack(KCall *c)
 {
@@ -552,7 +642,7 @@ static uint64_t MmCreateKernelStack(KCall *c)
 static uint64_t MmDeleteKernelStack(KCall *c)
 {
     if (c->a[0] > c->a[1]) {
-        vm_unmap(c->vm, c->a[1], c->a[0] - c->a[1]);
+        kmm_stack_free(c->k, c->a[1], c->a[0] - c->a[1]);
     }
     return 0;
 }
@@ -609,8 +699,8 @@ void kmm_register(Kernel *k)
     kernel_impl(k, "MmQueryAddressProtect", MmQueryAddressProtect);
     kernel_impl(k, "MmSetAddressProtect", MmSetAddressProtect);
     kernel_impl(k, "MmPersistContiguousMemory", MmNothing);
-    kernel_impl(k, "MmLockUnlockBufferPages", MmNothing);
-    kernel_impl(k, "MmLockUnlockPhysicalPage", MmNothing);
+    kernel_impl(k, "MmLockUnlockBufferPages", MmLockUnlockBufferPages);
+    kernel_impl(k, "MmLockUnlockPhysicalPage", MmLockUnlockPhysicalPage);
     kernel_impl(k, "MmUnmapIoSpace", MmNothing);
     kernel_impl(k, "MmClaimGpuInstanceMemory", MmClaimGpuInstanceMemory);
     kernel_impl(k, "MmMapIoSpace", MmMapIoSpace);

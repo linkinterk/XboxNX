@@ -162,8 +162,10 @@ cerró por un error), cuando un juego se detiene, y al pedirlo en el menú, pest
 En el repositorio queda **solo lo último**: cada envío reemplaza al anterior, sin historia.
 
 Van los registros de texto de la tabla de arriba, en `registros.txt`, y la última captura de
-un cuadro si haces una (− y L3 al jugar, o en el menú). La captura lleva la RAM del juego,
-así que **con Insignia encendido no se manda**. **Nunca** van la EEPROM, las claves, la
+un cuadro si haces una (L3 y R3, o − y L3, al jugar, o en el menú). Son unos 20 MB: va en
+pedazos, y si se corta sigue la próxima vez que abras XboxNX. La captura lleva la RAM del
+juego: en los que usan Xbox Live, **con Insignia encendido no se manda**, y en los demás se
+borran antes las claves, el número de serie y la dirección de red de la consola. **Nunca** van la EEPROM, las claves, la
 cuenta, los volcados enteros, las partidas ni la ISO; en `red.txt` se tapa la mitad de cada
 dirección IP. Si el repositorio es público no se manda nada, y los tokens clásicos
 (`ghp_...`), que abren toda la cuenta, no se aceptan. No le pases el token a nadie.
