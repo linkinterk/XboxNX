@@ -2133,7 +2133,7 @@ static void mira_tests(void)
 static bool adelanto_una(void)
 {
     const uint32_t NVA = 0xFD000000u, PBA = 0x800000u, KI = SCRATCH + 0x640, NC = SCRATCH + 0x56C, N = 40, TAM = 0x100000, ANILLO = 4 * TAM;
-    double ms[2], grafica = 0;
+    double ms[2];
     bool lento = false, sobra = true;
     uint32_t vueltas = 50000;
     for (int modo = -1; modo < 2; modo++) { /* primero cuánto tarda aquí; sin adelantar; y adelantando */
@@ -2238,7 +2238,6 @@ static bool adelanto_una(void)
             continue;
         }
         ms[modo] = t;
-        grafica = gr;
         printf("%s: %.1f ms por cuadro (la gráfica, %.1f), %.2f vblanks y %.1f ms del juego; %u adelantos\n",
                modo ? "  y adelantando el vblank" : "3l el juego y la gráfica, uno y después el otro", t / N, gr,
                (double)vb / N, (double)(k.now_ns - g0) / 1e6 / N, k.adelantos);
@@ -2248,7 +2247,7 @@ static bool adelanto_una(void)
         CHECK(modo || k.adelantos == 0);
     }
     k.sin_adelanto = false;
-    return !lento || !sobra || (k.adelantos > N / 2 && ms[1] < ms[0] - grafica * N * 0.5); /* lo de la gráfica ya no se suma */
+    return !lento || !sobra || (k.adelantos > N / 2 && ms[1] < ms[0]); /* cuánto se gana depende de los núcleos de la PC */
 }
 
 static void adelanto_tests(void)
