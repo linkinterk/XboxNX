@@ -194,6 +194,15 @@ int main(void)
         n = rx(g, v ? 500 : 100);
         CHECK(v ? n == 142 && g[42] == 0xFF && get16(g + 34) == up && get16(g + 36) == 3074 : n == 0, v ? "UDP no volvió (%d)" : "salió a Internet sin identidad (%d)", n);
     }
+    { /* v0.20.50: la consola se durmió: el socket ya no sirve; se abre otro y sale igual */
+        int nulo = open("/dev/null", O_RDWR), roto = -1;
+        for (int i = 0; i < MAX_UDP; i++) roto = g_udp[i].s >= 0 && g_udp[i].port == 3074 ? g_udp[i].s : roto;
+        CHECK(roto >= 0 && nulo >= 0 && dup2(nulo, roto) == roto, "sin socket que romper");
+        close(nulo);
+        tx(f, ipf(f, 0x7F000001u, 17, p, 108));
+        n = rx(g, 500);
+        CHECK(n == 142 && g[42] == 0xFF && get16(g + 34) == up && get16(g + 36) == 3074, "UDP no volvió después de dormir (%d)", n);
+    }
     /* ARP y ping al enrutador */
     memset(f, 255, 6), memcpy(f + 6, N.mac, 6), put16(f + 12, 0x806), put16(f + 14, 1), put16(f + 16, 0x800), f[18] = 6, f[19] = 4, put16(f + 20, 1);
     memcpy(f + 22, N.mac, 6), put32(f + 28, 0x0A112235u), memset(f + 32, 0, 6), put32(f + 38, ROUTER_IP);

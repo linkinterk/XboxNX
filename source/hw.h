@@ -51,6 +51,7 @@ typedef struct HwStats {
     uint64_t accesses;
     uint64_t vblanks;
     uint64_t pb_words;      /* palabras del push buffer recorridas */
+    uint32_t pb_atraso;     /* v0.20.50: lo más que se adelantó la lectura al GET que ve el juego (bytes; < 8192) */
     unsigned pb_stall;      /* 0 corre, 1 FLIP_STALL, 2 trampa, 3 FIFO cerrada, 4 error */
     unsigned traps, flips, sem_releases;
     unsigned patt; /* v0.18.82: NV044_SET_MONOCHROME_COLOR0 (PATT_COLOR0: el progreso de la GPU para D3D) */

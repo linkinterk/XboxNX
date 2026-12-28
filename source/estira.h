@@ -4,7 +4,10 @@
  * el juego va al 95 %, faltan 50 ms de cada segundo. Lo que llega se copia tal
  * cual; cuando lo guardado baja, se repite una vez un ciclo de la onda (de 2,5 a
  * 25 ms, donde mejor empalma), y cuando sobra, se salta uno. Entre empalme y
- * empalme el sonido es el del juego, muestra por muestra. */
+ * empalme el sonido es el del juego, muestra por muestra.
+ * v0.20.50: antes de empalmar, se toca un poco más despacio (hasta un 3 %; o un 2 %
+ * más rápido si sobra). Con el juego al 98 % ya no hay empalmes: muchos seguidos, en
+ * un motor o una canción, se oyen como una voz de robot. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,6 +26,9 @@ typedef struct Estira {
     float gan;              /* 0 callado .. 1 */
     unsigned seguido;       /* lo repetido desde que llegó algo por última vez */
     bool espera;            /* callado, juntando para empezar */
+    float vel, fr;          /* v0.20.50: a qué velocidad se toca (1: tal cual) y por dónde va entre dos muestras */
+    bool cerca;             /* casi tal cual: en cuanto caiga justo en una muestra, tal cual */
+    double alarga;          /* las muestras de más (o de menos) que salieron por eso */
     uint64_t repetidas, saltadas, empalmes, forzados; /* para el registro */
 } Estira;
 

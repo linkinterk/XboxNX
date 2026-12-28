@@ -17,6 +17,7 @@ bool sound_on(void);
  * que no pudieron esperar un buen lugar) */
 typedef struct SoundStats {
     uint64_t salio, callado, perdido, repetido, saltado;
+    int64_t alargado; /* v0.20.50: muestras de más por tocar un poco más despacio (o de menos) */
     uint32_t empalmes, forzados;
 } SoundStats;
 void sound_stats(SoundStats *s);

@@ -12,6 +12,8 @@
 #define POCO 720u       /* si lo mínimo guardado baja de esto (15 ms), se repite */
 #define MUCHO 2880u     /* si no baja de esto (60 ms), se salta */
 #define ARRANCA 1680u   /* después de un silencio, se junta esto (35 ms) */
+#define LENTO 1100u     /* v0.20.50: por debajo de esto (23 ms), más despacio; en POCO, 3 % */
+#define APURA 2200u     /* por encima (46 ms), más rápido; en MUCHO, 2 % */
 #define PARADO 4800u    /* repitiendo lo último, sin que llegue nada (0,1 s): se va apagando */
 
 /* Lo que se puede tocar sin quedarse sin con qué empalmar. */
@@ -21,6 +23,7 @@ void estira_nuevo(Estira *e)
 {
     memset(e, 0, sizeof(*e));
     e->espera = true;
+    e->vel = 1;
 }
 
 unsigned estira_cabe(Estira *e)
@@ -102,6 +105,32 @@ static void empalma(Estira *e, int salto, float ro)
     }
 }
 
+/* v0.20.50: a qué velocidad tocar con m guardadas; cambia de a poco (el 3 % en 0,4 s) */
+static void ritmo(Estira *e, unsigned m)
+{
+    float t = 1;
+    if (m < LENTO) {
+        t = 1 - 0.03f * (m > POCO ? (float)(LENTO - m) / (float)(LENTO - POCO) : 1);
+    } else if (m > APURA) {
+        t = 1 + 0.02f * (m < MUCHO ? (float)(m - APURA) / (float)(MUCHO - APURA) : 1);
+    }
+    float d = t - e->vel;
+    e->vel += d > 4e-4f ? 4e-4f : d < -4e-4f ? -4e-4f : d;
+    e->cerca = t == 1 && fabsf(e->vel - 1) < 5e-4f;
+    if (e->cerca) {
+        e->vel = e->fr != 0 ? 0.9996f : 1;
+    }
+}
+
+/* Entre las muestras i e i + 1 (cúbica) */
+static inline float entre(const Estira *e, unsigned i, float f, int h)
+{
+    float a = (float)e->x[i ? i - 1 : 0][h], b = (float)e->x[i][h], c = (float)e->x[i + 1][h], d = (float)e->x[i + 2][h];
+    return b + 0.5f * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+}
+
+static inline int16_t corto(float v) { return (int16_t)(v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int)lrintf(v)); }
+
 /* ¿Hace falta repetir o saltar un ciclo? */
 static void decide(Estira *e)
 {
@@ -111,6 +140,7 @@ static void decide(Estira *e)
     for (unsigned i = 0; i < EST_NIV; i++) {
         m = e->niv[i] < m ? e->niv[i] : m;
     }
+    ritmo(e, m);
     int s = 0;
     float ro = 0, pide;
     if (m < POCO) {
@@ -140,6 +170,7 @@ void estira_saca(Estira *e, int16_t *out)
             for (unsigned i = 0; i < EST_NIV; i++) {
                 e->niv[i] = guardado(e);
             }
+            e->vel = 1, e->fr = 0;
         }
         return;
     }
@@ -151,6 +182,21 @@ void estira_saca(Estira *e, int16_t *out)
     while (k < EST_TRAMO) {
         if (!e->mezcla) {
             unsigned n = EST_TRAMO - k, g = guardado(e);
+            if (g && (e->vel != 1 || e->fr != 0)) { /* v0.20.50: un poco más despacio o más rápido */
+                for (; k < EST_TRAMO && guardado(e); k++, o += 2) {
+                    o[0] = corto(entre(e, e->rd, e->fr, 0)), o[1] = corto(entre(e, e->rd, e->fr, 1));
+                    e->fr += e->vel;
+                    unsigned pasa = (unsigned)e->fr;
+                    e->rd += pasa, e->fr -= (float)pasa;
+                    e->alarga += 1.0 - (double)e->vel;
+                    if (e->cerca && !pasa) { /* quedó a menos de una milésima de la siguiente */
+                        e->rd++, e->fr = 0, e->vel = 1;
+                        k++, o += 2;
+                        break;
+                    }
+                }
+                continue;
+            }
             if (g) { /* tal cual */
                 n = n < g ? n : g;
                 memcpy(o, e->x[e->rd], n * 4u);
@@ -173,10 +219,10 @@ void estira_saca(Estira *e, int16_t *out)
             float t = (float)(MEZ - e->mezcla + i + 1) / (float)(MEZ + 1);
             t = t * t * (3 - 2 * t);
             float a = 1 - t, c = 1 / sqrtf(a * a + t * t + 2 * e->ro * a * t); /* que no baje el volumen si se parecen poco */
-            const int16_t *p = e->x[e->rd + i], *q = e->x[(int)(e->rd + i) + e->salto];
+            const unsigned p = e->rd + i, q = (unsigned)((int)(e->rd + i) + e->salto);
             for (int h = 0; h < 2; h++) {
-                float v = (a * (float)p[h] + t * (float)q[h]) * c;
-                o[h] = (int16_t)(v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int)lrintf(v));
+                float x = e->fr != 0 ? entre(e, p, e->fr, h) : (float)e->x[p][h], y = e->fr != 0 ? entre(e, q, e->fr, h) : (float)e->x[q][h];
+                o[h] = corto((a * x + t * y) * c);
             }
         }
         e->rd += n, k += n, e->mezcla -= n;

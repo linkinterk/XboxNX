@@ -2783,6 +2783,33 @@ static unsigned comb_tex(void)
 }
 
 
+/* La superficie de color como la guarda la gráfica. Devuelve el formato (0: no puede). */
+static unsigned gpu_dest(const Target *t, GpuDest *o)
+{
+    unsigned fmt = t->bpp == 4 ? t->fmt : 0;
+    o->pa = (uint32_t)(t->color - S.ram);
+    o->pitch = t->pitch;
+    o->swz = t->swz;
+    o->b8 = 0;
+    o->w = (int)(t->pitch / (t->bpp ? t->bpp : 4));
+    o->h = t->swz ? 1 << ((S.surf_format >> 24) & 0xFF) : t->y1;
+    if (t->swz && t->bpp == 2) {
+        fmt = 5, o->pitch *= 2; /* en la GPU, de 32 bits sin alfa */
+    }
+    if (!t->swz && (t->fmt == 9 || t->fmt == 0xA) && gpu_vulkan()) { /* v0.20.39: también las de 8 bits */
+        o->b8 = t->fmt - 8;
+        fmt = 5, o->pitch = t->pitch / t->bpp * 4;
+    }
+    /* y las de 16 lineales: el resplandor de Mortal Kombat: Shaolin Monks lo
+     * hacía la CPU, 75 de los 82 ms de cada cuadro. v0.20.48: también la
+     * pantalla, si es de 16 bits (Max Payne): 130 ms por cuadro. */
+    if (!t->swz && t->bpp == 2 && t->fmt <= 3 && gpu_vulkan()) {
+        o->b8 = t->fmt == 3 ? 3 : 4;
+        fmt = 5, o->pitch = t->pitch * 2;
+    }
+    return fmt;
+}
+
 static bool gpu_try(const Target *t, const OutVert *ov)
 {
     _Static_assert(sizeof(OutVert) == GPU_VERT_FLOATS * sizeof(float), "OutVert para la GPU");
@@ -2818,26 +2845,11 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         d.vs_key = g_vs_key;
         d.vs_src = g_src_key == g_vs_key ? g_vs_src : NULL; /* el GPU ya lo tiene compilado */
     }
-    d.color_pa = (uint32_t)(t->color - S.ram);
-    d.pitch = t->pitch;
-    d.swz = t->swz;
-    d.swz_h = t->swz ? 1 << ((S.surf_format >> 24) & 0xFF) : 0;
-    d.fmt = t->bpp == 4 ? t->fmt : 0;
-    if (t->swz && t->bpp == 2) {
-        d.fmt = 5, d.pitch *= 2; /* en la GPU, de 32 bits sin alfa */
-    }
-    if (!t->swz && (t->fmt == 9 || t->fmt == 0xA) && gpu_vulkan()) { /* v0.20.39: también las de 8 bits */
-        d.b8 = t->fmt - 8;
-        d.fmt = 5, d.pitch = t->pitch / t->bpp * 4;
-    }
-    /* y las de 16 lineales: el resplandor de Mortal Kombat: Shaolin Monks lo
-     * hacía la CPU, 75 de los 82 ms de cada cuadro. v0.20.48: también la
-     * pantalla, si es de 16 bits (Max Payne): 130 ms por cuadro. */
-    if (!t->swz && t->bpp == 2 && t->fmt <= 3 && gpu_vulkan()) {
-        d.b8 = t->fmt == 3 ? 3 : 4;
-        d.fmt = 5, d.pitch = t->pitch * 2;
-    }
-    d.w = (int)(t->pitch / (t->bpp ? t->bpp : 4));
+    GpuDest o;
+    d.fmt = gpu_dest(t, &o);
+    d.color_pa = o.pa, d.pitch = o.pitch, d.b8 = o.b8, d.w = o.w;
+    d.swz = o.swz;
+    d.swz_h = o.swz ? o.h : 0;
     d.h = t->y1;
     if (t->zeta) {
         d.zeta_pa = (uint32_t)(t->zeta - S.ram);
@@ -3308,8 +3320,10 @@ static void zclear(uint32_t flags)
     int y0 = (int)(S.clear_v & 0xFFFF) * (int)fy, y1 = (int)((S.clear_v >> 16) + 1) * (int)fy;
     if (x1 > t.x1) x1 = t.x1;
     if (y1 > t.y1) y1 = t.y1;
+    GpuDest o;
+    const unsigned fmt = gpu_dest(&t, &o);
     if (gpu_enabled() && gpu_clear_zeta((uint32_t)(t.zeta - S.ram), t.zpitch, t.y1, x0, y0, x1, y1, S.zs_clear, t.zfmt,
-                                        flags)) {
+                                        flags, fmt >= 4 && fmt <= 8 ? &o : NULL)) {
         return;
     }
     uint32_t m = t.zfmt == 1 ? 0xFFFF : ((flags & 1 ? 0xFFFFFF00u : 0) | (flags & 2 ? 0xFFu : 0));

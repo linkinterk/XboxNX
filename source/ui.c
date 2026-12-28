@@ -1312,10 +1312,11 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 SoundStats q;
                 sound_stats(&q);
                 double seg = RDELTA(q.salio, p.salio) / 48000.0;
-                fprintf(f, "Sonido: %.1f s con sonido y %.1f callado · repetido %.1f%%, saltado %.1f%% · %u empalmes, %u de apuro · perdido %.0f ms\n", seg,
+                fprintf(f, "Sonido: %.1f s con sonido y %.1f callado · repetido %.1f%%, saltado %.1f%% · %u empalmes, %u de apuro · tocado %.1f%% más despacio · perdido %.0f ms\n", seg,
                         RDELTA(q.callado, p.callado) / 48000.0, seg > 0 ? RDELTA(q.repetido, p.repetido) / 480.0 / seg : 0.0,
                         seg > 0 ? RDELTA(q.saltado, p.saltado) / 480.0 / seg : 0.0, RDELTA(q.empalmes, p.empalmes),
-                        RDELTA(q.forzados, p.forzados), RDELTA(q.perdido, p.perdido) / 48.0);
+                        RDELTA(q.forzados, p.forzados), seg > 0 ? (double)(q.alargado - p.alargado) / 480.0 / seg : 0.0,
+                        RDELTA(q.perdido, p.perdido) / 48.0);
                 p = q;
             }
             { /* v0.20.26 */

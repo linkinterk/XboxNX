@@ -51,6 +51,14 @@ typedef struct GpuTex {
     uint64_t ctx[16];
 } GpuTex;
 
+/* v0.20.50: la superficie de color, como la entiende la gráfica (los campos de GpuDraw) */
+typedef struct GpuDest {
+    uint32_t pa, pitch;
+    bool swz;
+    unsigned b8;
+    int w, h;
+} GpuDest;
+
 typedef struct GpuDraw {
     unsigned prim;          /* 5 triángulos, 6 tira, 7 abanico, 8 quads, 9 tira de quads, 10 polígono */
     unsigned nverts;
@@ -147,8 +155,9 @@ bool gpu_draw(const GpuDraw *d);
  * ARGB 0xF) o de Z/stencil (flags 1 Z, 2 stencil). false: no tiene superficie
  * en la GPU (que lo haga la RAM). */
 bool gpu_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1, int y1, uint32_t argb, unsigned mask);
+/* d: la superficie de color que va con ese Z (o NULL: la última en que se dibujó) */
 bool gpu_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
-                    unsigned flags);
+                    unsigned flags, const GpuDest *d);
 /* Copiar a la RAM la superficie que empieza en pa (la que se va a mostrar). */
 void gpu_flush_surface(uint32_t pa);
 /* Etapa 5: igual pero sin esperar a la GPU (la RAM se pone al día después:

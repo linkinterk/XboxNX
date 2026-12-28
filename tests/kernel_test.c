@@ -3019,6 +3019,7 @@ static void hw_tests(void)
                 sw_state_get(t ? sb : sa);
             }
             CHECK(!memcmp(sa, sb, ss) && memcmp(sa, s0, ss));
+            CHECK(hw_stats()->pb_atraso > 0 && hw_stats()->pb_atraso < 8192); /* v0.20.50 */
             sw_state_set(s0);
             printf("  paquetes de estado enteros: %u palabras, igual que de a una\n", na);
             free(s0), free(sa), free(sb);

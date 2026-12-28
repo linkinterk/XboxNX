@@ -146,24 +146,65 @@ int main(void)
     }
     Estira *e = malloc(sizeof(*e));
     estira_nuevo(e);
-    unsigned in = 0, ns = 0;
+    unsigned in = 0, ns = 0, des = 0; /* des: desde dónde va a la velocidad justa (v0.20.50: al empezar se acomoda) */
     for (int h = 0; in < 48000 - 1600; h++) {
         CHECK(estira_cabe(e) >= 1600);
-        unsigned toca = (unsigned)(h + 1) * 256 / 1600 * 1600 + (h == 0 ? 1600 : 0), n = toca > in ? 1600 : 0;
+        unsigned toca = (unsigned)(h + 1) * 256 / 1600 * 1600 + 1600, n = toca > in ? 1600 : 0;
         memcpy(estira_donde(e), ruido[in], n * 4u);
         estira_puso(e, n), in += n;
         estira_saca(e, sale[ns]);
         ns += e->espera || e->gan < 1 ? 0 : 256;
+        des = e->vel != 1 || e->fr != 0 ? ns : des;
     }
+    des += 256;
     unsigned mal = 0, d = 0;
-    while (d < 4000 && memcmp(ruido[d], sale[256], 64)) {
+    while (d < 47000 && memcmp(ruido[d], sale[des], 64)) {
         d++;
     }
-    for (unsigned i = 256; i < ns; i++) {
-        mal += memcmp(ruido[d + i - 256], sale[i], 4) != 0;
+    for (unsigned i = des; i < ns; i++) {
+        mal += memcmp(ruido[d + i - des], sale[i], 4) != 0;
     }
-    printf("a toda velocidad, %u muestras: %u cambiadas, %llu empalmes\n", ns, mal, (unsigned long long)e->empalmes);
-    CHECK(ns > 40000 && !mal && !e->empalmes);
+    printf("a toda velocidad, %u muestras, tal cual desde la %u: %u cambiadas, %llu empalmes\n", ns, des, mal, (unsigned long long)e->empalmes);
+    CHECK(ns > 40000 && des < 24000 && !mal && !e->empalmes);
+    /* 6b. v0.20.50: el juego al 98 % (en montones de un cuadro): se toca un poco más
+     * despacio, sin empalmes, sin saltos y con el tono casi igual; al 100 % otra vez,
+     * vuelve a salir tal cual */
+    for (int caso = 0; caso < 3; caso++) {
+        double va = caso == 0 ? 0.98 : caso == 1 ? 0.93 : 1.015, ha = 0;
+        estira_nuevo(e);
+        unsigned pone = 0, sale_n = 0, emp0 = 0;
+        static int16_t so[48000 * 12][2];
+        for (int h = 0; h < 48000 * 12 / 256; h++) {
+            ha += 256 * (h < 48000 * 8 / 256 ? va : 1.0);
+            while (pone + 800 <= ha + 1600) {
+                int16_t *w = estira_donde(e);
+                if (estira_cabe(e) < 800) {
+                    break;
+                }
+                w = estira_donde(e);
+                for (unsigned i = 0; i < 800; i++) {
+                    w[2 * i] = w[2 * i + 1] = (int16_t)lrint(9000 * sin(2 * M_PI * 300 * (pone + i) / 48000.0));
+                }
+                estira_puso(e, 800), pone += 800;
+            }
+            estira_saca(e, so[sale_n]);
+            sale_n += 256;
+            if (h == 48000 / 256) {
+                emp0 = (unsigned)e->empalmes;
+            }
+        }
+        double curva = 0;
+        unsigned cruces = 0;
+        for (unsigned i = 48000; i < 48000 * 7; i++) {
+            double c = fabs(so[i + 1][0] - 2.0 * so[i][0] + so[i - 1][0]);
+            curva = c > curva ? c : curva;
+            cruces += so[i - 1][0] < 0 && so[i][0] >= 0;
+        }
+        printf("juego al %.1f %%: %u empalmes, tono %.1f Hz (de 300), lo más brusco %.0f, al final a %.4f\n", va * 100, (unsigned)e->empalmes - emp0,
+               cruces / 6.0, curva, (double)e->vel);
+        CHECK(fabs(cruces / 6.0 - 300) < 10 && curva < 60 && e->vel == 1 && e->fr == 0);
+        CHECK(caso == 1 || (unsigned)e->empalmes == emp0);
+    }
     /* 7. una voz de 22 kHz pasada a 48: el tono queda, y su espejo casi no */
     for (int hz = 1000; hz <= 7000; hz += 2000) {
         v_f = hz / 22050.0, v_n = 0;

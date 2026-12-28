@@ -1910,6 +1910,7 @@ static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned p
             strw(e, W9, XC, ROFF(R_ESP));
             if (i + 1 == b->n) {
                 e->exit_eip = in->imm;
+                e->call_w12 = !s1 && !s2 && !s3; /* v0.20.50: la vuelta sigue en w12 */
             }
             if (i + 1 != b->n || !g_link_on) { /* si no, lo pone el trocito de la salida */
                 movw(e, W12, in->imm);

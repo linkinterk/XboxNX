@@ -129,6 +129,13 @@ jobs:
           SIN_JIT=1 qemu-aarch64 ./bench_a64 100
           BENCH_FP=1 qemu-aarch64 ./bench_a64 50
           CPU_JIT=1 CPU_BLOQUES=1 python3 tests/cpu_diff.py ./cpu_diff_arm 3000 9
+      - name: Programas enteros con llamadas y vueltas (v0.20.50), con qemu
+        run: |
+          export CPU_NAN_X86=1
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffp-contract=off -static -Isource -o vueltas_a64 tests/vueltas_test.c source/cpu.c source/vm.c -lm
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -ffp-contract=off -static -Isource -o juego_a64 tests/juego_bench.c source/cpu.c source/vm.c -lm
+          qemu-aarch64 ./vueltas_a64 60 1
+          for s in 1 2 3 4 5 6; do COMPARA=$s qemu-aarch64 ./juego_a64 200 64; done
 
   switch:
     name: XboxNX.nro (Switch)

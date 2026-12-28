@@ -1229,6 +1229,14 @@ static bool pb_plain(uint32_t m, uint32_t n)
     return false;
 }
 
+/* v0.20.50: hasta dónde se leyó, contra el GET que ve el juego: siempre menos de 8 KB (pruebas) */
+static inline void pb_atraso(uint32_t bytes)
+{
+    if (bytes > g_hw.st.pb_atraso) {
+        g_hw.st.pb_atraso = bytes;
+    }
+}
+
 /* Recorre el push buffer de GET a PUT (o hasta tener que esperar). */
 static void pb_run_(Kernel *k);
 
@@ -1251,10 +1259,20 @@ static void pb_run_(Kernel *k)
     }
     uint32_t get = nv_ld(NV_PFIFO_CACHE1_DMA_GET), put = nv_ld(NV_PFIFO_CACHE1_DMA_PUT);
     unsigned branches = 0;
+    uint32_t dicho = get; /* el GET que ve el juego */
     g_hw.stall = PB_GO;
     for (unsigned budget = 0; get != put && budget < 4000000; budget++) {
-        if (!(budget & 4095)) {
-            nv_st(NV_PFIFO_CACHE1_DMA_GET, get); /* v0.18.79: que el juego vea el avance (el hilo) */
+        /* v0.18.79: que el juego vea el avance (el hilo). v0.20.50: cada 1 KB, y antes
+         * de leer un paquete largo. D3D cambia órdenes que ya mandó si GET dice que
+         * faltan 8 KB o más para llegar a ellas (así se avisa a sí mismo cuando la
+         * GPU pase por ahí, y espera ese aviso). Se decía cada 4096 palabras justas,
+         * y con los paquetes enteros casi nunca caía en el número: la GPU ya había
+         * pasado, el aviso no llegaba y el juego se quedaba para siempre (Prince of
+         * Persia: The Two Thrones, en el menú). */
+        if (get - dicho >= 1024u || !budget || (g_hw.left > 64 && get != dicho)) {
+            nv_st(NV_PFIFO_CACHE1_DMA_GET, get);
+            __atomic_thread_fence(__ATOMIC_SEQ_CST); /* antes de leer lo que sigue */
+            dicho = get;
             put = nv_ld(NV_PFIFO_CACHE1_DMA_PUT);
         }
         if (!(nv_rx(NV_PGRAPH_FIFO) & 1) || (nv_rx(NV_PGRAPH_INTR) & (1u << 20))) {
@@ -1283,7 +1301,9 @@ static void pb_run_(Kernel *k)
             n = n < room ? n : room;
             n = n < upto ? n : upto;
             n = n < lim ? n : lim;
+            n = n < 1024 ? n : 1024;
             if (n > 1) {
+                pb_atraso(get + 4 * n - dicho);
                 if (g_hw.method == NV097_ARRAY_ELEMENT16) {
                     g_hw.cur.vertices += 2 * n;
                     sw_array_elements16(w, n);
@@ -1302,6 +1322,7 @@ static void pb_run_(Kernel *k)
             g_hw.st.after_n >= 8 && (put - get) / 4 >= g_hw.left && get + 4 * g_hw.left <= limit &&
             ((base + get) & (VM_RAM_SIZE - 1)) + 4 * g_hw.left <= VM_RAM_SIZE && pb_plain(g_hw.method, g_hw.left)) {
             uint32_t n = g_hw.left;
+            pb_atraso(get + 4 * n - dicho);
             sw_method_run(g_hw.method, w, n);
             get += 4 * n;
             g_hw.method += 4 * n;
@@ -1329,6 +1350,7 @@ static void pb_run_(Kernel *k)
             continue;
         }
         uint32_t cmd = *w;
+        pb_atraso(get + 4 - dicho);
         g_hw.st.pb_words++;
         if ((cmd & 0xE0000003u) == 0x20000000u) { /* salto antiguo */
             get = cmd & 0x1FFFFFFCu;
@@ -1461,10 +1483,13 @@ static uint32_t nv_read(Kernel *k, uint32_t off, int size)
     case NV_USER_REF:
         v = nv_ld(word - NV_USER_DMA_PUT + NV_PFIFO_CACHE1_DMA_PUT);
         if (word == NV_USER_DMA_GET) {
+            __atomic_thread_fence(__ATOMIC_SEQ_CST); /* v0.20.50: lo que el juego escribió antes, ya a la vista */
+            v = nv_ld(NV_PFIFO_CACHE1_DMA_GET);
             sondeo(k, v);
         }
         break;
     case NV_PFIFO_CACHE1_DMA_GET:
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
         v = nv_ld(word);
         sondeo(k, v);
         break;

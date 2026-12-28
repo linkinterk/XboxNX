@@ -667,6 +667,14 @@ static void link_open(void)
     link_scan();
 }
 
+/* v0.20.50: si la consola se durmió con el juego abierto, al despertar los sockets
+ * ya no sirven (en la Switch, error 32 a cada envío) y hay que abrirlos otra vez.
+ * Antes la partida se quedaba sin red hasta volver a abrir el juego. */
+static bool sock_muerto(int e)
+{
+    return e == EPIPE || e == ENOTCONN || e == ENETDOWN || e == ENETRESET || e == ESHUTDOWN || e == EBADF || e == ENOTSOCK;
+}
+
 static void link_send(const uint8_t *f, int len)
 {
     uint8_t b[4 + FRAME_MAX];
@@ -679,8 +687,17 @@ static void link_send(const uint8_t *f, int len)
         struct sockaddr_in a = addr_of(g_dest[i], LINK_PORT);
         if (sendto(g_link, b, (size_t)len + 4, 0, (struct sockaddr *)&a, sizeof(a)) < 0) {
             static int said;
+            static uint32_t otra;
+            const int e = errno;
             if (said++ < 5) {
-                nlog("enlace: no se pudo mandar (error %d)", errno);
+                nlog("enlace: no se pudo mandar (error %d)", e);
+            }
+            if (sock_muerto(e) && now_ms() - otra > 2000) {
+                otra = now_ms();
+                nlog("enlace: se abre otra vez");
+                close(g_link);
+                link_open();
+                break; /* los destinos se buscaron de nuevo: el juego repite */
             }
         }
     }
@@ -786,6 +803,16 @@ static int udp_for(uint16_t port)
     }
     g_udp[fr].s = s, g_udp[fr].port = port, g_udp[fr].used = t;
     return s;
+}
+
+static void udp_cierra(uint16_t port)
+{
+    for (int i = 0; i < MAX_UDP; i++) {
+        if (g_udp[i].s >= 0 && g_udp[i].port == port) {
+            close(g_udp[i].s);
+            g_udp[i].s = -1;
+        }
+    }
 }
 
 /* Los nombres *.xboxlive.com siempre al DNS de Insignia (el primero): si uno
@@ -1202,8 +1229,16 @@ static void ip_out(uint32_t src, uint32_t dst, uint8_t proto, const uint8_t *p, 
     struct sockaddr_in a = addr_of(dst, dp);
     if (sendto(s, p + 8, (size_t)len, 0, (struct sockaddr *)&a, sizeof(a)) < 0) {
         static int said;
+        const int e = errno;
         if (said++ < 5) {
-            nlog("Internet: no se pudo mandar (error %d)", errno);
+            nlog("Internet: no se pudo mandar (error %d)", e);
+        }
+        if (sock_muerto(e)) {
+            udp_cierra(sp);
+            s = udp_for(sp);
+            if (s >= 0 && sendto(s, p + 8, (size_t)len, 0, (struct sockaddr *)&a, sizeof(a)) >= 0 && said < 40) {
+                nlog("Internet: el puerto %u se abrió otra vez", sp);
+            }
         }
     }
     N.inet_out++;

@@ -21,7 +21,7 @@ int gvk_vs_state(uint64_t key);
 bool gvk_vs_prepare(uint64_t key, const char *src);
 bool gvk_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1, int y1, uint32_t argb, unsigned mask);
 bool gvk_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
-                    unsigned flags);
+                    unsigned flags, const GpuDest *d);
 void gvk_flush_surface(uint32_t pa);
 void gvk_flush_surface_async(uint32_t pa);
 void gvk_display_mode(uint32_t w, bool otro); /* v0.20.48 */

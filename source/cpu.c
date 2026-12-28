@@ -1090,7 +1090,9 @@ static void two_byte(Cpu *c, const Dec *d, int osz)
         if (op >= 0xBE) {
             v = (uint32_t)sext(v, ssz);
         }
-        reg_set(c, (m >> 3) & 7, osz, v);
+        if (c->stop == CPU_RUNNING) {
+            reg_set(c, (m >> 3) & 7, osz, v);
+        }
         return;
     }
     case 0xBC: case 0xBD: { /* bsf / bsr */
@@ -1391,7 +1393,10 @@ static CpuStop step(Cpu *c)
         int sz = op == 0x8A ? 1 : osz;
         uint8_t m = fetch8(c);
         Ea e = modrm_ea(c, &d, m);
-        reg_set(c, (m >> 3) & 7, sz, ea_get(c, &e, sz));
+        const uint32_t v = ea_get(c, &e, sz);
+        if (c->stop == CPU_RUNNING) { /* v0.20.50: si no se pudo leer, el registro queda como estaba (como en el JIT) */
+            reg_set(c, (m >> 3) & 7, sz, v);
+        }
         break;
     }
     case 0x8C: { /* mov Ev, Sreg: selectores planos */
@@ -1699,7 +1704,8 @@ typedef struct Block {
     void *old_chain, *old_fast; /* las entradas de su traducción anterior (jit_kill) */
     uint32_t old_epoch;
     uint8_t x87miss;      /* v0.22.14: veces que el x87 no estaba como al traducir */
-    bool nogrp;           /* v0.22.14: sus accesos, uno a uno (un grupo falló) */
+    uint16_t nogrp;       /* v0.22.14: un grupo falló: los accesos con ese registro, uno a uno (v0.20.50: un bit
+                           * por registro, 8 las direcciones fijas; antes, todos los del bloque) */
     uint32_t jcnt;        /* su contador de veces en el JIT (g_jcnt) */
     bool spin;            /* un bucle sobre sí mismo que solo lee y compara */
     uint32_t jit_epoch;   /* del búfer del JIT en que se tradujo */
@@ -2813,13 +2819,48 @@ static Block *get_block(Cpu *c, uint32_t eip)
     Rd r = {c->vm->ram + ((size_t)pp << 12), eip & 0xFFFu, false};
     uint32_t page_va = eip & ~0xFFFu;
     unsigned n = 0;
+    /* v0.20.50: un bloque se corta donde llega otro camino: a donde salta uno de
+     * sus jcc hacia adelante, o al principio de un bucle que está en medio. Antes
+     * seguía de largo, y lo que venía después se traducía otra vez para cada jcc
+     * que llegaba ahí: el código de un juego ocupaba hasta el doble, y lo que más
+     * tarda es traer código que no está en la caché del procesador. */
+    static int corta = -1;
+    if (corta < 0) {
+        corta = getenv("CPU_SIN_CORTAR") ? 0 : 3; /* pruebas */
+    }
+    uint32_t meta[BLK_MAX];
+    unsigned nmeta = 0;
     while (n < BLK_MAX) {
         Rd save = r;
+        if (corta & 1) {
+            unsigned k = 0;
+            while (k < nmeta && meta[k] != page_va + r.pos) {
+                k++;
+            }
+            if (k < nmeta) {
+                break;
+            }
+        }
         if (!decode(&r, page_va, &tmp[n])) {
             r = save;
             break;
         }
         n++;
+        if (tmp[n - 1].fn == x_jcc) {
+            uint32_t im = tmp[n - 1].imm;
+            if (im > tmp[n - 1].start) {
+                meta[nmeta++] = im;
+            } else if ((corta & 2) && im > eip) {
+                unsigned k = n - 1;
+                while (k > 0 && tmp[k].start != im) {
+                    k--;
+                }
+                if (k > 0) {
+                    n = k;
+                    break;
+                }
+            }
+        }
         /* etapa 5, superbloques: un jcc no termina el bloque (si salta, se
          * sale ahí); sí el que vuelve al principio (bucles, esperas) */
         if (ends_block(tmp[n - 1].fn) && !(tmp[n - 1].fn == x_jcc && tmp[n - 1].imm != eip && g_superblocks)) {
@@ -2858,7 +2899,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
     } else if (!old || nb->eip != eip) {
         nb->old_chain = NULL;
     }
-    nb->nogrp = false;
+    nb->nogrp = 0;
     nb->x87miss = 0;
     nb->eip = eip;
     nb->ppage = pp;
@@ -3090,6 +3131,27 @@ uint32_t cpu_test_block_end(Cpu *c, uint32_t eip)
     return b && b->n ? b->in[b->n - 1].next : 0;
 }
 
+/* Pruebas (tests/tam_real.c): a dónde puede ir el bloque de eip (también lo
+ * que se llama y la vuelta) */
+unsigned cpu_test_succ(Cpu *c, uint32_t eip, uint32_t *out)
+{
+    Block *b = get_block(c, eip);
+    unsigned k = 0;
+    if (!b || !b->n) {
+        return 0;
+    }
+    for (unsigned i = 0; i < b->n; i++) {
+        const Insn *in = &b->in[i];
+        if (in->fn == x_jcc || in->fn == x_jmp || in->fn == x_call) {
+            out[k++] = in->imm;
+        }
+        if (i + 1 == b->n && in->fn != x_jmp && in->fn != x_ret && in->fn != x_jmp_e) {
+            out[k++] = in->next;
+        }
+    }
+    return k;
+}
+
 /* Pruebas (tests/slow_scan.c): las instrucciones del bloque de eip que el
  * JIT deja en su función de C (starts) y cuántas tiene el bloque. */
 unsigned cpu_test_slow(Cpu *c, uint32_t eip, uint32_t *starts, unsigned *ninsn)
@@ -3219,6 +3281,9 @@ static CpuStop run_blocks_(Cpu *c, uint64_t max)
                     JSlot *js = &g_jtab[(b->eip ^ (b->eip >> 16)) & (JTAB - 1)];
                     js->eip = b->eip;
                     js->entry = b->jit_chain;
+                }
+                if (__builtin_expect(c->pv_epoch != g_jit.epoch, 0)) {
+                    jit_pv_clear(c); /* v0.20.50 */
                 }
                 uint64_t t0 = smp ? cpu_tick() : 0;
                 /* corre este y los que encadene, hasta max - done instrucciones */

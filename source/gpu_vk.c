@@ -1461,15 +1461,21 @@ bool gvk_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1,
 }
 
 bool gvk_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
-                    unsigned flags)
+                    unsigned flags, const GpuDest *d)
 {
     (void)zpitch;
     if (!V || h <= 0 || !zfmt) {
         return false;
     }
-    /* sobre el destino actual, con este Z */
-    if (!vkr_use_zeta(V, pa)) {
-        return false;
+    /* v0.20.50: con su superficie de color. Se borraba la del último dibujo: si el
+     * juego cambia de destino y lo primero que hace es borrar solo la profundidad
+     * (Burnout Revenge, después de los reflejos de 128x128), se borraba otra, chica,
+     * y la de la escena nunca. Quedaba lo más cercano que se dibujó alguna vez: el
+     * carro encima de la cámara al empezar la carrera, y nada de la pista. */
+    if (!d || d->w <= 0 || !use_target(d->pa, d->pitch, d->swz, d->b8, d->w, d->h, pa, zfmt == 1 ? 65535.0f : 16777215.0f)) {
+        if (!vkr_use_zeta(V, pa)) { /* sobre el destino actual, con este Z */
+            return false;
+        }
     }
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;

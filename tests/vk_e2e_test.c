@@ -571,8 +571,8 @@ static void profundidad(void)
         v[0] = 0xFFFFFFFFu, v[1] = 0, v[2] = 0xFFFFFE01u, v[3] = 0x80000080u, v[4] = 0x7FFFFF7Fu;
         gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
         quad(FA, 0, 0, 0, 1, 1, ZT, false); /* pone esa profundidad */
-        for (int i = 0; i < 160; i++) gpu_clear_zeta(ZT, W * 4, H, i * 4, 0, i * 4 + 4, H, v[i], 2, 3);
-        gpu_clear_zeta(ZT, W * 4, H, 0, 400, W, H, 0xFFFFFF33u, 2, 3);
+        for (int i = 0; i < 160; i++) gpu_clear_zeta(ZT, W * 4, H, i * 4, 0, i * 4 + 4, H, v[i], 2, 3, NULL);
+        gpu_clear_zeta(ZT, W * 4, H, 0, 400, W, H, 0xFFFFFF33u, 2, 3, NULL);
         g_escribe = true;
         quad(FA, 0, 0, 400, W, H, ZT, false); /* a 8000000 */
         g_escribe = false;
@@ -594,6 +594,27 @@ static void profundidad(void)
     CHECK(!mal && gpu_stats()->ztex - van >= 10);
 }
 
+/* v0.20.50: cambiar de destino y borrar solo la profundidad (Burnout Revenge): se
+ * borra la de ese destino, no la del que se dibujó antes, aunque sea más chico */
+static void borrar_solo_z(void)
+{
+    const uint32_t ZT = 0x03900000u, SM = 0x03980000u, *pant = (uint32_t *)(void *)(ram + FA);
+    const GpuDest grande = {.pa = FA, .pitch = W * 4, .w = W, .h = H};
+    unsigned mal = 0;
+    for (int k = 0; k < 3; k++) {
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        gpu_clear_zeta(ZT, W * 4, H, 0, 0, W, H, 0, 2, 3, &grande); /* algo pegado a la cámara */
+        quad(FA, 0, 0, 0, W, H, ZT, false);                        /* nada pasa */
+        gpu_clear_color(SM, 128 * 4, 128, 0, 0, 128, 128, 0xFF00FF00u, 0xF);
+        gpu_clear_zeta(ZT, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 3, &grande);
+        quad(FA, 0, 0, 0, W, H / 2, ZT, false); /* ahora sí */
+        gpu_flush_surface(FA), gpu_end_frame();
+        for (int i = 0; i < W * H; i++) mal += (pant[i] & 0xFFFFFF) != (i < W * H / 2 ? 0xFFFFFFu : 0u);
+    }
+    printf("borrar solo la profundidad de otro destino: %u píxeles mal\n", mal);
+    CHECK(!mal);
+}
+
 /* v0.20.27: con W-buffer (Halo 2) la RAM del Xbox lleva w; la gráfica, 1 - k/w. La
  * niebla de Halo 2 lee esos bytes: leídos como estaban, todo quedaba lejísimos. */
 static void profundidad_w(void)
@@ -604,7 +625,7 @@ static void profundidad_w(void)
     double peor = 0;
     for (unsigned k = 0; k < 4; k++) {
         gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
-        gpu_clear_zeta(ZT, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 3);
+        gpu_clear_zeta(ZT, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 3, NULL);
         for (int i = 0; i < 160; i++) { /* de 40 (el arma) a 16 millones (el cielo) */
             w[i] = i < 20 ? 40.0f + (float)i * 9 : 256.0f * powf(1.0725f, (float)(i - 20));
             g_w = w[i], g_clip = i < 20 ? 38.4f : 256.0f;
@@ -683,6 +704,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < W * H; i++) for (int s = 0; s < 32; s += 8) dif += abs((int)(a[i] >> s & 255) - (int)(b[i] >> s & 255)) > 1;
     CHECK(dif == 0);
     CHECK(sw_pk_reused() > 0 && gpu_stats()->vk_reused > 0);
+    borrar_solo_z();
     fijos();
     { /* el juego cambia los vértices en medio del cuadro: no se usan los viejos */
         unsigned r0 = sw_pk_reused();
@@ -834,7 +856,7 @@ int main(int argc, char **argv)
         static const struct { float w, clip; unsigned px; } T[] = {{2000, 256, 10000}, {2001, 256, 0}, {1999, 256, 10000},
             {300, 256, 10000}, {900, 38.4f, 10000}, {901, 38.4f, 0}, {100, 38.4f, 10000}, {300, 256, 0}};
         quad(FA, 0, 0, 0, 1, 1, ZW, false);
-        gpu_clear_zeta(ZW, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 1);
+        gpu_clear_zeta(ZW, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 1, NULL);
         for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
             rep[i * 4 + 3] = 0x01000000;
             g_w = T[i].w, g_clip = T[i].clip;
@@ -873,8 +895,8 @@ int main(int argc, char **argv)
         for (int k = 0; k < 3; k++) { /* 0: a la vista, 1: tapada, 2: media tapada */
             gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
             quad(FA, 0, 0, 0, 1, 1, ZA, false);
-            gpu_clear_zeta(ZA, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 1);
-            if (k) gpu_clear_zeta(ZA, W * 4, H, 0, 0, k == 1 ? W : 150, H, 0, 2, 1);
+            gpu_clear_zeta(ZA, W * 4, H, 0, 0, W, H, 0xFFFFFF00u, 2, 1, NULL);
+            if (k) gpu_clear_zeta(ZA, W * 4, H, 0, 0, k == 1 ? W : 150, H, 0, 2, 1, NULL);
             gpu_query_reset();
             quad(FA, 0, 100, 100, 200, 200, ZA, true);
             CHECK(gpu_query_report(R + (uint32_t)k * 16, 77));

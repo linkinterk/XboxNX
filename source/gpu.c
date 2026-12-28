@@ -3814,11 +3814,12 @@ static bool impl_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0,
 }
 
 static bool impl_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
-                    unsigned flags)
+                    unsigned flags, const GpuDest *d)
 {
+    (void)d;
 #if defined(XBOXNX_VULKAN)
     if (g_vk) {
-        return G.on && gvk_clear_zeta(pa, zpitch, h, x0, y0, x1, y1, value, zfmt, flags);
+        return G.on && gvk_clear_zeta(pa, zpitch, h, x0, y0, x1, y1, value, zfmt, flags, d);
     }
 #endif
     if (!G.on || !(flags & 3)) {
@@ -4076,6 +4077,7 @@ void gpu_dbg_consts(unsigned *bad, unsigned *ok)
 typedef struct CClear {
     uint32_t pa, pitch, argb, value, zfmt, mask;
     int h, x0, y0, x1, y1;
+    GpuDest d; /* v0.20.50: para Z, con qué superficie de color (w 0: no se sabe) */
 } CClear;
 
 typedef struct CCall {
@@ -4546,7 +4548,7 @@ static void q_exec(const QHdr *h)
     case C_CLEAR_Z: {
         CClear c;
         memcpy(&c, body, sizeof(c));
-        impl_clear_zeta(c.pa, c.pitch, c.h, c.x0, c.y0, c.x1, c.y1, c.value, c.zfmt, c.mask);
+        impl_clear_zeta(c.pa, c.pitch, c.h, c.x0, c.y0, c.x1, c.y1, c.value, c.zfmt, c.mask, &c.d);
         break;
     }
     case C_FLIP: {
@@ -4991,21 +4993,24 @@ bool gpu_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1,
     if (!G.on || !G.ram || pitch < 4 || h <= 0) {
         return false;
     }
-    CClear c = {pa, pitch, argb, 0, 0, mask, h, x0, y0, x1, y1};
+    CClear c = {pa, pitch, argb, 0, 0, mask, h, x0, y0, x1, y1, {0}};
     q_simple(C_CLEAR_C, &c, sizeof(c));
     return true;
 }
 
 bool gpu_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
-                    unsigned flags)
+                    unsigned flags, const GpuDest *d)
 {
     if (!Q.on) {
-        return impl_clear_zeta(pa, zpitch, h, x0, y0, x1, y1, value, zfmt, flags);
+        return impl_clear_zeta(pa, zpitch, h, x0, y0, x1, y1, value, zfmt, flags, d);
     }
     if (!G.on || !(flags & 3)) {
         return false;
     }
-    CClear c = {pa, zpitch, 0, value, zfmt, flags, h, x0, y0, x1, y1};
+    CClear c = {pa, zpitch, 0, value, zfmt, flags, h, x0, y0, x1, y1, {0}};
+    if (d) {
+        c.d = *d;
+    }
     q_simple(C_CLEAR_Z, &c, sizeof(c));
     return true;
 }
@@ -5289,9 +5294,9 @@ bool gpu_clear_color(uint32_t pa, uint32_t pitch, int h, int x0, int y0, int x1,
     return false;
 }
 bool gpu_clear_zeta(uint32_t pa, uint32_t zpitch, int h, int x0, int y0, int x1, int y1, uint32_t value, unsigned zfmt,
-                    unsigned flags)
+                    unsigned flags, const GpuDest *d)
 {
-    (void)pa, (void)zpitch, (void)h, (void)x0, (void)y0, (void)x1, (void)y1, (void)value, (void)zfmt, (void)flags;
+    (void)pa, (void)zpitch, (void)h, (void)x0, (void)y0, (void)x1, (void)y1, (void)value, (void)zfmt, (void)flags, (void)d;
     return false;
 }
 void gpu_flush_surface(uint32_t pa) { (void)pa; }

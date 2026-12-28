@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.50
+
+- **Burnout Revenge: la pista se ve.** Al empezar la carrera solo se veía el carro pegado a la pantalla, todo quemado de blanco. En cada cuadro el juego dibuja primero los reflejos, en imágenes chicas, y después cambia a la escena y borra solo la profundidad. XboxNX borraba la de la imagen chica: la de la escena no se borraba nunca, y lo que tapó la cámara al principio se quedaba para siempre. Vale para cualquier juego que borre así.
+- **Prince of Persia: The Two Thrones se quedaba trabado en el menú.** El juego cambia órdenes que ya mandó a la gráfica si todavía faltan 8 KB para llegar a ellas, y luego espera su aviso. XboxNX le decía muy de vez en cuando por dónde iba: la gráfica ya había pasado, el aviso no llegaba y el juego esperaba para siempre. Ahora se lo dice cada 1 KB. Le podía pasar a cualquier juego, y los que esperan mucho a la gráfica (Need for Speed: Underground) esperan menos.
+- **El traductor del procesador, más rápido**, sobre todo en juegos con mucho código (de 1,2 a 1,7 veces en las pruebas, según el tamaño): las vueltas de las funciones van directo con la predicción del procesador de la Switch, y el código traducido ocupa un 28 % menos.
+- **El sonido ya no suena robótico cuando el juego se atrasa un poco.** Con el juego al 95-98 % de su velocidad, faltaba sonido y se repetían pedacitos, varios por segundo. Ahora se toca hasta un 3 % más despacio, que no se nota, y solo si no alcanza se repite algo.
+- **La red vuelve sola cuando la consola despierta.** Si se dormía con el juego abierto, al despertar no salía nada a Insignia ni al System Link hasta abrir el juego otra vez.
+
 ## 0.20.49
 
 - **Need for Speed: Underground, los carros con su brillo.** El juego dibuja lo que hay alrededor del carro en las 6 caras de un cubo y con eso hace los reflejos de la pintura. XboxNX leía ese cubo de la memoria, donde no había nada, y los carros salían planos. Ahora usa el que dibujó la gráfica. Vale para cualquier juego con reflejos hechos al momento.

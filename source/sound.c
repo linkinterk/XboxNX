@@ -62,6 +62,7 @@ static unsigned ring_take(int16_t *out, unsigned n)
     return have;
 }
 
+static _Atomic int64_t g_alarga; /* v0.20.50 */
 /* ---- v0.20.29: si el juego va lento, repetir un ciclo de vez en cuando (estira.c) ---- */
 static Estira s_est;
 
@@ -80,6 +81,7 @@ static void sound_render(int16_t *out, unsigned n)
         atomic_fetch_add(s_est.espera ? &g_silence : &g_out, EST_TRAMO);
     }
     atomic_store(&g_rep, s_est.repetidas), atomic_store(&g_sal, s_est.saltadas);
+    atomic_store(&g_alarga, (int64_t)s_est.alarga);
     atomic_store(&g_emp, (uint32_t)s_est.empalmes), atomic_store(&g_forz, (uint32_t)s_est.forzados);
 }
 
@@ -87,6 +89,7 @@ void sound_stats(SoundStats *s)
 {
     s->salio = atomic_load(&g_out), s->callado = atomic_load(&g_silence), s->perdido = atomic_load(&g_drop);
     s->repetido = atomic_load(&g_rep), s->saltado = atomic_load(&g_sal);
+    s->alargado = atomic_load(&g_alarga);
     s->empalmes = atomic_load(&g_emp), s->forzados = atomic_load(&g_forz);
 }
 

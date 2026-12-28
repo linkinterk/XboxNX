@@ -209,6 +209,25 @@ int main(int argc, char **argv)
         antes_quedan--;
         rep--;
     }
+    if (getenv("ALTERNA")) { /* v0.20.50: "cuadro2 destino2": uno y uno, como el juego con sus dos pantallas */
+        static CapRec *r1, *r2;
+        static size_t n1, n2;
+        static uint32_t d1, d2;
+        if (!r2) {
+            char a[400];
+            if (sscanf(getenv("ALTERNA"), "%399s %x", a, &d2) != 2) return 1;
+            FILE *x = fopen(a, "rb");
+            fseek(x, 0, SEEK_END);
+            n2 = (size_t)ftell(x) / sizeof(CapRec);
+            fseek(x, 0, SEEK_SET);
+            r2 = malloc(n2 * sizeof(CapRec) + 1);
+            if (fread(r2, sizeof(CapRec), n2, x) != n2) return 1;
+            fclose(x);
+            r1 = rec, n1 = n, d1 = dst;
+        }
+        bool seg = (reps - 1 - rep) & 1; /* el último, el primero de los dos */
+        rec = seg ? r2 : r1, n = seg ? n2 : n1, dst = seg ? d2 : d1;
+    }
     struct timespec rt0, rt1;
 #ifdef REPLAY_CALLGRIND
     if (rep == reps - 4) { /* medir solo las últimas vueltas (todo ya compilado) */
@@ -216,14 +235,67 @@ int main(int argc, char **argv)
     }
 #endif
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &rt0);
-    if (g_estado) { /* v0.22.2: cada vuelta empieza con el estado del cuadro */
+    if (g_estado && !(getenv("SEGUIDO") && rep)) { /* v0.22.2: cada vuelta empieza con el estado del cuadro (SEGUIDO=1: solo la primera) */
         sw_state_set(g_estado);
     }
     static const bool bulk = true; /* v0.18.92: los tramos de índices y vértices en línea de una vez, como hw.c */
     static uint32_t *bw;
     if (!bw) {
-        bw = malloc(n * 4 + 4);
+        bw = malloc((n + 1000000) * 4 + 4);
     }
+    if (getenv("PAQUETES")) { /* v0.20.50: los paquetes como salen del push buffer (método y cuántas, y sus palabras), igual que pb_run_ */
+        static uint32_t *pq;
+        static size_t np;
+        if (!pq) {
+            FILE *fp = fopen(getenv("PAQUETES"), "rb");
+            fseek(fp, 0, SEEK_END);
+            np = (size_t)ftell(fp) / 4;
+            fseek(fp, 0, SEEK_SET);
+            pq = malloc(np * 4);
+            if (fread(pq, 4, np, fp) != np) return 1;
+            fclose(fp);
+        }
+        g_base = 0;
+        for (size_t i = 0; i + 1 < np;) {
+            uint32_t m = pq[i] & 0x1FFC, k = pq[i + 1];
+            bool non = pq[i] >> 31;
+            const uint32_t *w = pq + i + 2;
+            i += 2 + k;
+            static const uint16_t r[][2] = {{0x0260, 0x0400}, {0x09C0, 0x09CC}, {0x0A20, 0x0C00}, {0x1720, 0x1760}, {0x1E20, 0x1E60}};
+            bool plano = false;
+            for (int q = 0; q < 5; q++) {
+                plano = plano || (m >= r[q][0] && m + 4 * k <= r[q][1]);
+            }
+            if (non && k > 1 && (m == 0x1800 || m == 0x1818)) {
+                m == 0x1800 ? sw_array_elements16(w, k) : sw_inline_words(w, k);
+                continue;
+            }
+            if (!non && plano) {
+                sw_method_run(m, w, k);
+                continue;
+            }
+            for (uint32_t j = 0; j < k; j++) {
+                uint32_t mm = non ? m : m + 4 * j, v = w[j];
+                switch (mm) {
+                case 0x0208: surf_format = v; break;
+                case 0x1D90: clear_value = v; break;
+                case 0x1D98: clear_h = v; break;
+                case 0x1D9C: clear_v = v; break;
+                case 0x0210: color_off = v; break;
+                case 0x020C: surf_pitch = v; break;
+                case 0x1D94:
+                    if ((v & 0xF0) && (surf_format & 15) != 3) {
+                        gpu_clear_color(color_off, surf_pitch & 0xFFFF, (int)((clear_v >> 16) + 1), (int)(clear_h & 0xFFFF),
+                                        (int)(clear_v & 0xFFFF), (int)((clear_h >> 16) + 1), (int)((clear_v >> 16) + 1), clear_value,
+                                        (v & 0x10 ? 4u : 0) | (v & 0x20 ? 2u : 0) | (v & 0x40 ? 1u : 0) | (v & 0x80 ? 8u : 0));
+                    }
+                    break;
+                default: break;
+                }
+                sw_method(mm, v);
+            }
+        }
+    } else
     for (size_t i = 0; i < n; i++) {
         uint32_t m = rec[i].m, v = rec[i].v;
         g_base = rec[i].base;

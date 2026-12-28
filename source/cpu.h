@@ -75,6 +75,8 @@ static inline bool cpu_pio_now(uint32_t m)
     return m == 0x124 || m == 0x128 || m == 0x12C || m == 0x140 || m == 0x2FC; /* VOICE_ON, OFF, RELEASE, PAUSE, LOCK */
 }
 
+#define CPU_PV 256u /* v0.20.50: casillas de vuelta (potencia de 2) */
+
 typedef struct Cpu {
     uint32_t r[8];
     uint32_t eip;
@@ -134,6 +136,14 @@ typedef struct Cpu {
     uint32_t jit_stop_eip;              /* JIT: la instrucción en que paró */
     uint64_t jit_nz;                    /* v0.22.14: NZCV mientras corre una función de C */
     uint64_t jit_b0;                    /* v0.22.14: el presupuesto con que se entró al JIT */
+    uint64_t st_busca;                  /* v0.20.50: saltos a un EIP variable que hubo que buscar en la tabla */
+    /* v0.20.50: a dónde vuelve cada call (la dirección del x86 y la del código
+     * traducido), en la casilla que dice ESP: el ret la encuentra con el mismo ESP */
+    struct {
+        uint64_t host;
+        uint32_t eip, pad;
+    } pv[CPU_PV];
+    uint32_t pv_epoch;                  /* el código al que apuntan (g_jit.epoch) */
     const uint32_t *volatile jit_cur;   /* etapa 5: al EIP del bloque del JIT que corre ahora (NULL: fuera); lo muestrea sampler.c */
 } Cpu;
 
