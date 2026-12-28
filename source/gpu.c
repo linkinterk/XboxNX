@@ -808,7 +808,7 @@ static GLuint link2(const char *vs, const char *fs, bool keep_bin)
     return p;
 }
 
-static GLuint link(const char *vs, const char *fs) { return link2(vs, fs, false); }
+static GLuint enlaza(const char *vs, const char *fs) { return link2(vs, fs, false); }
 static GLuint link_vs(const char *vs) { return link2(vs, k_fs, true); }
 
 /* Por etapas: un programa con un solo shader. */
@@ -1174,12 +1174,12 @@ static bool init_inner(void *nwin)
     G.drv_hash = fnv(G.drv_hash, G.sso ? "sso" : "uno", 3);
     G.st.sso = G.sso;
     if (!G.sso) {
-        G.progs[0].prog = link(k_vs, k_fs);
+        G.progs[0].prog = enlaza(k_vs, k_fs);
     }
     {
         bool sso = G.sso;
         G.sso = false; /* el de la pantalla, entero (se usa con glUseProgram) */
-        G.ui_prog = link(k_ui_vs, k_ui_fs);
+        G.ui_prog = enlaza(k_ui_vs, k_ui_fs);
         G.sso = sso;
     }
     if (!G.progs[0].prog || !G.ui_prog) {
