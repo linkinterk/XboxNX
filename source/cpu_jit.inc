@@ -341,11 +341,12 @@ typedef struct Em {
         bool ds;
     } zero[32];
     unsigned nzero;
+    bool call_w12;   /* v0.20.50: un call acaba de dejar su dirección de vuelta en w12 */
     bool eip_w9;     /* el EIP variable al que va el bloque está en w9 (y no en c->eip) */
     uint32_t *hp_at; /* dónde esta instrucción empezó a preparar hp[hp_new] (NULL: no) */
     int hp_new;
 } Em;
-static const uint8_t k_hp[4] = {25, 29, 20, 22}; /* libres con la memoria plana; C los conserva */
+static const uint8_t k_hp[5] = {25, 29, 20, 22, 13 /* v0.20.50: el de una dirección fija, solo para ese acceso */}; /* libres con la memoria plana; C los conserva */
 #define HP_SPAN 4000 /* todo en la página del primero o en la siguiente */
 /* v0.18.80: lf_kind/nzcv tras comiss/ucomiss hechos aquí (NZCV = fcmp a, b) */
 #define LFK_FCMP 32u
@@ -1222,7 +1223,22 @@ static void flat_page(Em *e, bool write, unsigned n, uint32_t **slow1, uint32_t 
     if (!stk || g_jit_lento || g_jit_stk_check) {
         uint32_t pg = in ? in->disp >> 12 : 4096;
         if (in && in->base == NOREG && in->index == NOREG && !in->fs && e->ea_in == in && e->ea_mark == e->p && pg < 4096) {
+            bool sin_w9 = !g_jit_lento && !e->full; /* v0.20.50: x13 = su página en la ventana, y el resto en el acceso */
+            if (sin_w9) {
+                e->p = e->ea_start;
+            }
             E(e, 0x39400000u | pg << 10 | (uint32_t)XFS << 5 | (uint32_t)W13); /* v0.22.14: ldrb w13, [x28, #pg] */
+            if (sin_w9) {
+                *slow1 = e->p;
+                E(e, 0x37000000u | (write ? 1u : 0u) << 19 | (uint32_t)W13); /* tbnz w13, #0 / #1 */
+                E(e, 0x91400000u | pg << 10 | (uint32_t)XFLAT << 5 | 13u); /* add x13, x27, #pg, lsl #12 */
+                e->fx_h = 4;
+                e->fx_off = (int32_t)(in->disp & 0xFFFu);
+                addx_off(e, W10, 13, e->fx_off); /* acc1 los quita */
+                E(e, 0x5280000Bu); /* movz w11, #0 */
+                e->fx_at = e->p;
+                return;
+            }
         } else {
             lsrw(e, W13, W9, 12);
             ldrb_r(e, W13, XFS, W13);
@@ -3467,14 +3483,17 @@ static void pv_slot(Em *e, int r)
 
 /* v0.20.50: tras el push de un call (ESP ya apunta a la dirección de vuelta):
  * deja su casilla. Devuelve el adr que hay que apuntar a donde se vuelve. */
-static uint32_t *emit_pv_push(Em *e, uint32_t next)
+static uint32_t *emit_pv_push(Em *e, uint32_t next, bool w12)
 {
-    pv_slot(e, k_rmap[R_ESP]);
+    if (!w12) {
+        movw(e, W12, next);
+    }
+    E(e, 0x53000000u | 2u << 16 | 9u << 10 | (uint32_t)k_rmap[R_ESP] << 5 | W11); /* ubfx w11, esp, #2, #8 */
+    E(e, 0x8B000000u | (uint32_t)W11 << 16 | 4u << 10 | (uint32_t)XC << 5 | W11); /* add x11, xc, x11, lsl #4 */
     uint32_t *adr = e->p;
     E(e, 0x10000000u | 13u);         /* adr x13, vuelta (se parchea) */
-    movw(e, W11, next);
-    strx(e, W13, W12, OFF(pv));
-    strw(e, W11, W12, OFF(pv) + 8);
+    strx(e, W13, W11, OFF(pv));
+    strw(e, W12, W11, OFF(pv) + 8);
     return adr;
 }
 
@@ -3653,7 +3672,7 @@ static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned
 {
     uint8_t map[OP_MAX + 1];
     uint32_t *end = e->p;
-    if (g_jit_no_opt || e->full || !op_clean(seg, &end, e->eip_w9 ? 1u << W9 : 0u, map)) {
+    if (g_jit_no_opt || e->full || !op_clean(seg, &end, (e->eip_w9 ? 1u << W9 : 0u) | (e->call_w12 ? 1u << W12 : 0u), map)) {
         return;
     }
     for (unsigned k = np0; k < e->npool; k++) {
@@ -3676,6 +3695,51 @@ static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned
         e->jcc_site = seg + map[e->jcc_site - seg];
     }
     e->p = end;
+}
+
+/* ¿Parece que a eip se llega de otra página? El principio de una función (tras
+ * relleno o un ret, o alineada a 16) o lo que sigue a un call. Solo decide dónde
+ * va la comprobación: está en los dos casos. */
+static bool entra_de_lejos(Cpu *c, uint32_t eip)
+{
+    if (!(eip & 15u) || (eip & 0xFFFu) < 6) {
+        return true;
+    }
+    const uint8_t *p = vm_host(c->vm, eip);
+    if (!p) {
+        return true;
+    }
+    return p[-1] == 0xCC || p[-1] == 0x90 || p[-1] == 0xC3 || p[-3] == 0xC2 || p[-5] == 0xE8 ||
+           (p[-2] == 0xFF && (p[-1] & 0x38) == 0x10) || (p[-3] == 0xFF && (p[-2] & 0x38) == 0x10) ||
+           (p[-6] == 0xFF && (p[-5] & 0x38) == 0x10);
+}
+
+/* La entrada de lejos: vgen[] de su página dice las dos cosas (página física y
+ * código, v0.22.14) y qué bloque corre, para el perfil (etapa 5: lo muestrea
+ * sampler.c). Los de la misma página que siguen cuentan en este (v0.20.50). */
+static void emit_entrada(Em *e, Slow *bx, uint32_t vp, uint32_t vg, size_t data_off)
+{
+    if (vp < 4096) {
+        E(e, 0xB9400000u | vp << 10 | 26u << 5 | W10); /* ldr w10, [x26, #vp*4] */
+    } else {
+        movw(e, W9, vp);
+        ldrw_lsl2(e, W10, 26, W9);
+    }
+    if (!vg) {
+        slow_add(e, bx, fwd_cb(e, J_CBNZ, W10));
+    } else {
+        if (vg < 4096) {
+            cmpwi(e, W10, vg);
+        } else {
+            movw(e, W11, vg);
+            cmpw(e, W10, W11);
+        }
+        slow_bcond(e, bx, COND_NE);
+    }
+    /* v0.22.14: jit_cur = &hdr.eip (2 instrucciones, no 3) */
+    intptr_t d = (intptr_t)((uintptr_t)g_jit.rx + data_off + offsetof(JHdr, eip)) - (intptr_t)em_rx(e);
+    E(e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | W9); /* adr x9 */
+    E(e, 0xF9000000u | (OFF(jit_cur) / 8) << 10 | 19u << 5 | W9);                             /* str x9 */
 }
 
 static bool jit_compile(Cpu *c, Block *b)
@@ -3915,40 +3979,19 @@ static bool jit_compile(Cpu *c, Block *b)
         /* v0.22.14: vgen[] de su página dice las dos cosas (página física y
          * código): 2 instrucciones en vez de 7 */
         uint32_t vp = b->eip >> 12, vg = c->vm->vgen[vp];
-        if (vp < 4096) {
-            E(&e, 0xB9400000u | vp << 10 | 26u << 5 | W10); /* ldr w10, [x26, #vp*4] */
-        } else {
-            movw(&e, W9, vp);
-            ldrw_lsl2(&e, W10, 26, W9);
-        }
-        if (!vg) {
-            slow_add(&e, &bx, fwd_cb(&e, J_CBNZ, W10));
-        } else {
-            if (vg < 4096) {
-                cmpwi(&e, W10, vg);
-            } else {
-                movw(&e, W11, vg);
-                cmpw(&e, W10, W11);
-            }
-            slow_bcond(&e, &bx, COND_NE);
+        /* v0.20.50: lo que se comprueba al llegar de otra página (y el perfil) va
+         * antes de la entrada rápida; si a este bloque casi seguro se llega desde
+         * la suya (no parece el principio de una función ni la vuelta de un call),
+         * aparte: era una de cada 8 instrucciones de lo que corre */
+        const bool lejos = entra_de_lejos(c, b->eip);
+        if (lejos) {
+            emit_entrada(&e, &bx, vp, vg, data_off);
         }
         uint32_t *fast = e.p; /* v0.18.62: desde la misma página se entra aquí */
         /* v0.18.86: solo se resta; si no alcanza o hay una interrupción, lo
          * ven las salidas hacia atrás (exit_check) */
         E(&e, 0xD1000000u | b->n << 10 | 23u << 5 | 23u); /* sub x23, x23, #n */
-        /* etapa 5: en vez de contar (leer, sumar, escribir), dice qué bloque
-         * corre; un hilo aparte (sampler.c) lo muestrea */
         uint32_t cnt = 0;
-        static int noperf = -1;
-        if (noperf < 0) {
-            noperf = getenv("CPU_SIN_PERFIL") != NULL;
-        }
-        if (!noperf) {
-            /* v0.22.14: jit_cur = &hdr.eip (2 instrucciones, no 3) */
-            intptr_t d = (intptr_t)((uintptr_t)g_jit.rx + data_off + offsetof(JHdr, eip)) - (intptr_t)em_rx(&e);
-            E(&e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | W9); /* adr x9 */
-            E(&e, 0xF9000000u | (OFF(jit_cur) / 8) << 10 | 19u << 5 | W9);                             /* str x9 */
-        }
         bool stale = false;
         /* etapa 5, superbloques: un jcc a mitad del bloque; si salta, sale
          * por aquí con las instrucciones hechas hasta él */
@@ -3968,6 +4011,7 @@ static bool jit_compile(Cpu *c, Block *b)
             uint32_t *seg = e.p;
             unsigned np0 = e.npool, nc0 = e.ncold, ne0 = e.nexits, ng0 = e.ngmiss;
             e.eip_w9 = false;
+            e.call_w12 = false;
             unsigned nz0 = e.nzero;
             e.force_cold = false;
             e.lf_dead = !g_jit_no_dead && lf_dead_src(&b->in[i]) && !fl_live_at[i];
@@ -4106,7 +4150,7 @@ static bool jit_compile(Cpu *c, Block *b)
         } else if (g_link_on && fixed) {
             const Insn *li = &b->in[b->n - 1];
             if (g_pv_on && li->fn == x_call && fixed == li->imm && fixed != li->next) {
-                uint32_t *adr = emit_pv_push(&e, li->next); /* v0.20.50 */
+                uint32_t *adr = emit_pv_push(&e, li->next, e.call_w12); /* v0.20.50 */
                 emit_link_op(&e, fixed, 0x94000000u, false);
                 emit_pv_back(&e, adr, li->next);
             } else {
@@ -4137,7 +4181,7 @@ static bool jit_compile(Cpu *c, Block *b)
         const Insn *vi = &b->in[b->n - 1];
         uint32_t *pv_adr = NULL;
         if (g_link_on && g_pv_on && vi->fn == x_call_e) {
-            pv_adr = emit_pv_push(&e, vi->next); /* v0.20.50: antes de salir por el presupuesto: el ret la usará igual */
+            pv_adr = emit_pv_push(&e, vi->next, false); /* v0.20.50: antes de salir por el presupuesto: el ret la usará igual */
         }
         exit_check(&e, 1); /* v0.18.86: un EIP variable (ret...) puede cerrar un ciclo */
         if (g_link_on && g_pv_on && vi->fn == x_ret && vi->imm < 4092) {
@@ -4236,6 +4280,11 @@ static bool jit_compile(Cpu *c, Block *b)
             intptr_t d = ((intptr_t)g_jit.epi_rx - (intptr_t)em_rx(&e)) >> 2;
             E(&e, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo común */
         }
+        if (!lejos) { /* v0.20.50: la entrada de lejos, aquí */
+            chain = e.p;
+            emit_entrada(&e, &bx, vp, vg, data_off);
+            E(&e, 0x14000000u | ((uint32_t)(fast - e.p) & 0x3FFFFFFu));
+        }
         /* no se pudo entrar: el EIP es el de este bloque y nada hecho */
         uint32_t *out = e.p;
         for (unsigned k = 0; k < bx.n; k++) {
@@ -4280,7 +4329,7 @@ static bool jit_compile(Cpu *c, Block *b)
         g_jit.nhot += len;
         g_jit.ncold += clen;
         b->jit = (void *)(g_jit.rx + off);
-        b->jit_chain = (void *)(g_jit.rx + off + (size_t)((uint8_t *)chain - (uint8_t *)start));
+        b->jit_chain = (void *)(g_jit.rx + (size_t)((uint8_t *)chain - g_jit.rw));
         b->jit_fast = (void *)(g_jit.rx + off + (size_t)((uint8_t *)fast - (uint8_t *)start));
         b->jit_out = (void *)(g_jit.rx + off + (size_t)((uint8_t *)out - (uint8_t *)start));
         if (b->old_chain && b->old_epoch == g_jit.epoch && g_link_on) { /* quien iba al de antes, a este */

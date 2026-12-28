@@ -3121,6 +3121,27 @@ uint32_t cpu_test_block_end(Cpu *c, uint32_t eip)
     return b && b->n ? b->in[b->n - 1].next : 0;
 }
 
+/* Pruebas (tests/tam_real.c): a dónde puede ir el bloque de eip (también lo
+ * que se llama y la vuelta) */
+unsigned cpu_test_succ(Cpu *c, uint32_t eip, uint32_t *out)
+{
+    Block *b = get_block(c, eip);
+    unsigned k = 0;
+    if (!b || !b->n) {
+        return 0;
+    }
+    for (unsigned i = 0; i < b->n; i++) {
+        const Insn *in = &b->in[i];
+        if (in->fn == x_jcc || in->fn == x_jmp || in->fn == x_call) {
+            out[k++] = in->imm;
+        }
+        if (i + 1 == b->n && in->fn != x_jmp && in->fn != x_ret && in->fn != x_jmp_e) {
+            out[k++] = in->next;
+        }
+    }
+    return k;
+}
+
 /* Pruebas (tests/slow_scan.c): las instrucciones del bloque de eip que el
  * JIT deja en su función de C (starts) y cuántas tiene el bloque. */
 unsigned cpu_test_slow(Cpu *c, uint32_t eip, uint32_t *starts, unsigned *ninsn)
