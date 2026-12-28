@@ -164,6 +164,11 @@ int main(int argc, char **argv)
         ui_draw(&s);
         save(argv[3], "33_pasar_y_otra");
         s.ncards = 0;
+        s.ncards = 5, s.sel = 0, s.screen = UI_PARTIDAS; /* v0.20.53 */
+        s.part = (Partidas){.preguntar = true, .de_ahora = 1798324620, .de_otra = 1798341180};
+        ui_draw(&s);
+        save(argv[3], "34_partidas");
+        s.ncards = 0;
         s.screen = UI_INSIGNIA; /* v0.20.33 */
         s.hay = (LiveHay){.eeprom = 1, .cuenta = 0, .claves = -1};
         ui_draw(&s);

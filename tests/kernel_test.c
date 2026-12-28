@@ -7,6 +7,7 @@
 #include <time.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../source/cpu.h"
@@ -1601,6 +1602,244 @@ static void eeprom_tests(void)
     kernel_set_console(5, 0, false);
 }
 
+/* ---- v0.20.53: las mismas partidas con Insignia encendido y apagado ---- */
+
+/* XCalculateSignature como la llevan los juegos: hmac de la clave de firma (o una
+ * alterna), por partes; y si no es para llevar a otra consola, otro con XboxHDKey. */
+static void firma_xbox(const uint8_t *d, uint32_t n, uint32_t clave_va, bool local, bool xchmac, uint8_t out[20])
+{
+    const uint32_t C = SCRATCH + 0xC00, P = SCRATCH + 0xC80, D = SCRATCH + 0xD00, B = SCRATCH + 0xE00;
+    uint8_t c[64], q[84];
+    for (int vuelta = 0; vuelta < (local ? 2 : 1); vuelta++) {
+        uint32_t kva = vuelta ? kernel_data_va(&k, "XboxHDKey") : clave_va;
+        if (xchmac && vuelta) {
+            uint32_t h[7] = {kva, 16, D, 20, 0, 0, D};
+            calln("XcHMAC", 7, h);
+            continue;
+        }
+        memset(c, 0, sizeof(c));
+        vm_read(&vm, kva, c, 16);
+        for (int i = 0; i < 64; i++) {
+            q[i] = c[i] ^ 0x36;
+        }
+        uint32_t a1[1] = {C}, a2[3] = {C, P, 64}, a3[2] = {C, D};
+        vm_write(&vm, P, q, 64);
+        calln("XcSHAInit", 1, a1);
+        calln("XcSHAUpdate", 3, a2);
+        if (vuelta) {
+            uint32_t a4[3] = {C, D, 20};
+            calln("XcSHAUpdate", 3, a4);
+        }
+        for (uint32_t e = 0; !vuelta && e < n;) { /* en pedazos */
+            uint32_t m = n - e < 300 ? n - e : 300;
+            uint32_t a4[3] = {C, B, m};
+            vm_write(&vm, B, d + e, m);
+            calln("XcSHAUpdate", 3, a4);
+            e += m;
+        }
+        calln("XcSHAFinal", 2, a3);
+        for (int i = 0; i < 64; i++) {
+            q[i] = c[i] ^ 0x5C;
+        }
+        vm_read(&vm, D, q + 64, 20);
+        vm_write(&vm, P, q, 84);
+        a2[2] = 84;
+        calln("XcSHAInit", 1, a1);
+        calln("XcSHAUpdate", 3, a2);
+        calln("XcSHAFinal", 2, a3);
+    }
+    vm_read(&vm, D, out, 20);
+}
+
+#define PSD "build-test/sdp/XboxNX/"
+#define PT "4d530064"
+static void partida_modo(bool insignia)
+{
+    vm_free(&vm);
+    memset(&k, 0, sizeof(k));
+    CHECK(vm_init(&vm) && kernel_init(&k, &vm));
+    CHECK(vm_alloc_at(&vm, SCRATCH, 0x2000) && vm_alloc_at(&vm, 0x10000, 0x10000));
+    kio_set_media(&k, NULL, insignia ? PSD "hdd_live" : PSD "hdd");
+    kio_set_partidas(&k, PSD "hdd");
+    k.xbe_base = 0x10000;
+    wr(0x10118, 0x10200), wr(0x10208, 0x4D530064), wr(0x102A0, 1);
+    uint8_t mac[6];
+    CHECK(kernel_net_identity(&k, insignia, mac) == insignia);
+    kernel_firma_prepara(&k);
+}
+
+static bool partida_escribe(const char *path, const uint8_t *d, uint32_t n)
+{
+    uint32_t st, h = create(path, 0xC0000000u, 5, 0x60, &st);
+    uint32_t w[8] = {h, 0, 0, 0, IOSB, BUF, n, 0};
+    vm_write(&vm, BUF, d, n);
+    bool ok = h && calln("NtWriteFile", 8, w) == ST_SUCCESS && rd(IOSB + 4) == n;
+    calln("NtClose", 1, &h);
+    return ok;
+}
+
+static uint32_t partida_lee_desde(const char *path, uint8_t *d, uint32_t n, uint32_t desde)
+{
+    uint32_t st, h = create(path, 0x80000000u, 1, 0x60, &st);
+    if (!h) {
+        return 0;
+    }
+    uint32_t w[8] = {h, 0, 0, 0, IOSB, BUF, n, SCRATCH + 0x3C0};
+    wr(SCRATCH + 0x3C0, desde), wr(SCRATCH + 0x3C4, 0);
+    bool ok = calln("NtReadFile", 8, w) == ST_SUCCESS;
+    uint32_t m = ok ? rd(IOSB + 4) : 0;
+    vm_read(&vm, BUF, d, m);
+    calln("NtClose", 1, &h);
+    return m;
+}
+
+static uint32_t partida_lee(const char *path, uint8_t *d, uint32_t n) { return partida_lee_desde(path, d, n, 0); }
+
+static void carpeta(const char *a, const char *b)
+{
+    char q[200];
+    uint32_t st;
+    snprintf(q, sizeof(q), "\\Device\\Harddisk0\\Partition1\\%s%s", a, b);
+    uint32_t h = create(q, 0x80000000u, 3, 0x21, &st);
+    CHECK(h != 0);
+    calln("NtClose", 1, &h);
+}
+
+static bool esta(const char *p) { struct stat st; return stat(p, &st) == 0; }
+static void pon(const char *p, const char *t) { FILE *f = fopen(p, "wb"); CHECK(f != NULL); if (f) { fputs(t, f); fclose(f); } }
+static bool dice(const char *p, const char *t)
+{
+    char b[64] = "";
+    FILE *f = fopen(p, "rb");
+    size_t n = f ? fread(b, 1, sizeof(b) - 1, f) : 0;
+    b[n] = 0;
+    if (f) {
+        fclose(f);
+    }
+    return f && !strcmp(b, t);
+}
+
+static void partidas_tests(void)
+{
+    static const char *const E = "\\Device\\Harddisk0\\Partition1\\";
+    if (!esta("build-test/eeprom_consola.bin")) {
+        printf("  sin build-test/eeprom_consola.bin (tests/mkeeprom.py): no se prueban las partidas con Insignia\n");
+        return;
+    }
+    CHECK(!system("rm -rf build-test/sdp && mkdir -p " PSD " && cp build-test/eeprom_consola.bin " PSD "eeprom_live.bin"));
+    uint8_t claves[288], d[620], x[640], f[20], g[20];
+    for (int i = 0; i < 288; i++) {
+        claves[i] = (uint8_t)(i * 5 + 9);
+    }
+    FILE *o = fopen(PSD "claves_4D530064.bin", "wb");
+    CHECK(o && fwrite(claves, 1, 288, o) == 288 && !fclose(o));
+    char p[200], q[200];
+    unsigned vistas = 0;
+    /* cada forma de firmar, guardada en un modo y leída en los dos */
+    for (int forma = 0; forma < 5; forma++) {
+        bool local = forma & 1, xh = forma >= 2 && forma < 4, alt = forma == 4;
+        for (int en = 0; en < 2; en++) {
+            snprintf(p, sizeof(p), "%sUDATA\\%s\\P%d%d\\partida.bin", E, PT, forma, en);
+            partida_modo(en);
+            uint32_t cl = alt ? kernel_data_va(&k, "XboxAlternateSignatureKeys") + 16 * 3 : kernel_data_va(&k, "XboxSignatureKey");
+            carpeta("UDATA", ""), carpeta("UDATA\\", PT);
+            snprintf(q, sizeof(q), PT "\\P%d%d", forma, en);
+            carpeta("UDATA\\", q);
+            for (unsigned i = 0; i < sizeof(d); i++) {
+                d[i] = (uint8_t)(i * 13 + (unsigned)forma + (unsigned)en);
+            }
+            firma_xbox(d, sizeof(d), cl, local, xh, f);
+            memcpy(x, f, 20), memcpy(x + 20, d, sizeof(d));
+            CHECK(partida_escribe(p, x, sizeof(x)));
+            for (int lee = 0; lee < 2; lee++) {
+                partida_modo(lee);
+                cl = alt ? kernel_data_va(&k, "XboxAlternateSignatureKeys") + 16 * 3 : kernel_data_va(&k, "XboxSignatureKey");
+                firma_xbox(d, sizeof(d), cl, local, xh, g); /* sin haberla leído: la de este modo */
+                bool misma = !memcmp(g, f, 20);
+                CHECK(misma == (lee == en));
+                memset(x, 0, sizeof(x)); /* primero los datos, y la firma escrita después de calcularla */
+                CHECK(partida_lee_desde(p, x, sizeof(d), 20) == sizeof(d) && !memcmp(x, d, sizeof(d)));
+                firma_xbox(x, sizeof(d), cl, local, xh, g);
+                CHECK(!memcmp(g, f, 20) || (alt && lee != en));
+                CHECK(partida_lee(p, x, sizeof(x)) == sizeof(x) && !memcmp(x, f, 20) && !memcmp(x + 20, d, sizeof(d)));
+                firma_xbox(x + 20, sizeof(d), cl, local, xh, g);
+                bool vale = !memcmp(g, x, 20);
+                /* con las alternas apagadas (todas en cero) no se sabe cuál es: se prueba la del título */
+                CHECK(vale || (alt && lee != en));
+                vistas += vale;
+                x[300] ^= 1; /* dañada de verdad: no vale */
+                firma_xbox(x + 20, sizeof(d), cl, local, xh, g);
+                CHECK(memcmp(g, x, 20));
+            }
+        }
+    }
+    CHECK(vistas >= 18);
+    /* lo de Xbox Live sigue aparte; lo demás, en el de siempre, y se ve de los dos modos */
+    partida_modo(true);
+    carpeta("TDATA", ""), carpeta("TDATA\\", PT), carpeta("TDATA\\", PT "\\$u"), carpeta("TDATA\\", PT "\\mapas");
+    snprintf(p, sizeof(p), "%sTDATA\\%s\\$u\\default.xbe", E, PT);
+    CHECK(partida_escribe(p, d, 100) && partida_lee(p, x, 200) == 100);
+    snprintf(q, sizeof(q), "%sTDATA\\%s\\mapas\\uno.dat", E, PT);
+    CHECK(partida_escribe(q, d, 50) && partida_lee(q, x, 200) == 50);
+    CHECK(esta(PSD "hdd_live/Partition1/TDATA/" PT "/$u/default.xbe") && !esta(PSD "hdd/Partition1/TDATA/" PT "/$u"));
+    CHECK(esta(PSD "hdd/Partition1/TDATA/" PT "/mapas/uno.dat") && !esta(PSD "hdd_live/Partition1/TDATA/" PT "/mapas"));
+    CHECK(esta(PSD "hdd/Partition1/UDATA/" PT "/P00/partida.bin") && !esta(PSD "hdd_live/Partition1/UDATA"));
+    CHECK(esta(PSD "hdd_live/raw-partition0.bin") == false); /* no había cuenta de prueba */
+    CHECK(kio_ocupa_error(&k, 1) == 0);
+    partida_modo(false);
+    CHECK(partida_lee(p, x, 200) == 0 && partida_lee(q, x, 200) == 50); /* sin Insignia, sin su actualización */
+    kio_cierra();
+
+    /* juntar lo que dejaron las versiones de antes */
+#define B PSD "hdd/Partition1/"
+#define L PSD "hdd_live/Partition1/"
+#define O PSD "hdd_otras/4D530064/"
+    Partidas r;
+    CHECK(!system("rm -rf " PSD "hdd " PSD "hdd_live && mkdir -p " B "UDATA/" PT "/AAAA " B "UDATA/" PT "/IGUAL/sub " B "TDATA/" PT "/'$c' "
+                  L "UDATA/4D530064/aaaa " L "UDATA/4D530064/NUEVA/sub " L "UDATA/4D530064/IGUAL/sub " L "TDATA/" PT "/'$u' " L "TDATA/" PT "/algo "
+                  L "UDATA/45410047/OTRO"));
+    pon(B "UDATA/" PT "/AAAA/s.bin", "avance sin"), pon(L "UDATA/4D530064/aaaa/s.bin", "avance con");
+    pon(B "UDATA/" PT "/TitleMeta.xbx", "a"), pon(L "UDATA/4D530064/TitleMeta.xbx", "b");
+    pon(B "UDATA/" PT "/IGUAL/sub/x", "lo mismo"), pon(L "UDATA/4D530064/IGUAL/sub/x", "lo mismo");
+    pon(L "UDATA/4D530064/NUEVA/sub/x", "nueva"), pon(L "UDATA/45410047/OTRO/x", "otro juego");
+    pon(L "TDATA/" PT "/$u/default.xbe", "act"), pon(L "TDATA/" PT "/algo/y", "algo");
+    CHECK(!system("touch -d '2026-12-27 16:37:00' " B "UDATA/" PT "/AAAA/s.bin && touch -d '2026-12-27 21:13:00' " L "UDATA/4D530064/aaaa/s.bin"));
+    kernel_partidas_junta(PSD "hdd", PSD "hdd_live", 0x4D530064u, &r);
+    CHECK(r.movidas == 2 && r.choques == 1 && r.preguntar && !r.con && r.de_otra - r.de_ahora == 4 * 3600 + 36 * 60);
+    CHECK(dice(B "UDATA/" PT "/AAAA/s.bin", "avance sin") && dice(O "UDATA/aaaa/s.bin", "avance con"));
+    CHECK(dice(B "UDATA/" PT "/NUEVA/sub/x", "nueva") && dice(B "TDATA/" PT "/algo/y", "algo") && dice(B "UDATA/" PT "/TitleMeta.xbx", "a"));
+    CHECK(dice(O "repetidas/UDATA/IGUAL/sub/x", "lo mismo") && dice(B "UDATA/" PT "/IGUAL/sub/x", "lo mismo") && dice(O "repetidas/UDATA/TitleMeta.xbx", "b"));
+    CHECK(dice(L "TDATA/" PT "/$u/default.xbe", "act") && dice(L "UDATA/45410047/OTRO/x", "otro juego"));
+    /* si no contestó, vuelve a preguntar; elige la de Insignia, y luego la otra */
+    kernel_partidas_junta(PSD "hdd", PSD "hdd_live", 0x4D530064u, &r);
+    CHECK(!r.movidas && !r.choques && r.preguntar);
+    CHECK(kernel_partidas_cambia(PSD "hdd", 0x4D530064u));
+    kernel_partidas_elegida(PSD "hdd", 0x4D530064u);
+    CHECK(dice(B "UDATA/" PT "/AAAA/s.bin", "avance con") && dice(O "UDATA/aaaa/s.bin", "avance sin"));
+    kernel_partidas_junta(PSD "hdd", PSD "hdd_live", 0x4D530064u, &r);
+    CHECK(!r.preguntar && r.con && r.de_ahora - r.de_otra == 4 * 3600 + 36 * 60);
+    CHECK(kernel_partidas_cambia(PSD "hdd", 0x4D530064u) && kernel_partidas_otra(PSD "hdd", 0x4D530064u, &r) && !r.con);
+    CHECK(dice(B "UDATA/" PT "/AAAA/s.bin", "avance sin") && dice(O "UDATA/aaaa/s.bin", "avance con"));
+    /* se apagó a la mitad de un cambio, en los dos momentos */
+    CHECK(!system("mv " B "UDATA/" PT "/AAAA " O "cambio.0.aaaa"));
+    kernel_partidas_junta(PSD "hdd", PSD "hdd_live", 0x4D530064u, &r);
+    CHECK(dice(B "UDATA/" PT "/aaaa/s.bin", "avance sin") && !esta(O "cambio.0.aaaa"));
+    CHECK(!system("mv " B "UDATA/" PT "/aaaa " O "cambio.0.aaaa && mv " O "UDATA/aaaa " B "UDATA/" PT "/"));
+    kernel_partidas_junta(PSD "hdd", PSD "hdd_live", 0x4D530064u, &r);
+    CHECK(dice(B "UDATA/" PT "/aaaa/s.bin", "avance con") && dice(O "UDATA/aaaa/s.bin", "avance sin"));
+    /* otra vez en el disco de Insignia (una versión vieja): lo apartado no se pisa */
+    CHECK(!system("mkdir -p " L "UDATA/4D530064/AAAA"));
+    pon(L "UDATA/4D530064/AAAA/s.bin", "tercera");
+    kernel_partidas_junta(PSD "hdd", PSD "hdd_live", 0x4D530064u, &r);
+    CHECK(r.choques == 1 && r.preguntar && dice(O "UDATA/aaaa/s.bin", "tercera") && dice(O "repetidas/UDATA/AAAA/s.bin", "avance sin"));
+    kernel_partidas_junta(PSD "hdd", PSD "hdd_live", 0x54540003u, &r); /* un juego sin nada */
+    CHECK(!r.movidas && !r.choques && !r.preguntar && !esta(PSD "hdd_otras/54540003"));
+#undef B
+#undef L
+#undef O
+    printf("3o las partidas con Insignia y sin él: %u de 20 firmas del otro modo o del mismo reconocidas\n", vistas);
+}
+
 static void sys_tests(void)
 {
     vm_free(&vm);
@@ -1608,6 +1847,11 @@ static void sys_tests(void)
     CHECK(vm_init(&vm));
     CHECK(kernel_init(&k, &vm));
     CHECK(vm_alloc_at(&vm, SCRATCH, 0x2000));
+    kio_set_media(&k, NULL, "build-test/hdd");
+    partidas_tests();
+    vm_free(&vm);
+    memset(&k, 0, sizeof(k));
+    CHECK(vm_init(&vm) && kernel_init(&k, &vm) && vm_alloc_at(&vm, SCRATCH, 0x2000));
     kio_set_media(&k, NULL, "build-test/hdd");
     eeprom_tests();
     remove("build-test/hdd/eeprom.bin"); /* una consola nueva en cada prueba */

@@ -84,3 +84,38 @@ int res_auto(ResAuto *a, uint64_t ahora, uint64_t gpu_ns, uint32_t gpu_n, unsign
     }
     return a->paso;
 }
+
+bool lim_auto(LimAuto *a, uint64_t ahora, uint64_t juego_ns, uint64_t libre_ns, unsigned flips)
+{
+    const uint64_t dt = ahora - a->t;
+    if (a->t && dt < 1000) {
+        return a->en30;
+    }
+    const bool vale = a->t && dt < 3000 && juego_ns >= a->juego_ns && flips - a->flips >= 8; /* ni cargas ni pausas */
+    const double vel = vale ? (double)(juego_ns - a->juego_ns) / 1e6 / (double)dt : 0;
+    const double libre = vale ? (double)(libre_ns - a->libre_ns) / 1e6 / (double)dt : 0;
+    const double f = vale ? (double)(flips - a->flips) * 1000.0 / (double)dt : 0;
+    a->t = ahora, a->juego_ns = juego_ns, a->libre_ns = libre_ns, a->flips = flips;
+    if (!vale) {
+        a->mal = a->bien = 0;
+        return a->en30;
+    }
+    if (!a->en30) {
+        if (ahora - a->desde > 300000) {
+            a->espera = 0; /* aguantó cinco minutos */
+        }
+        a->mal = vel < 0.96 && f > 33 ? a->mal + 1 : 0;
+        if (a->mal >= 2) {
+            a->en30 = true;
+            a->espera = a->espera ? (a->espera < 120000 ? a->espera * 2 : 240000) : 30000;
+            a->desde = ahora, a->mal = a->bien = 0, a->cambios++;
+        }
+    } else {
+        a->bien = vel > 0.97 && libre > 0.6 ? a->bien + 1 : 0; /* un cuadro en menos de 13 ms */
+        if (a->bien >= 5 && ahora - a->desde > a->espera) {
+            a->en30 = false;
+            a->desde = ahora, a->mal = a->bien = 0, a->cambios++;
+        }
+    }
+    return a->en30;
+}

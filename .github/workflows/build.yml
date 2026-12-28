@@ -137,6 +137,7 @@ jobs:
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffp-contract=off -static -Isource -o vueltas_a64 tests/vueltas_test.c source/cpu.c source/vm.c -lm
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -ffp-contract=off -static -Isource -o juego_a64 tests/juego_bench.c source/cpu.c source/vm.c -lm
           qemu-aarch64 ./vueltas_a64 60 1
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffp-contract=off -static -Isource -o flret_a64 tests/flret_test.c source/cpu.c source/vm.c -lm && qemu-aarch64 ./flret_a64 # v0.20.53
           for s in 1 2 3 4 5 6; do COMPARA=$s qemu-aarch64 ./juego_a64 200 64; done
 
   switch:

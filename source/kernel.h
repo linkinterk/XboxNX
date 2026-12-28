@@ -240,6 +240,7 @@ typedef struct Kernel {
     /* archivos (kio.c) */
     const struct XDisc *disc;    /* el disco del juego (D:) */
     char hdd_root[192];          /* carpeta del disco duro virtual */
+    char hdd_partidas[192];      /* v0.20.53: la de las partidas (UDATA y TDATA), si es otra */
     unsigned files_open, reads, writes;
     char last_io[72];            /* la última lectura o escritura (para la pantalla) */
     unsigned apcs_queued, apcs_run, apc_lost;
@@ -339,6 +340,8 @@ void kio_register(Kernel *k);
 #define K_CACHES 7 /* v0.20.44: particiones de caché del disco (en la consola, 3) */
 int kio_cache(bool *vacia);
 void kio_set_media(Kernel *k, const struct XDisc *disc, const char *hdd_root);
+void kio_set_partidas(Kernel *k, const char *root); /* después de kio_set_media */
+void kio_cierra(void);
 /* Se cerró el último handle de un objeto archivo. */
 void kio_close(Kernel *k, uint32_t object);
 /* Esperar a que las escrituras en segundo plano estén en la SD. */
@@ -454,6 +457,25 @@ typedef struct LiveHay {
     bool halo2;  /* las claves son (también) las de Halo 2 */
 } LiveHay;
 LiveHay kernel_live_hay(const char *hdd_root);
+
+/* v0.20.53: las partidas son las mismas con Insignia encendido o apagado.
+ * La firma: después de cargar el juego y armar la red. */
+void kernel_firma_prepara(Kernel *k);
+bool kernel_firma_on(void);
+void kernel_firma_leyo(const uint8_t *p, size_t n); /* bytes leídos de una partida */
+/* Lo que haya de este juego en el disco de Insignia (live), al de siempre (base).
+ * Si la misma partida está en los dos y es distinta, la de Insignia queda en
+ * <base>_otras y se pregunta cuál usar. No se borra ninguna. */
+typedef struct Partidas {
+    int movidas, choques;
+    bool preguntar;      /* falta que el jugador elija */
+    bool con;            /* la que se usa ahora es la de Insignia */
+    int64_t de_ahora, de_otra; /* cuándo se guardó cada una (0: no se sabe) */
+} Partidas;
+void kernel_partidas_junta(const char *base, const char *live, uint32_t title, Partidas *p);
+bool kernel_partidas_otra(const char *base, uint32_t title, Partidas *p); /* ¿hay otra guardada? */
+bool kernel_partidas_cambia(const char *base, uint32_t title);
+void kernel_partidas_elegida(const char *base, uint32_t title);           /* ya no preguntar */
 const char *kernel_live_hint(void); /* si faltan las claves: qué archivos hay (solo nombres) */
 const char *kernel_language_name(unsigned language);
 const char *kernel_region_name(unsigned region);

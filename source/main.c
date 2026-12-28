@@ -45,7 +45,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.52"
+#define APP_VER   "0.20.53"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -366,14 +366,18 @@ static u64 run_guarded(u64 budget)
 /* v0.20.39: los que calculan cada cuadro con el tiempo que pasó y piden más de
  * los que la CPU da. Uno de paso fijo iría en cámara lenta: por eso es una lista. */
 static bool limite_auto(void) { return g_game.xbe.title_id == 0x4D570021u; /* Unreal Championship 2 */ }
+/* v0.20.53: y los que solo a ratos (resauto.h) */
+static bool limite_a_ratos(void) { return g_game.xbe.title_id == 0x54540003u; /* Max Payne */ }
+static LimAuto g_limauto;
 static void limite_aplicar(void)
 {
     unsigned v = limite_de(g_game.xbe.title_id);
-    hw_set_flip_min(v == 2 || (!v && limite_auto()) ? 2 : 1);
+    hw_set_flip_min(v == 2 || (!v && (limite_auto() || (limite_a_ratos() && g_limauto.en30))) ? 2 : 1);
 }
 
 static void start_run(void)
 {
+    memset(&g_limauto, 0, sizeof(g_limauto));
     limite_aplicar();
     hw_gamma_hook = gfx_set_rampa; /* v0.20.47 */
     memset(&g_resauto, 0, sizeof(g_resauto)); /* v0.20.51: cada juego, desde la del Xbox */
@@ -523,11 +527,12 @@ static void load_into_memory(void)
         snprintf(g_load.error, sizeof(g_load.error), "No se pudo preparar el área del kernel");
     } else {
         /* D: es la ISO; el disco duro del Xbox, carpetas en la SD */
-        /* v0.23.0: con Insignia, otro disco duro: la EEPROM y las claves de tu
-         * consola cambian la firma de las partidas, y las tuyas no se tocan */
+        /* v0.23.0: con Insignia, otro disco duro: la cuenta y lo que baja Xbox Live.
+         * v0.20.53: pero las partidas son las de siempre, en hdd, y valen de los dos modos */
         bool live = net_mode() == NET_LIVE && kernel_live_ready(HDD_ROOT);
         g_ram_live = net_mode() == NET_LIVE; /* y más abajo, si el juego la usa */
         kio_set_media(&g_kernel, &g_game.disc, live ? HDD_ROOT "_live" : HDD_ROOT);
+        kio_set_partidas(&g_kernel, HDD_ROOT);
         game_use_xbe(&g_game, NULL, NULL);
         if (relaunch_apply()) {
             snprintf(g_load.error, sizeof(g_load.error), "El juego pidió abrir %.90s, y no está", g_kernel.boot_path);
@@ -544,6 +549,7 @@ static void load_into_memory(void)
             }
             net_set_log("sdmc:/switch/XboxNX/red.txt");
             net_attach(&g_kernel);
+            kernel_firma_prepara(&g_kernel);
             kernel_tapa_anota(&g_kernel);
             env_tapa(kernel_tapa);
             /* v0.20.52: un juego sin la biblioteca de Xbox Live no lee la cuenta: su captura
@@ -859,6 +865,9 @@ static void direct_off(void)
  * escala fija del Xbox (1x de serie). */
 static void medida_tick(bool base)
 {
+    if (limite_a_ratos() && !limite_de(g_game.xbe.title_id) && lim_auto(&g_limauto, prof_now_ns() / 1000000u, g_kernel.now_ns, hw_paced_ns(), hw_stats()->flips) != (hw_flip_min() == 2)) {
+        limite_aplicar(); /* v0.20.53 */
+    }
     if (g_res) {
         g_ui.res_paso = g_res - 1;
         return;
@@ -1072,6 +1081,14 @@ static void open_detail(void)
 
 /* v0.20.29: el juego elegido, a jugar de una vez (antes: abrir, cargar en
  * memoria, ejecutar y X para ver la pantalla). Si algo falla, donde se explica. */
+static void arrancar(void)
+{
+    start_run();
+    if (g_load.ok && g_run.state == RUN_ACTIVE) {
+        g_ui.run_screen = true;
+    }
+}
+
 static void jugar(void)
 {
     open_detail();
@@ -1079,10 +1096,28 @@ static void jugar(void)
         return; /* la ficha dice por qué no se puede */
     }
     g_ui.toast[0] = 0;
-    start_run();
-    if (g_load.ok && g_run.state == RUN_ACTIVE) {
-        g_ui.run_screen = true;
+    /* v0.20.53: lo que quedó en el disco de Insignia, a donde van todas */
+    g_run.state = g_run.state == RUN_ACTIVE ? RUN_CPU_STOP : g_run.state;
+    kio_cierra();
+    kernel_partidas_junta(HDD_ROOT, HDD_ROOT "_live", g_game.xbe.title_id, &g_ui.part);
+    if (g_ui.part.movidas || g_ui.part.choques) {
+        FILE *f = fopen(DIR_APP "partidas.txt", "a"); /* cuántas, nunca qué hay en ellas */
+        if (f) {
+            time_t t = time(NULL);
+            struct tm tm;
+            localtime_r(&t, &tm);
+            fprintf(f, "%04d-%02d-%02d %02d:%02d · %08X · del disco de Insignia al de siempre: %d · en los dos y distintas: %d\n", tm.tm_year + 1900,
+                    tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, (unsigned)g_game.xbe.title_id, g_ui.part.movidas, g_ui.part.choques);
+            fclose(f);
+        }
     }
+    if (g_ui.part.preguntar) {
+        const Partidas *p = &g_ui.part;
+        g_ui.part_sel = p->de_ahora == p->de_otra ? p->con : (p->de_ahora > p->de_otra) == p->con;
+        g_ui.screen = UI_PARTIDAS;
+        return;
+    }
+    arrancar();
 }
 
 static int detail_items(void)
@@ -1450,6 +1485,22 @@ static void menu_build(int act)
                 pasar_juegos();
                 break;
             }
+            Partidas pa; /* v0.20.53: solo si este juego tiene dos */
+            uint32_t tid = g_run.state != RUN_ACTIVE && g_ui.sel < g_ncards && g_cards[g_ui.sel].ok ? g_cards[g_ui.sel].title_id : 0;
+            if (tid && kernel_partidas_otra(HDD_ROOT, tid, &pa)) {
+                char fe[48];
+                r = menu_add("Avance guardado", true, false);
+                if (HIT) {
+                    kio_cierra();
+                }
+                if (HIT && kernel_partidas_cambia(HDD_ROOT, tid)) {
+                    kernel_partidas_elegida(HDD_ROOT, tid);
+                    kernel_partidas_otra(HDD_ROOT, tid, &pa);
+                }
+                ui_fecha(pa.de_ahora, fe, sizeof(fe));
+                MENU_VAL(r, "el de %s Insignia (%s)", pa.con ? "con" : "sin", fe);
+                snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%.40s tiene dos avances: con ← y → cambias entre los dos. No se borra ninguno.", g_cards[g_ui.sel].title);
+            }
             r = menu_add("Idioma del Xbox", true, false);
             save |= fila_idioma(r, HIT, d);
             r = menu_add("Región del Xbox", true, false);
@@ -1511,7 +1562,7 @@ static void menu_build(int act)
                 limite_aplicar();
             }
             unsigned v = limite_de(g_game.xbe.title_id);
-            MENU_VAL(r, "%s", v == 1 ? "No" : v ? "30 (si va en cámara lenta, quítalo)" : limite_auto() ? "Según el juego (30)" : "Según el juego (no)");
+            MENU_VAL(r, "%s", v == 1 ? "No" : v ? "30 (si va en cámara lenta, quítalo)" : limite_auto() ? "Según el juego (30)" : limite_a_ratos() ? (hw_flip_min() == 2 ? "Automático (ahora 30)" : "Automático (ahora no)") : "Según el juego (no)");
         }
         if (g_avanzado) {
             r = menu_add("Traductor (JIT)", true, false);
@@ -1631,7 +1682,7 @@ static void menu_build(int act)
             break;
         }
         snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s",
-                 net_mode() == NET_LIVE ? "Vale al volver a abrir el juego. Insignia usa su propio disco: tu campaña no se toca."
+                 net_mode() == NET_LIVE ? "Vale al volver a abrir el juego. Tus partidas son las mismas con Insignia o sin él."
                                         : "Vale al volver a abrir el juego.");
         break;
     default: /* Sistema */
@@ -2019,7 +2070,7 @@ int main(int argc, char **argv)
                     k |= hint_button(b, right);
                     tx = ty = -1; /* ya se usó */
                 }
-                if ((k & pm) == pm && (g_ui.screen == UI_RECIBIR || g_ui.screen == UI_INSIGNIA || g_ui.screen == UI_MANDAR)) {
+                if ((k & pm) == pm && (g_ui.screen == UI_RECIBIR || g_ui.screen == UI_INSIGNIA || g_ui.screen == UI_MANDAR || g_ui.screen == UI_PARTIDAS)) {
                     k = 0; /* v0.20.30: mientras se pasan juegos, no */
                 } else if ((k & pm) == pm) {
                     g_ui.menu = true;
@@ -2393,6 +2444,24 @@ int main(int argc, char **argv)
         case UI_MANDAR:
             mandar_paso(k, tx, ty, &dirty);
             break;
+        case UI_PARTIDAS: { /* v0.20.53 */
+            int hit = tx >= 0 ? ui_partida_at(tx, ty) : -1;
+            int sel = k & HidNpadButton_AnyLeft ? 0 : k & HidNpadButton_AnyRight ? 1 : hit >= 0 ? hit : g_ui.part_sel;
+            bool otra = sel != g_ui.part_sel;
+            g_ui.part_sel = sel;
+            dirty |= otra;
+            if (k & HidNpadButton_B) {
+                g_ui.screen = UI_LIBRARY;
+                dirty = true;
+            } else if ((k & HidNpadButton_A) || (hit >= 0 && !otra)) {
+                if (g_ui.part.con == (g_ui.part_sel == 1) || kernel_partidas_cambia(HDD_ROOT, g_game.xbe.title_id)) {
+                    kernel_partidas_elegida(HDD_ROOT, g_game.xbe.title_id);
+                    arrancar();
+                }
+                dirty = true;
+            }
+            break;
+        }
         case UI_INSIGNIA: { /* v0.20.33 */
             static u64 visto;
             static unsigned datos;

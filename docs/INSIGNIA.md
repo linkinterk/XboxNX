@@ -75,7 +75,7 @@ estar en `%APPDATA%\xemu\xemu`.
 
 ## Los archivos
 
-Van en `sd:/switch/XboxNX/`. El resto (`hdd_live/`, con la actualización y los perfiles) lo crea XboxNX.
+Van en `sd:/switch/XboxNX/`. El resto (`hdd_live/`, con la actualización) lo crea XboxNX.
 
 | Archivo | Qué es |
 |---|---|

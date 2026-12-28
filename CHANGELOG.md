@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.53
+
+- **Tus partidas son las mismas con Insignia encendido o apagado.** Hasta ahora, al encender Insignia los juegos usaban otro disco y parecía que el avance se había borrado (seguía ahí: volvía al apagarlo). Ahora hay un solo lugar. La primera vez que abras cada juego, XboxNX junta lo que tenía en los dos. Si el mismo avance está en los dos y es distinto, te pregunta con cuál seguir; el otro queda guardado y se puede cambiar en el menú, General → Avance guardado. No se borra nada.
+- Las partidas de un modo valen en el otro. Los juegos las firman con la clave de la consola, que cambia con Insignia: XboxNX reconoce las dos firmas. Una partida dañada de verdad sigue sin valer.
+- **Max Payne: los carros con sus ruedas, y las cosas que aparecían y desaparecían.** El traductor del procesador anota las funciones que devuelven su resultado en los flags, como las que calculan ángulos (`acos` y `asin`), pero solo le cabían 256. Max Payne tiene más de 600: la lista se llenaba, y esas cuentas daban un número inválido según lo último que se hubiera comparado. Seguramente también era lo que lo detenía, al pedir una animación que no existe. Ahora caben todas. **Le podía pasar a cualquier juego grande.**
+- Dos casos más de lo mismo, raros: cuando la llamada, o lo que lee el resultado, quedaba partido entre dos páginas de memoria.
+- **Max Payne, sin sonido de robot en las partes pesadas.** Ahí el juego no llegaba a la velocidad del Xbox a 60 FPS, iba en cámara lenta y el sonido se estiraba. Ahora, cuando no llega, baja solo a 30 FPS y va a su velocidad; cuando le sobra, vuelve a 60. En el menú, al jugar: General → Límite de FPS de este juego.
+
 ## 0.20.52
 
 - **El juego y la gráfica trabajan a la vez también cuando el juego va atrasado.** Al terminar un cuadro, la gráfica espera al refresco de la pantalla para empezar el siguiente. Pero lo esperaba con el reloj del juego, que en las partes pesadas va más lento que el de verdad: empezaba tarde, y el juego se quedaba esperándola con otro núcleo de la consola libre. En Max Payne eran unos 5 de cada 23 milésimas de segundo por cuadro. Ahora, si el juego va atrasado y la gráfica solo espera eso, sigue de una vez. Vale para todos los juegos; se nota en los que esperan a la gráfica en cada cuadro.

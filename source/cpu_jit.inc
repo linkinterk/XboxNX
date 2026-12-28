@@ -2796,7 +2796,19 @@ static bool fl_decode(Cpu *c, uint32_t eip, Insn *in)
         return false;
     }
     Rd r = {c->vm->ram + ((size_t)(e - 1) << 12), eip & 0xFFFu, false};
-    return decode(&r, eip & ~0xFFFu, in) && !r.bad;
+    if (decode(&r, eip & ~0xFFFu, in) && !r.bad) {
+        return true;
+    }
+    if (!r.bad || (eip & 0xFFFu) < 0x1000u - 16) {
+        return false;
+    }
+    /* v0.20.53: entre dos páginas (antes, "no se sabe", y los flags se perdían) */
+    uint8_t b[32] = {0};
+    if (!vm_read(c->vm, eip, b, 16)) {
+        return false;
+    }
+    Rd q = {b, 0, false};
+    return decode(&q, eip, in) && !q.bad && in->next - eip <= 16;
 }
 
 typedef struct {
@@ -2811,16 +2823,39 @@ typedef struct {
  * y vuelve, y leen el resultado después (hasta dentro de otro call): antes se
  * daban por muertos y acos(1) tomaba el camino del error. Se anotan al
  * decodificar cada call (flret_call). */
-static uint32_t g_flret[256];
+/* v0.20.53: una tabla, que no se llena. Eran 256 en fila: un juego grande (Max
+ * Payne) los gastaba, el ret de acos y asin ya no cabía y volvían a dar un número
+ * inválido según lo último que se hubiera comparado: ruedas y objetos que
+ * aparecían y desaparecían, y animaciones que no existen. Si aun así se llena,
+ * todos los ret devuelven flags: más lento, pero bien. */
+#define FLRET_N 32768u
+static uint32_t g_flret[FLRET_N]; /* por su dirección; 0: libre */
 static unsigned g_nflret;
+static bool g_flret_todos;
+static uint32_t flret_h(uint32_t eip) { return (eip * 2654435761u) >> 17; }
 static bool is_flret(uint32_t eip)
 {
-    for (unsigned k = 0; k < g_nflret; k++) {
+    for (uint32_t k = flret_h(eip); g_flret[k]; k = (k + 1) & (FLRET_N - 1)) {
         if (g_flret[k] == eip) {
             return true;
         }
     }
-    return false;
+    return g_flret_todos;
+}
+static void flret_pon(uint32_t eip)
+{
+    uint32_t k = flret_h(eip);
+    while (g_flret[k]) {
+        k = (k + 1) & (FLRET_N - 1);
+    }
+    g_flret[k] = eip;
+    g_flret_todos = ++g_nflret >= FLRET_N / 4 * 3;
+}
+static void flret_vacia(void)
+{
+    memset(g_flret, 0, sizeof(g_flret));
+    g_nflret = 0;
+    g_flret_todos = false;
 }
 
 /* Los grupos de need que el código desde eip lee antes de pisarlos. Tras un
@@ -3141,7 +3176,8 @@ static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t iw)
     return h->n - i + 1;
 }
 
-/* Un call a fn que vuelve a ret: si ahí se leen flags antes de pisarlos, los
+/* v0.20.53: si no se sabe (hay que mirar demasiado lejos), también se anotan.
+ * Un call a fn que vuelve a ret: si ahí se leen flags antes de pisarlos, los
  * ret de fn los devuelven: se anotan y se traduce otra vez lo de fn. Solo
  * desde el despachador. */
 static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
@@ -3150,7 +3186,7 @@ static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
     sn.n = 0;
     sn.budget = 24;
     sn.unsure = false;
-    if (!fl_peek(c, ret, FL_ALL, 2, &sn) || sn.unsure) {
+    if (!fl_peek(c, ret, FL_ALL, 2, &sn)) {
         return;
     }
     uint32_t todo[32], seen[96], lo = fn, hi = fn;
@@ -3172,8 +3208,8 @@ static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
             lo = a < lo ? a : lo;
             hi = a > hi ? a : hi;
             if (in.fn == x_ret) {
-                if (!is_flret(a) && g_nflret < sizeof(g_flret) / sizeof(g_flret[0])) {
-                    g_flret[g_nflret++] = a;
+                if (!is_flret(a)) {
+                    flret_pon(a);
                     added = true;
                 }
                 break;
@@ -3197,6 +3233,14 @@ static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
                 c->st_flret++;
             }
         }
+    }
+}
+
+static void flret_partida(Cpu *c, uint32_t eip)
+{
+    Insn in;
+    if (fl_decode(c, eip, &in) && in.fn == x_call) {
+        flret_call(c, in.imm, in.next);
     }
 }
 

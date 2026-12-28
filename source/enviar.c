@@ -29,7 +29,7 @@
 static const char *const k_files[] = {
     "cierre.txt",      "cierre.txt.ant",  "caja_negra_anterior.txt", "caja_negra.txt", "vulkan.txt", "vulkan_anterior.txt",
     "diagnostico.txt", "parada.txt",      "resumen.txt",             "perfil.txt",     "perfil_gpu.txt", "salida.txt", "gpu.txt",
-    "gpu_fallo.txt",   "pantalla.txt",    "reinicios.txt", "invalidas.txt", "red.txt",        "ajustes.txt",
+    "gpu_fallo.txt",   "pantalla.txt",    "reinicios.txt", "invalidas.txt", "partidas.txt", "red.txt",        "ajustes.txt",
     "cierre_atmosphere.txt", "recibir.txt",
 };
 #define NFILES (sizeof(k_files) / sizeof(k_files[0]))

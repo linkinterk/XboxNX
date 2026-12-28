@@ -47,3 +47,18 @@ typedef struct ResAuto {
  * trabajando la gráfica y en cuántos cuadros; flips: los cuadros del juego; max: el
  * paso más alto. Devuelve el paso. */
 int res_auto(ResAuto *a, uint64_t ahora_ms, uint64_t gpu_ns, uint32_t gpu_n, unsigned flips, bool ancha, int max);
+
+/* v0.20.53: el límite de 30 FPS, solo cuando hace falta. Para juegos que calculan
+ * cada cuadro con el tiempo que pasó (Max Payne): si el procesador no llega a la
+ * velocidad del Xbox a 60, el juego va en cámara lenta y el sonido se estira ("como
+ * robot"); con la mitad de los cuadros va a su velocidad. Cuando le vuelve a sobrar,
+ * regresa a 60; si no aguanta, cada vez espera más para probar. */
+typedef struct LimAuto {
+    bool en30;
+    uint64_t t, juego_ns, libre_ns, desde, espera;
+    unsigned flips, mal, bien, cambios;
+} LimAuto;
+
+/* Se llama seguido (cuenta sola cada segundo). juego_ns: el reloj del juego;
+ * libre_ns: lo que se ha dormido por ir adelantado. true: a 30. */
+bool lim_auto(LimAuto *a, uint64_t ahora_ms, uint64_t juego_ns, uint64_t libre_ns, unsigned flips);

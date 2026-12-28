@@ -31,7 +31,7 @@ typedef struct UiCard {
     char error[128];
 } UiCard;
 
-typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA, UI_MANDAR } UiScreen;
+typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA, UI_MANDAR, UI_PARTIDAS } UiScreen;
 
 /* v0.20.0: el menú encima del juego (main.c llena las filas). */
 #define UI_MENU_TABS 6
@@ -92,6 +92,8 @@ typedef struct UiState {
     int man_num;             /* lo último de la dirección: 192.168.1.N */
     LiveHay hay;             /* v0.20.33: los datos de Insignia que ya están */
     bool insignia_on;        /* la red ya está en Insignia */
+    Partidas part;           /* v0.20.53: dos partidas distintas, y la elegida (0 sin Insignia, 1 con) */
+    int part_sel;
     bool album;              /* abierto desde el Álbum: poca memoria */
     char last_crash[240];    /* el cierre de la vez anterior (cierre.txt) */
     /* pruebas */
@@ -137,6 +139,9 @@ int ui_stage_count(void);
 int ui_stage_rows(void);
 /* Índice de la tarjeta bajo (x, y) en la biblioteca, o -1 (pantalla táctil). */
 int ui_card_at(const UiState *s, int x, int y);
+/* v0.20.53: cuál de las dos partidas hay en (x, y), o -1. */
+int ui_partida_at(int x, int y);
+void ui_fecha(int64_t t, char *o, size_t n); /* "27 dic, 4:37 p. m." */
 
 /* Llena una tarjeta a partir de un juego ya abierto (copia la imagen). */
 void ui_card_from_game(UiCard *c, const Game *g, const char *file, unsigned long long size, bool ok);

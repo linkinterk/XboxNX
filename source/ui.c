@@ -2672,7 +2672,7 @@ static void draw_insignia(const UiState *s)
         gfx_text(x + 28, ay + 24, 22, C_GREEN, "Está todo");
         gfx_text_fit(x + 28, ay + 60, 18, w - 56, C_ON, s->insignia_on ? "Insignia está encendida. Abre Halo 2 y entra a Xbox Live." : "Pulsa A para encender Insignia. Luego abre Halo 2");
         gfx_text_fit(x + 28, ay + 88, 18, w - 56, C_ON, s->insignia_on ? "La primera vez pide una actualización: acéptala." : "y entra a Xbox Live.");
-        gfx_text_fit(x + 28, ay + 130, 17, w - 56, C_ON_VAR, "Para la campaña, apágala en el menú: Red.");
+        gfx_text_fit(x + 28, ay + 130, 17, w - 56, C_ON_VAR, "Tus partidas son las mismas con Insignia o sin él.");
     } else {
         gfx_text_fit(x + 28, ay + 24, 19, w - 56, C_ON, "Aquí se ve cómo van llegando.");
         gfx_text_fit(x + 28, ay + 56, 18, w - 56, C_ON_VAR, "Van en sd:/switch/XboxNX. Para jugar solo, o en");
@@ -2681,6 +2681,64 @@ static void draw_insignia(const UiState *s)
     Hint k[] = {{"A", "Encender Insignia"}, {"B", "Volver"}, {"+", "Salir"}};
     int skip = todo && !s->insignia_on ? 0 : 1;
     bottom_bar(k + skip, 3 - skip);
+}
+
+/* ---- v0.20.53: la misma partida, guardada distinta con Insignia y sin él ---- */
+
+void ui_fecha(int64_t t, char *o, size_t n)
+{
+    static const char *const m[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+    time_t v = (time_t)t;
+    struct tm *tm = t > 0 ? localtime(&v) : NULL;
+    if (!tm) {
+        snprintf(o, n, "sin fecha");
+        return;
+    }
+    snprintf(o, n, "%d %s, %d:%02d %s", tm->tm_mday, m[tm->tm_mon % 12], tm->tm_hour % 12 ? tm->tm_hour % 12 : 12, tm->tm_min,
+             tm->tm_hour < 12 ? "a. m." : "p. m.");
+}
+
+#define PAR_Y 250
+#define PAR_H 220
+#define PAR_W 560
+#define PAR_X(i) (UI_W / 2 - PAR_W - 20 + (i) * (PAR_W + 40))
+
+int ui_partida_at(int x, int y)
+{
+    for (int i = 0; i < 2; i++) {
+        if (x >= PAR_X(i) && x < PAR_X(i) + PAR_W && y >= PAR_Y && y < PAR_Y + PAR_H) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void draw_partidas(const UiState *s)
+{
+    char t[120], f[48];
+    top_bar(s, "Tus partidas guardadas");
+    snprintf(t, sizeof(t), "%.60s tiene dos avances distintos", s->sel < s->ncards ? s->cards[s->sel].title : "Este juego");
+    gfx_text_center(40, UI_W - 80, 124, 30, C_ON, t);
+    gfx_text_center(40, UI_W - 80, 174, 20, C_ON_VAR, "Uno lo guardaste con Insignia apagado y el otro con Insignia encendido. ¿Con cuál sigues?");
+    int64_t a[2] = {s->part.con ? s->part.de_otra : s->part.de_ahora, s->part.con ? s->part.de_ahora : s->part.de_otra};
+    for (int i = 0; i < 2; i++) {
+        int x = PAR_X(i);
+        gfx_rrect(x, PAR_Y, PAR_W, PAR_H, 22, C_SURF);
+        if (i == s->part_sel) {
+            gfx_rrect_outline(x, PAR_Y, PAR_W, PAR_H, 22, 4, C_GREEN);
+        }
+        gfx_text_center(x, PAR_W, PAR_Y + 34, 26, i == s->part_sel ? C_GREEN : C_ON, i ? "Con Insignia" : "Sin Insignia");
+        gfx_text_center(x, PAR_W, PAR_Y + 88, 18, C_ON_VAR, "Guardado por última vez:");
+        ui_fecha(a[i], f, sizeof(f));
+        gfx_text_center(x, PAR_W, PAR_Y + 118, 28, C_ON, f);
+        if (a[i] > 0 && a[i] > a[!i]) {
+            gfx_text_center(x, PAR_W, PAR_Y + 168, 18, C_GREEN, "el más reciente");
+        }
+    }
+    gfx_text_center(40, UI_W - 80, 506, 20, C_ON, "El otro no se borra.");
+    gfx_text_center(40, UI_W - 80, 538, 19, C_ON_VAR, "Puedes cambiar cuando quieras: elige el juego, pulsa + y − juntos, y en General está «Avance guardado».");
+    Hint k[] = {{"A", "Seguir con este"}, {"B", "Volver"}, {"+", "Salir"}};
+    bottom_bar(k, 3);
 }
 
 /* ---- etapas del proyecto ---- */
@@ -2798,6 +2856,7 @@ void ui_draw(const UiState *s)
     case UI_VERSIONS: draw_versions(s); break;
     case UI_RECIBIR: draw_recibir(s); break;
     case UI_INSIGNIA: draw_insignia(s); break;
+    case UI_PARTIDAS: draw_partidas(s); break;
     case UI_MANDAR: draw_mandar(s); break;
     }
     if (s->menu && !(s->screen == UI_RUN && s->run_screen)) {

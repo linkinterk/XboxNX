@@ -873,8 +873,9 @@ static int import_profiles(Kernel *k, uint32_t title)
         return 0;
     }
     static const char *const sub[] = {"", "/Partition1", "/Partition1/UDATA"};
+    const char *raiz = k->hdd_partidas[0] ? k->hdd_partidas : k->hdd_root; /* v0.20.53 */
     for (int i = 0; i < 3; i++) {
-        snprintf(b, sizeof(b), "%s%s", k->hdd_root, sub[i]);
+        snprintf(b, sizeof(b), "%s%s", raiz, sub[i]);
         mkdir(b, 0775);
     }
     /* la carpeta del título puede estar ya, con otras mayúsculas */
@@ -890,7 +891,7 @@ static int import_profiles(Kernel *k, uint32_t title)
     if (d) {
         closedir(d);
     }
-    snprintf(b, sizeof(b), "%s/Partition1/UDATA/%s", k->hdd_root, nm);
+    snprintf(b, sizeof(b), "%s/Partition1/UDATA/%s", raiz, nm);
     int n = copy_tree(a, b, 3, &bytes);
     if (n > 0) {
         snprintf(b, sizeof(b), "%s/perfiles_h2nx.txt", k->hdd_root);
@@ -902,6 +903,300 @@ static int import_profiles(Kernel *k, uint32_t title)
     }
     return n;
 }
+
+/* ---- v0.20.53: juntar las partidas de los dos discos ----
+ * Hasta la 0.20.52, con Insignia encendido las partidas iban a hdd_live: las de
+ * antes no se veían, y las nuevas dejaban de verse al apagarlo. Ahora hay un
+ * solo lugar, el de siempre (hdd). Lo de este juego que esté en hdd_live se pasa
+ * ahí con rename (entero o nada, sin copiar). Si la misma partida está en los
+ * dos y es distinta, la de Insignia queda en hdd_otras y el jugador elige; se
+ * puede cambiar después. Las repetidas quedan en hdd_otras/<título>/repetidas:
+ * no se borra ninguna. */
+static bool nombre_ci(const char *dir, const char *n, char *out, size_t cap) /* n en dir, sin distinguir mayúsculas */
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    bool si = false;
+    while (d && !si && (e = readdir(d))) {
+        si = !strcasecmp(e->d_name, n) && (size_t)snprintf(out, cap, "%s/%s", dir, e->d_name) < cap;
+    }
+    if (d) {
+        closedir(d);
+    }
+    if (!si) {
+        snprintf(out, cap, "%s/%s", dir, n);
+    }
+    return si;
+}
+
+static void crea_dirs(const char *p) /* todas las de p, que no lleva archivo */
+{
+    char t[420];
+    snprintf(t, sizeof(t), "%s", p);
+    for (char *q = t + 1; *q; q++) {
+        if (*q == '/' && q[-1] != ':') {
+            *q = 0;
+            mkdir(t, 0775);
+            *q = '/';
+        }
+    }
+    mkdir(t, 0775);
+}
+
+/* Lo más nuevo de un archivo o carpeta (0: no se sabe). */
+static int64_t arbol_fecha(const char *p, int depth)
+{
+    struct stat st;
+    if (stat(p, &st) != 0) {
+        return 0;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        return (int64_t)st.st_mtime;
+    }
+    int64_t m = 0;
+    DIR *d = opendir(p);
+    struct dirent *e;
+    while (d && depth > 0 && (e = readdir(d))) {
+        char q[420];
+        if (e->d_name[0] != '.' && (size_t)snprintf(q, sizeof(q), "%s/%s", p, e->d_name) < sizeof(q)) {
+            int64_t t = arbol_fecha(q, depth - 1);
+            m = t > m ? t : m;
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return m;
+}
+
+static bool archivo_igual(const char *a, const char *b)
+{
+    static uint8_t x[32768], y[32768];
+    FILE *f = fopen(a, "rb"), *g = f ? fopen(b, "rb") : NULL;
+    bool ok = g != NULL;
+    while (ok) {
+        size_t n = fread(x, 1, sizeof(x), f), m = fread(y, 1, sizeof(y), g);
+        ok = n == m && !memcmp(x, y, n) && !ferror(f) && !ferror(g);
+        if (n < sizeof(x)) {
+            break;
+        }
+    }
+    if (f) {
+        fclose(f);
+    }
+    if (g) {
+        fclose(g);
+    }
+    return ok;
+}
+
+/* ¿Todo lo de a está en b, igual? Con las dos vueltas, son iguales. */
+static bool arbol_dentro(const char *a, const char *b, int depth)
+{
+    struct stat s, t;
+    if (stat(a, &s) != 0 || stat(b, &t) != 0 || S_ISDIR(s.st_mode) != S_ISDIR(t.st_mode)) {
+        return false;
+    }
+    if (!S_ISDIR(s.st_mode)) {
+        return s.st_size == t.st_size && archivo_igual(a, b);
+    }
+    DIR *d = depth > 0 ? opendir(a) : NULL;
+    struct dirent *e;
+    bool ok = d != NULL;
+    while (ok && (e = readdir(d))) {
+        char p[420], q[420];
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
+            ok = (size_t)snprintf(p, sizeof(p), "%s/%s", a, e->d_name) < sizeof(p) && nombre_ci(b, e->d_name, q, sizeof(q)) && arbol_dentro(p, q, depth - 1);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return ok;
+}
+
+/* a dir/nombre, y si ya hay uno, dir/nombre.2, .3... */
+static bool aparta(const char *a, const char *dir, const char *nombre)
+{
+    char p[420];
+    struct stat st;
+    crea_dirs(dir);
+    for (int i = 1; i < 100; i++) {
+        snprintf(p, sizeof(p), i > 1 ? "%s/%s.%d" : "%s/%s", dir, nombre, i);
+        if (stat(p, &st) != 0) {
+            return rename(a, p) == 0;
+        }
+    }
+    return false;
+}
+
+/* Los nombres que hay en dir (lo que sigue los mueve: primero la lista). */
+#define PART_MAX 256
+typedef struct Nombres { int n; char v[PART_MAX][64]; } Nombres;
+static void lista_dir(const char *dir, Nombres *l)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    l->n = 0;
+    while (d && (e = readdir(d)) && l->n < PART_MAX) {
+        if (e->d_name[0] != '.' && e->d_name[0] != '$' && strlen(e->d_name) < sizeof(l->v[0])) {
+            snprintf(l->v[l->n++], sizeof(l->v[0]), "%.63s", e->d_name);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+}
+
+static const char *const k_part_dir[2] = {"UDATA", "TDATA"};
+
+static bool marca(const char *base, uint32_t title, const char *n, int poner) /* poner: 1 sí, 0 quitar, -1 ¿está? */
+{
+    char p[300];
+    struct stat st;
+    snprintf(p, sizeof(p), "%s_otras/%08X/%s", base, (unsigned)title, n);
+    if (poner < 0) {
+        return stat(p, &st) == 0;
+    }
+    if (!poner) {
+        return remove(p) == 0;
+    }
+    FILE *f = fopen(p, "w");
+    return f && fclose(f) == 0;
+}
+
+void kernel_partidas_junta(const char *base, const char *live, uint32_t title, Partidas *r)
+{
+    static Nombres l;
+    char t[16], a[300], b[300], u[300], x[420], y[420];
+    snprintf(t, sizeof(t), "%08x", (unsigned)title);
+    memset(r, 0, sizeof(*r));
+    /* un cambio que se quedó a la mitad (se apagó la consola): a su lugar */
+    snprintf(u, sizeof(u), "%s_otras/%08X", base, (unsigned)title);
+    lista_dir(u, &l);
+    for (int j = 0; j < l.n; j++) {
+        const char *q = l.v[j];
+        if (!strncmp(q, "cambio.", 7) && (q[7] == '0' || q[7] == '1') && q[8] == '.') {
+            snprintf(x, sizeof(x), "%s/%s", u, q);
+            snprintf(b, sizeof(b), "%s/Partition1/%s", base, k_part_dir[q[7] - '0']);
+            nombre_ci(b, t, a, sizeof(a));
+            snprintf(b, sizeof(b), "%s_otras/%08X/%s", base, (unsigned)title, k_part_dir[q[7] - '0']);
+            if (!nombre_ci(a, q + 9, y, sizeof(y)) || !nombre_ci(b, q + 9, y, sizeof(y))) {
+                rename(x, y);
+            }
+        }
+    }
+    for (int i = 0; i < 2 && title; i++) {
+        snprintf(u, sizeof(u), "%s/Partition1/%s", live, k_part_dir[i]);
+        if (!nombre_ci(u, t, a, sizeof(a))) {
+            continue;
+        }
+        lista_dir(a, &l);
+        if (!l.n) {
+            continue;
+        }
+        snprintf(u, sizeof(u), "%s/Partition1/%s", base, k_part_dir[i]);
+        crea_dirs(u);
+        if (!nombre_ci(u, t, b, sizeof(b))) {
+            mkdir(b, 0775);
+        }
+        for (int j = 0; j < l.n; j++) {
+            struct stat st;
+            snprintf(x, sizeof(x), "%s/%s", a, l.v[j]);
+            if (!nombre_ci(b, l.v[j], y, sizeof(y))) {
+                r->movidas += rename(x, y) == 0;
+                continue;
+            }
+            bool dir = stat(x, &st) == 0 && S_ISDIR(st.st_mode);
+            if ((!i && !dir) || (arbol_dentro(x, y, 4) && arbol_dentro(y, x, 4))) { /* repetida, o el dibujo del juego */
+                snprintf(u, sizeof(u), "%s_otras/%08X/repetidas/%s", base, (unsigned)title, k_part_dir[i]);
+                aparta(x, u, l.v[j]);
+                continue;
+            }
+            snprintf(u, sizeof(u), "%s_otras/%08X/%s", base, (unsigned)title, k_part_dir[i]);
+            char z[420];
+            crea_dirs(u);
+            if (nombre_ci(u, l.v[j], z, sizeof(z))) { /* ya había otra apartada: esa no se pisa */
+                snprintf(u, sizeof(u), "%s_otras/%08X/repetidas/%s", base, (unsigned)title, k_part_dir[i]);
+                aparta(z, u, l.v[j]);
+            }
+            if (rename(x, z) == 0) {
+                r->choques++;
+                marca(base, title, "con.txt", 0); /* la que se usa: la de siempre */
+                if (!i) {
+                    marca(base, title, "preguntar.txt", 1);
+                }
+            }
+        }
+    }
+    int m = r->movidas, c = r->choques;
+    if (!kernel_partidas_otra(base, title, r)) {
+        r->preguntar = false;
+    }
+    r->movidas = m;
+    r->choques = c;
+}
+
+bool kernel_partidas_otra(const char *base, uint32_t title, Partidas *r)
+{
+    static Nombres l;
+    char t[16], o[300], u[300], b[300], x[420], y[420];
+    bool hay = false;
+    memset(r, 0, sizeof(*r));
+    snprintf(t, sizeof(t), "%08x", (unsigned)title);
+    snprintf(o, sizeof(o), "%s_otras/%08X/UDATA", base, (unsigned)title);
+    lista_dir(o, &l);
+    snprintf(u, sizeof(u), "%s/Partition1/UDATA", base);
+    nombre_ci(u, t, b, sizeof(b));
+    for (int j = 0; j < l.n; j++) {
+        snprintf(x, sizeof(x), "%s/%s", o, l.v[j]);
+        nombre_ci(b, l.v[j], y, sizeof(y));
+        int64_t p = arbol_fecha(x, 4), q = arbol_fecha(y, 4);
+        r->de_otra = p > r->de_otra ? p : r->de_otra;
+        r->de_ahora = q > r->de_ahora ? q : r->de_ahora;
+        hay = true;
+    }
+    r->con = marca(base, title, "con.txt", -1);
+    r->preguntar = hay && marca(base, title, "preguntar.txt", -1);
+    return hay;
+}
+
+/* La que se usa, a hdd_otras, y la otra a su lugar. */
+bool kernel_partidas_cambia(const char *base, uint32_t title)
+{
+    static Nombres l;
+    char t[16], o[300], u[300], b[300], x[420], y[420], z[430];
+    bool ok = true;
+    snprintf(t, sizeof(t), "%08x", (unsigned)title);
+    for (int i = 0; i < 2; i++) {
+        snprintf(o, sizeof(o), "%s_otras/%08X/%s", base, (unsigned)title, k_part_dir[i]);
+        lista_dir(o, &l);
+        snprintf(u, sizeof(u), "%s/Partition1/%s", base, k_part_dir[i]);
+        nombre_ci(u, t, b, sizeof(b));
+        for (int j = 0; j < l.n; j++) {
+            snprintf(x, sizeof(x), "%s/%s", o, l.v[j]);
+            snprintf(z, sizeof(z), "%s_otras/%08X/cambio.%d.%s", base, (unsigned)title, i, l.v[j]);
+            if (!nombre_ci(b, l.v[j], y, sizeof(y))) { /* el juego la borró: solo vuelve la otra */
+                crea_dirs(b);
+                ok &= rename(x, y) == 0;
+            } else if (rename(y, z) == 0) {
+                if (rename(x, y) == 0) {
+                    ok &= rename(z, x) == 0;
+                } else {
+                    ok &= rename(z, y) == 0 && false; /* como estaba */
+                }
+            } else {
+                ok = false;
+            }
+        }
+    }
+    if (ok) {
+        marca(base, title, "con.txt", !marca(base, title, "con.txt", -1));
+    }
+    return ok;
+}
+
+void kernel_partidas_elegida(const char *base, uint32_t title) { marca(base, title, "preguntar.txt", 0); }
 
 static char g_hint[400], g_vars[200];
 static size_t keys_walk(const char *dir, int depth, unsigned *left, uint8_t *b, size_t cap);
@@ -1188,6 +1483,8 @@ static uint32_t game_region(Kernel *k)
     return r & 1 ? 1 : r & 2 ? 2 : r & 4 ? 4 : 1;
 }
 
+static const uint8_t k_hd_inventada[16] = {'0', '0', '0', '0', '0', '0', '0', '0', '0', '1', 0x00, 0x50, 0xF2, 0x00, 0x00, 0x01};
+
 static uint8_t *eeprom(Kernel *k)
 {
     if (g_eeprom_ready) {
@@ -1214,9 +1511,7 @@ static uint8_t *eeprom(Kernel *k)
         memcpy(g_eeprom + 0x34, "XBOXNX000001", 12);
         static const uint8_t mac[6] = {0x00, 0x50, 0xF2, 0x4E, 0x58, 0x01};
         memcpy(g_eeprom + 0x40, mac, 6);
-        static const uint8_t hd_key[16] = {'0', '0', '0', '0', '0', '0', '0', '0', '0', '1',
-                                           0x00, 0x50, 0xF2, 0x00, 0x00, 0x01};
-        memcpy(g_eeprom + 0x1C, hd_key, 16);
+        memcpy(g_eeprom + 0x1C, k_hd_inventada, 16);
         put32(g_eeprom + 0x90, 1); /* inglés */
     }
     /* la región y el video siguen al juego (NTSC o PAL), salvo que se elija
@@ -1717,11 +2012,222 @@ static uint8_t *guest_copy(Kernel *k, uint32_t va, uint32_t n)
     return p;
 }
 
+/* ---- v0.20.53: una partida vale con Insignia encendido o apagado ----
+ * Los juegos firman sus partidas (XCalculateSignature, dentro del juego) con un
+ * HMAC-SHA1 de la clave de firma del kernel y, muchos, otro con la del disco de
+ * la consola (XboxHDKey). Con Insignia esas claves son las de la consola del
+ * jugador; sin él, las inventadas: una partida hecha de un modo salía dañada en
+ * el otro. Aquí, a la vez que la firma con las claves de ahora, se calcula con
+ * las otras; si es esa la que está escrita en la partida que se acaba de leer,
+ * es la que se le da al juego. Lo que se guarda se firma con las de ahora. */
+#define FIRMAS 3
+#define FIRMA_LEIDO (1u << 20)
+typedef struct FirmaId { uint8_t hd[16], sig[16], alt[16][16]; } FirmaId;
+static struct {
+    unsigned n;                       /* cuántas otras */
+    FirmaId yo, otra[FIRMAS];
+    struct { uint32_t ctx, uso; NcSha1 s[FIRMAS]; } sha[8];
+    struct { uint8_t d[20], o[FIRMAS][20]; } par[32];
+    unsigned npar;
+    uint32_t reloj;
+    uint8_t *leido;                   /* lo último que se leyó de las partidas */
+    uint32_t en, lleno;
+} g_firma;
+
+bool kernel_firma_on(void) { return g_firma.n != 0; }
+
+void kernel_firma_leyo(const uint8_t *p, size_t n)
+{
+    if (!g_firma.n || !n || n > FIRMA_LEIDO / 4) {
+        return;
+    }
+    if (!g_firma.leido && !(g_firma.leido = malloc(FIRMA_LEIDO))) {
+        return;
+    }
+    if (g_firma.en + n > FIRMA_LEIDO) {
+        g_firma.en = 0;
+    }
+    memcpy(g_firma.leido + g_firma.en, p, n);
+    g_firma.en += (uint32_t)n;
+    g_firma.lleno = g_firma.lleno > g_firma.en ? g_firma.lleno : g_firma.en;
+}
+
+static bool firma_leida(const uint8_t d[20]) { return g_firma.lleno >= 20 && memmem(g_firma.leido, g_firma.lleno, d, 20); }
+
+/* La clave que toma el lugar de c en la identidad v (NULL: no es de firmar). */
+static const uint8_t *firma_clave(const uint8_t *c, unsigned v)
+{
+    const FirmaId *y = &g_firma.yo, *o = &g_firma.otra[v];
+    if (!memcmp(c, y->hd, 16) || !memcmp(c, y->sig, 16)) {
+        return !memcmp(c, y->hd, 16) ? o->hd : o->sig;
+    }
+    for (unsigned i = 0; i < 16; i++) {
+        if (!memcmp(c, y->alt[i], 16)) {
+            return o->alt[i];
+        }
+    }
+    return NULL;
+}
+
+/* Un resumen hecho antes con las claves de ahora, en la identidad v. */
+static const uint8_t *firma_dato(const uint8_t *d, size_t n, unsigned v)
+{
+    for (unsigned i = 0; n == 20 && i < 32 && i < g_firma.npar; i++) {
+        if (!memcmp(d, g_firma.par[i].d, 20)) {
+            return g_firma.par[i].o[v];
+        }
+    }
+    return d;
+}
+
+/* d: el de las claves de ahora; o: los de las otras. Queda en d el que vale. */
+static void firma_elige(uint8_t d[20], uint8_t o[FIRMAS][20])
+{
+    unsigned i = g_firma.npar++ % 32;
+    memcpy(g_firma.par[i].d, d, 20);
+    memcpy(g_firma.par[i].o, o, sizeof(g_firma.par[i].o));
+    for (unsigned v = 0; v < g_firma.n; v++) {
+        if (memcmp(d, o[v], 20) && firma_leida(o[v]) && !firma_leida(d)) {
+            memcpy(d, o[v], 20);
+            return;
+        }
+    }
+}
+
+static int firma_ctx(uint32_t ctx)
+{
+    for (int i = 0; i < 8; i++) {
+        if (g_firma.sha[i].ctx == ctx) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void firma_init(uint32_t ctx)
+{
+    int i = g_firma.n ? firma_ctx(ctx) : -1;
+    if (i >= 0) {
+        g_firma.sha[i].ctx = g_firma.sha[i].uso = 0;
+    }
+}
+
+/* primero: el resumen estaba vacío. Un HMAC empieza por la clave con 0x36 o 0x5C. */
+static void firma_update(uint32_t ctx, bool primero, const uint8_t *d, size_t n)
+{
+    if (!g_firma.n || !ctx) {
+        return;
+    }
+    int i = firma_ctx(ctx);
+    if (primero && n >= 64 && (d[63] == 0x36 || d[63] == 0x5C) && !memcmp(d + 16, d + 17, 47)) {
+        uint8_t c[16], b[64];
+        for (int j = 0; j < 16; j++) {
+            c[j] = d[j] ^ d[63];
+        }
+        if (firma_clave(c, 0)) {
+            for (int j = i = 0; j < 8; j++) {
+                i = g_firma.sha[j].uso < g_firma.sha[i].uso ? j : i;
+            }
+            g_firma.sha[i].ctx = ctx;
+            g_firma.sha[i].uso = ++g_firma.reloj;
+            for (unsigned v = 0; v < g_firma.n; v++) {
+                const uint8_t *q = firma_clave(c, v);
+                memset(b, d[63], sizeof(b));
+                for (int j = 0; j < 16; j++) {
+                    b[j] = q[j] ^ d[63];
+                }
+                nc_sha1_init(&g_firma.sha[i].s[v]);
+                nc_sha1_update(&g_firma.sha[i].s[v], b, 64);
+                nc_sha1_update(&g_firma.sha[i].s[v], firma_dato(d + 64, n - 64, v), n - 64);
+            }
+            return;
+        }
+    }
+    for (unsigned v = 0; i >= 0 && v < g_firma.n; v++) {
+        nc_sha1_update(&g_firma.sha[i].s[v], firma_dato(d, n, v), n);
+    }
+}
+
+static void firma_final(uint32_t ctx, uint8_t d[20])
+{
+    int i = g_firma.n && ctx ? firma_ctx(ctx) : -1;
+    if (i >= 0) {
+        uint8_t o[FIRMAS][20] = {{0}};
+        for (unsigned v = 0; v < g_firma.n; v++) {
+            nc_sha1_final(&g_firma.sha[i].s[v], o[v]);
+        }
+        g_firma.sha[i].ctx = g_firma.sha[i].uso = 0;
+        firma_elige(d, o);
+    }
+}
+
+static void firma_hmac(const uint8_t *key, size_t kl, const uint8_t *a, size_t al, const uint8_t *b, size_t bl, uint8_t d[20])
+{
+    if (g_firma.n && kl == 16 && firma_clave(key, 0)) {
+        uint8_t o[FIRMAS][20] = {{0}};
+        for (unsigned v = 0; v < g_firma.n; v++) {
+            nc_hmac_sha1(firma_clave(key, v), 16, firma_dato(a, al, v), al, firma_dato(b, bl, v), bl, o[v]);
+        }
+        firma_elige(d, o);
+    }
+}
+
+void kernel_firma_prepara(Kernel *k)
+{
+    free(g_firma.leido);
+    memset(&g_firma, 0, sizeof(g_firma));
+    uint32_t hd = kernel_data_va(k, "XboxHDKey"), sg = kernel_data_va(k, "XboxSignatureKey"), al = kernel_data_va(k, "XboxAlternateSignatureKeys");
+    uint32_t cert = k->xbe_base ? vm_rd32(k->vm, k->xbe_base + 0x118) : 0, title = cert ? vm_rd32(k->vm, cert + 8) : 0;
+    if (!hd || !sg || !al || !title) {
+        return;
+    }
+    eeprom(k); /* escribe XboxHDKey */
+    vm_read(k->vm, hd, g_firma.yo.hd, 16);
+    vm_read(k->vm, sg, g_firma.yo.sig, 16);
+    vm_read(k->vm, al, g_firma.yo.alt, 256);
+    /* las que pudo haber: la inventada, y la de la consola con las claves del juego o sin ellas */
+    static FirmaId q[3];
+    char p[300];
+    uint8_t e[EEPROM_SIZE + 1], b[TITLE_KEYS + 1];
+    memset(q, 0, sizeof(q));
+    snprintf(p, sizeof(p), "%s/eeprom.bin", k->hdd_partidas[0] ? k->hdd_partidas : k->hdd_root);
+    memcpy(q[0].hd, file_all(p, e, sizeof(e)) == EEPROM_SIZE ? e + 0x1C : k_hd_inventada, 16);
+    bool real = false;
+    for (int i = 0; i < 2 && !real; i++) {
+        eeprom_beside(k, i ? "eeprom_live.bin" : "eeprom_consola.bin", p, sizeof(p));
+        real = file_all(p, e, sizeof(e)) == EEPROM_SIZE && kernel_eeprom_decrypt(e);
+    }
+    if (real) {
+        memcpy(q[1].hd, e + 0x1C, 16);
+        memcpy(q[2].hd, e + 0x1C, 16);
+        char nm[32];
+        snprintf(nm, sizeof(nm), "claves_%08X.bin", (unsigned)title);
+        eeprom_beside(k, nm, p, sizeof(p));
+        if (file_all(p, b, sizeof(b)) == TITLE_KEYS) {
+            memcpy(q[1].sig, b + 16, 16);
+            memcpy(q[1].alt, b + 32, 256);
+        }
+    }
+    for (int i = 0; i < (real ? 3 : 1); i++) {
+        bool ya = !memcmp(&q[i], &g_firma.yo, sizeof(q[i]));
+        for (unsigned j = 0; j < g_firma.n; j++) {
+            ya |= !memcmp(&q[i], &g_firma.otra[j], sizeof(q[i]));
+        }
+        if (!ya) {
+            g_firma.otra[g_firma.n++] = q[i];
+        }
+    }
+    memset(q, 0, sizeof(q));
+    memset(e, 0, sizeof(e));
+    memset(b, 0, sizeof(b));
+}
+
 /* XcSHAInit(pbSHAContext) */
 static uint64_t XcSHAInit(KCall *c)
 {
     NcSha1 s;
     nc_sha1_init(&s);
+    firma_init(c->a[0]);
     ctx_out(c->k, c->a[0], &s, sizeof(s));
     return 0;
 }
@@ -1734,6 +2240,7 @@ static uint64_t XcSHAUpdate(KCall *c)
     for (uint32_t done = 0; done < c->a[2];) {
         uint32_t chunk = c->a[2] - done < sizeof(g_buf) ? c->a[2] - done : (uint32_t)sizeof(g_buf);
         vm_read(c->vm, c->a[1] + done, g_buf, chunk);
+        firma_update(c->a[0], !s.len, g_buf, chunk);
         nc_sha1_update(&s, g_buf, chunk);
         done += chunk;
     }
@@ -1748,6 +2255,7 @@ static uint64_t XcSHAFinal(KCall *c)
     uint8_t d[20];
     ctx_in(c->k, c->a[0], &s, sizeof(s));
     nc_sha1_final(&s, d);
+    firma_final(c->a[0], d);
     ctx_out(c->k, c->a[0], &s, sizeof(s));
     vm_write(c->vm, c->a[1], d, sizeof(d));
     return 0;
@@ -1762,6 +2270,7 @@ static uint64_t XcHMAC(KCall *c)
     uint8_t d[20];
     if (key) {
         nc_hmac_sha1(key, c->a[1], in1, in1 ? c->a[3] : 0, in2, in2 ? c->a[5] : 0, d);
+        firma_hmac(key, c->a[1], in1, in1 ? c->a[3] : 0, in2, in2 ? c->a[5] : 0, d);
         vm_write(c->vm, c->a[6], d, sizeof(d));
     }
     free(key);

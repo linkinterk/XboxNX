@@ -119,7 +119,7 @@ ninguna. Se crean una vez en una computadora, con xemu, y se pasan a la Switch.
 **+ y −** → **Red** → **Preparar Insignia, paso a paso**. *Experimental.*
 
 - **Halo 2 tiene que ser la versión 1.5.** Insignia la exige y la reparte: al entrar a Xbox Live, acepta la actualización. Tu ISO queda igual.
-- **Tus partidas de siempre no se tocan.** Insignia usa su propio disco (`hdd_live`), porque las claves de tu consola cambian la firma de las partidas.
+- **Tus partidas son las mismas con Insignia encendido o apagado.** La cuenta y lo que baja Xbox Live van aparte (`hdd_live`).
 - **No compartas la carpeta `sd:/switch/XboxNX/`** ni sus archivos de Insignia: son tu consola y tu cuenta. Para pasarle XboxNX a alguien, basta el `.nro`.
 
 ## Archivos en la SD
@@ -129,7 +129,9 @@ Todo queda en `sd:/switch/XboxNX/`:
 | Archivo | Para qué |
 |---|---|
 | `ajustes.txt` | tus ajustes |
-| `hdd/`, `hdd_live/` | el disco duro del Xbox, y el de Insignia |
+| `hdd/` | el disco duro del Xbox, con **tus partidas guardadas** |
+| `hdd_live/` | lo de Insignia: la cuenta y las actualizaciones |
+| `hdd_otras/` | si un juego tenía dos avances distintos, el que no se está usando (se cambia en el menú, General → Avance guardado) |
 | `resumen.txt` | cada 30 s: FPS, en qué se va el tiempo y cada tirón con lo que se hacía en ese momento; al salir, por qué terminó |
 | `perfil.txt` | qué partes del juego gastan más |
 | `perfil_gpu.txt` | en qué se va el tiempo del hilo que dibuja |

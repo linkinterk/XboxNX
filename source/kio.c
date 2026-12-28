@@ -303,6 +303,7 @@ typedef struct DirEntry {
 typedef struct KFile {
     bool used;
     FKind kind;
+    bool firma;         /* v0.20.53: ya se miró su firma */
     char path[300];     /* ruta canónica del Xbox */
     XDiscFile disc;     /* F_DISC */
     char host[320];     /* F_HOST */
@@ -532,12 +533,30 @@ static void mkdirs(const char *path)
 
 static bool g_part_hecha[PARTES];
 
+/* v0.20.53: con Insignia el disco es otro (la cuenta, las actualizaciones y lo
+ * descargado de cada juego: TDATA\<título>\$u, $c...), pero las partidas son las
+ * de siempre. Antes, al encenderlo, parecía que se habían borrado. */
+static const char *raiz_de(const Kernel *k, const char *rel, bool *aparte)
+{
+    while (*rel == '\\') {
+        rel++;
+    }
+    if (!k->hdd_partidas[0] || (strncasecmp(rel, "UDATA", 5) && strncasecmp(rel, "TDATA", 5)) || (rel[5] && rel[5] != '\\')) {
+        return k->hdd_root;
+    }
+    const char *t = (rel[0] | 0x20) == 't' && rel[5] ? strchr(rel + 6, '\\') : NULL;
+    *aparte = t && t[1] == '$';
+    return *aparte ? k->hdd_root : k->hdd_partidas;
+}
+
 /* Ruta en la SD de algo dentro de una partición, buscando cada nombre sin
  * distinguir mayúsculas. 1 si existe, 0 si solo falta el último, -1 si
  * falta una carpeta. */
 static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap)
 {
-    size_t len = (size_t)snprintf(out, cap, "%s/Partition%d", k->hdd_root, part);
+    bool aparte = false; /* carpetas de Xbox Live: las de antes de la suya, que estén */
+    const char *raiz = part == 1 ? raiz_de(k, rel, &aparte) : k->hdd_root;
+    size_t len = (size_t)snprintf(out, cap, "%s/Partition%d", raiz, part);
     if (part < 0 || part >= PARTES || !g_part_hecha[part]) { /* v0.20.43: una vez; eran cinco idas a la SD por cada archivo abierto */
         mkdirs(out);
         if (part >= 0 && part < PARTES) {
@@ -564,6 +583,10 @@ static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap
         }
         len += (size_t)snprintf(out + len, cap > len ? cap - len : 0, "/%s", match[0] ? match : tok);
         if (!match[0]) {
+            if (aparte && !last && tok[0] != '$') {
+                mkdir(out, 0775); /* TDATA y la del juego están en el disco de siempre */
+                continue;
+            }
             return last ? 0 : -1;
         }
     }
@@ -1852,6 +1875,12 @@ static void ard_complete(Kernel *k)
                 }
             }
             g_rc.miss += r->n;
+            if (r->slot && kernel_firma_on() && g_rc.path[r->slot] && strstr(g_rc.path[r->slot], "/Partition1/")) {
+                const uint8_t *b = r->buf + (r->abs - r->bs); /* v0.20.53: como en read_into */
+                uint32_t a = r->n < 65536 ? r->n : 65536, z = r->n - a < 65536 ? r->n - a : 65536;
+                kernel_firma_leyo(b, a);
+                kernel_firma_leyo(b + r->n - z, z);
+            }
         } else {
             st = ST_DEVICE_DATA_ERROR;
             n = 0;
@@ -2050,7 +2079,7 @@ void kio_cache_stats(uint64_t *ram, uint64_t *hit, uint64_t *miss)
  * seguidas (antes: trozos de 64 KB por stdio y una copia más; en la Switch
  * NtReadFile tardaba 20-37 ms por lectura al cargar un nivel).
  * v0.18.69: por la caché de lecturas (rc_read), si se puede. */
-static bool read_into(Kernel *k, KFile *f, uint64_t off, uint32_t va, uint32_t n, uint64_t size)
+static bool read_into_(Kernel *k, KFile *f, uint64_t off, uint32_t va, uint32_t n, uint64_t size)
 {
     if (f->kind != F_DISC) {
         if (!f->fp) {
@@ -2100,6 +2129,45 @@ static bool read_into(Kernel *k, KFile *f, uint64_t off, uint32_t va, uint32_t n
     return true;
 }
 
+/* v0.20.53: el principio y el final de una partida, al empezar a leerla: hay
+ * juegos que calculan la firma antes de leer la que está escrita. */
+static void firma_mira(KFile *f, uint64_t size)
+{
+    const uint32_t P = (uint32_t)sizeof(g_buf);
+    if (f->firma || f->kind != F_HOST || f->partition != 1 || !f->fp || !kernel_firma_on()) {
+        return;
+    }
+    f->firma = true;
+    aio_drain_id(host_id(f->host));
+    fflush(f->fp);
+    uint32_t a = size < P ? (uint32_t)size : P, z = size - a < P ? (uint32_t)(size - a) : P;
+    if (a && fd_pread(fileno(f->fp), g_buf, a, 0)) {
+        kernel_firma_leyo(g_buf, a);
+    }
+    if (z && fd_pread(fileno(f->fp), g_buf, z, size - z)) {
+        kernel_firma_leyo(g_buf, z);
+    }
+}
+
+/* v0.20.53: lo que se lee de una partida, para reconocer su firma (ksys.c) */
+static bool read_into(Kernel *k, KFile *f, uint64_t off, uint32_t va, uint32_t n, uint64_t size)
+{
+    firma_mira(f, size);
+    bool ok = read_into_(k, f, off, va, n, size);
+    if (ok && f->kind == F_HOST && f->partition == 1 && kernel_firma_on()) {
+        const uint32_t P = (uint32_t)sizeof(g_buf);
+        uint32_t a = n < P ? n : P; /* el principio y el final */
+        if (vm_read(k->vm, va, g_buf, a)) {
+            kernel_firma_leyo(g_buf, a);
+        }
+        a = n - a < P ? n - a : P;
+        if (a && vm_read(k->vm, va + n - a, g_buf, a)) {
+            kernel_firma_leyo(g_buf, a);
+        }
+    }
+    return ok;
+}
+
 /* NtReadFile(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset) */
 static uint64_t NtReadFile(KCall *c)
 {
@@ -2138,6 +2206,7 @@ static uint64_t NtReadFile(KCall *c)
         return ST_INVALID_DEVICE_REQUEST;
     }
     uint64_t size = file_size(f);
+    firma_mira(f, size);
     bool async = f->async && !(f->kind == F_DISC && ((off | len) & (DISC_SECTOR - 1)));
     uint32_t st = ST_SUCCESS, n = 0;
     if (!len) {
@@ -2578,6 +2647,10 @@ static uint64_t ocupa_recorrer(const Kernel *k, int part, uint64_t cluster)
     struct stat st;
     snprintf(dir, sizeof(dir), "%s/Partition%d", k->hdd_root, part);
     uint64_t used = dir_used(dir, cluster, 0);
+    if (part == 1 && k->hdd_partidas[0]) { /* v0.20.53: las partidas están en el de siempre */
+        snprintf(dir, sizeof(dir), "%s/Partition1", k->hdd_partidas);
+        used += dir_used(dir, cluster, 0);
+    }
     for (int i = 0; i < MAX_FILES; i++) {
         const KFile *f = &g_files[i];
         if (f->used && f->kind == F_HOST && f->fp && f->partition == part && !f->is_dir &&
@@ -3321,6 +3394,20 @@ void kio_set_media(Kernel *k, const XDisc *disc, const char *hdd_root)
     g_cache_part = 0;
     g_cache_vacia = false;
     mkdirs(k->hdd_root);
+    k->hdd_partidas[0] = 0;
+}
+
+void kio_set_partidas(Kernel *k, const char *root)
+{
+    char p[260];
+    if (!strcmp(root, k->hdd_root)) {
+        return;
+    }
+    snprintf(k->hdd_partidas, sizeof(k->hdd_partidas), "%s", root);
+    snprintf(p, sizeof(p), "%s/Partition1", root);
+    mkdirs(p);
+    snprintf(p, sizeof(p), "%s/Partition1", k->hdd_root);
+    mkdirs(p);
 }
 
 bool kio_launch_path(Kernel *k, const char *path, char *dir, size_t dcap, bool *disc, char *out, size_t cap)
@@ -3351,9 +3438,10 @@ bool kio_launch_path(Kernel *k, const char *path, char *dir, size_t dcap, bool *
 
 void kio_set_d(const char *dir) { link_set("\\??\\D:", dir); }
 
-void kio_register(Kernel *k)
+/* Los archivos que dejó abiertos el juego anterior (v0.20.53: también antes de
+ * mover partidas; en la Switch, una carpeta con algo abierto no se mueve). */
+void kio_cierra(void)
 {
-    aio_init();
     ard_discard();
     for (int i = 0; i < MAX_FILES; i++) {
         if (g_files[i].used) {
@@ -3365,6 +3453,12 @@ void kio_register(Kernel *k)
         }
     }
     memset(g_files, 0, sizeof(g_files));
+}
+
+void kio_register(Kernel *k)
+{
+    aio_init();
+    kio_cierra();
     memset(g_links, 0, sizeof(g_links));
     memset(g_devices, 0, sizeof(g_devices));
     memset(g_cluster_sectors, 0, sizeof(g_cluster_sectors));

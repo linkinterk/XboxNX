@@ -107,6 +107,27 @@ int main(void)
         }
         CHECK(m.a.cambios == c && m.a.paso == RES_MANO);
     }
+    { /* v0.20.53: a 30 solo cuando el procesador no llega a 60 */
+        static const struct { double cpu; int s; } esc[] = {{10, 60}, {20, 120}, {24, 60}, {9, 200}, {15.9, 200}, {40, 30}, {8, 60}};
+        LimAuto l = {0};
+        double t = 1000, juego = 0, libre = 0, lento = 0, total = 0;
+        unsigned fl = 0;
+        for (unsigned e = 0; e < sizeof(esc) / sizeof(esc[0]); e++) {
+            bool en30 = false;
+            double t1 = t + esc[e].s * 1000.0, lento1 = 0;
+            while (t < t1) {
+                double c = esc[e].cpu, v = en30 ? 33.37 : 16.68, dura = c > v ? c : v; /* un cuadro: v del juego, c de verdad */
+                t += dura, juego += v, libre += dura - c, fl++;
+                lento1 += dura > v * 1.02 ? dura : 0;
+                en30 = lim_auto(&l, (uint64_t)t, (uint64_t)(juego * 1e6), (uint64_t)(libre * 1e6), fl);
+            }
+            printf("  un cuadro en %.1f ms: a %d, %.1f s en cámara lenta de %d\n", esc[e].cpu, l.en30 ? 30 : 60, lento1 / 1000, esc[e].s);
+            CHECK(esc[e].cpu > 33 || lento1 < 10000);
+            CHECK(l.en30 == (esc[e].cpu > 16.7) || esc[e].cpu > 13);
+            lento += lento1, total += esc[e].s;
+        }
+        CHECK(l.cambios < 12);
+    }
     printf(g_mal ? "%d fallas\n" : "todo bien\n", g_mal);
     return g_mal != 0;
 }

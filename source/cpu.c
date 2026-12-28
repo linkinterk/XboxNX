@@ -2764,6 +2764,7 @@ static bool spin_own(Cpu *c, const Block *b)
 
 #if defined(__aarch64__)
 static void flret_call(Cpu *c, uint32_t fn, uint32_t ret); /* cpu_jit.inc */
+static void flret_partida(Cpu *c, uint32_t eip);
 #endif
 
 /* El bloque que empieza en eip (decodificado ahora si hace falta). */
@@ -2932,6 +2933,8 @@ static Block *get_block(Cpu *c, uint32_t eip)
 #if defined(__aarch64__)
     if (n && c->jit_hot && tmp[n - 1].fn == x_call) {
         flret_call(c, tmp[n - 1].imm, tmp[n - 1].next);
+    } else if (!n && c->jit_hot) {
+        flret_partida(c, eip); /* v0.20.53: un call entre dos páginas (lo corre el intérprete) */
     }
 #endif
     return nb;
@@ -3472,7 +3475,7 @@ void cpu_free(Cpu *c)
 void cpu_init(Cpu *c, Vm *vm)
 {
 #ifdef HAVE_JIT
-    g_nflret = 0;
+    flret_vacia();
     jit_table_clear();
     /* v0.20.41: otro juego: lo traducido de los anteriores no vale para nada, y
      * se quedaba ocupando lugar. Tras varios juegos seguidos, el búfer se llenaba
