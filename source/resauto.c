@@ -1,0 +1,86 @@
+/* XboxNX v0.20.51 — ver resauto.h. SPDX-License-Identifier: GPL-3.0-or-later */
+#include "resauto.h"
+
+static double puntos(int paso, bool ancha)
+{
+    float x, y;
+    res_escala(paso, ancha, &x, &y);
+    return (double)x * y;
+}
+
+static void va(ResAuto *a, int paso, uint64_t ahora)
+{
+    a->paso = paso;
+    a->desde = ahora;
+    a->mal = a->bien = 0;
+    a->cambios++;
+}
+
+/* no aguantó: baja, y ese paso no se prueba en un rato */
+static void baja(ResAuto *a, unsigned n, bool ancha, uint64_t ahora)
+{
+    int p = a->paso, q = p;
+    unsigned v = a->veces[p] < 4 ? a->veces[p] : 4;
+    a->veto[p] = ahora + (20000ull << v);
+    a->veces[p]++;
+    while (n-- && q > 0) {
+        double de = puntos(q, ancha);
+        do {
+            q--;
+        } while (q > 0 && puntos(q, ancha) >= de); /* a 4:3 los dos primeros son iguales */
+    }
+    a->mira = 0;
+    va(a, q, ahora);
+}
+
+int res_auto(ResAuto *a, uint64_t ahora, uint64_t gpu_ns, uint32_t gpu_n, unsigned flips, bool ancha, int max)
+{
+    const uint64_t dt = ahora - a->t;
+    if (a->t && dt < 1000) {
+        return a->paso;
+    }
+    const uint32_t n = gpu_n - a->gpu_n;
+    const double g = n ? (double)(gpu_ns - a->gpu_ns) / 1e6 / n : 0, f = dt ? (double)(flips - a->flips) * 1000.0 / (double)dt : 0;
+    const bool vale = a->t && dt < 3000 && n >= 8 && g > 0 && f >= 8; /* no en las cargas, ni al volver de una pausa */
+    a->t = ahora, a->gpu_ns = gpu_ns, a->gpu_n = gpu_n, a->flips = flips;
+    if (a->paso > max) { /* se sacó de la base */
+        a->mira = 0;
+        va(a, max, ahora);
+        return a->paso;
+    }
+    if (!vale) {
+        a->mal = a->bien = a->mira = 0;
+        return a->paso;
+    }
+    /* un juego lento por el procesador: que la gráfica dé para 30 */
+    const double dura = 1000.0 / f < 33.4 ? 1000.0 / f : 33.4;
+    a->ms = g, a->dura = dura;
+    if (ahora - a->desde > 90000) {
+        a->veces[a->paso] = 0;
+    }
+    a->mal = g > dura * 0.88 ? a->mal + 1 : 0;
+    if (a->paso && a->mal >= 2) {
+        baja(a, g > dura * 1.4 ? 2 : 1, ancha, ahora);
+        return a->paso;
+    }
+    if (a->mira) { /* recién subió: ¿el juego va igual? (la memoria es de los dos) */
+        a->fps_suma += f;
+        if (!--a->mira && a->fps_suma / 3 < a->fps_antes * 0.88 && g > dura * 0.5) {
+            baja(a, 1, ancha, ahora);
+            return a->paso;
+        }
+    }
+    int sube = a->paso;
+    for (int s = a->paso + 1; s <= max && s < RES_N; s++) {
+        if (ahora >= a->veto[s] && g * puntos(s, ancha) / puntos(a->paso, ancha) < dura * 0.75) {
+            sube = s;
+        }
+    }
+    a->bien = sube > a->paso ? a->bien + 1 : 0;
+    if (a->bien >= 4) {
+        a->fps_antes = f, a->fps_suma = 0;
+        va(a, sube, ahora);
+        a->mira = 3;
+    }
+    return a->paso;
+}

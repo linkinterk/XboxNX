@@ -9,11 +9,19 @@
 #define PMAX 1200       /* el más largo: 25 ms (40 Hz) */
 #define ANTES 240       /* lo ya oído que también se compara */
 #define ATRAS (PMAX + ANTES + 8) /* lo ya oído que se guarda */
-#define POCO 720u       /* si lo mínimo guardado baja de esto (15 ms), se repite */
-#define MUCHO 2880u     /* si no baja de esto (60 ms), se salta */
+#define POCO 600u       /* si lo mínimo guardado baja de esto (12 ms), se repite */
 #define ARRANCA 1680u   /* después de un silencio, se junta esto (35 ms) */
-#define LENTO 1100u     /* v0.20.50: por debajo de esto (23 ms), más despacio; en POCO, 3 % */
-#define APURA 2200u     /* por encima (46 ms), más rápido; en MUCHO, 2 % */
+/* v0.20.51: cuánto se quiere tener guardado (lo mínimo de 128 ms). Un juego que va
+ * bien, 20 ms. Los atrasos de un juego vienen en tandas (en Burnout Revenge, varios
+ * cuadros seguidos de 25 ms): cada vez que casi se acaba se guarda más, para que la
+ * próxima tanda quepa, y si no vuelve a pasar se va soltando. */
+#define META_MIN 960.f  /* 20 ms */
+#define META_MAX 5280.f /* 110 ms */
+#define META_MAS 960.f  /* lo que sube cada vez */
+#define META_BAJA 0.16f /* lo que baja en cada tramo: 20 ms en medio minuto */
+#define CAMBIO 480u     /* a 10 ms de lo que se quiere, ya va a lo máximo: 3,5 % más despacio */
+#define SOBRA 1200u     /* 25 ms de más: más rápido, hasta 2 % */
+#define SALTA 2400u     /* 50 ms de más: se salta */
 #define PARADO 4800u    /* repitiendo lo último, sin que llegue nada (0,1 s): se va apagando */
 
 /* Lo que se puede tocar sin quedarse sin con qué empalmar. */
@@ -24,6 +32,7 @@ void estira_nuevo(Estira *e)
     memset(e, 0, sizeof(*e));
     e->espera = true;
     e->vel = 1;
+    e->meta = META_MIN;
 }
 
 unsigned estira_cabe(Estira *e)
@@ -105,17 +114,18 @@ static void empalma(Estira *e, int salto, float ro)
     }
 }
 
-/* v0.20.50: a qué velocidad tocar con m guardadas; cambia de a poco (el 3 % en 0,4 s) */
+/* v0.20.50: a qué velocidad tocar con m guardadas; cambia de a poco (el 3,5 % en 0,25 s) */
 static void ritmo(Estira *e, unsigned m)
 {
-    float t = 1;
-    if (m < LENTO) {
-        t = 1 - 0.03f * (m > POCO ? (float)(LENTO - m) / (float)(LENTO - POCO) : 1);
-    } else if (m > APURA) {
-        t = 1 + 0.02f * (m < MUCHO ? (float)(m - APURA) / (float)(MUCHO - APURA) : 1);
+    float t = 1, falta = e->meta - (float)m;
+    if (falta > 0) {
+        t = 1 - 0.035f * (falta < CAMBIO ? falta / CAMBIO : 1);
+    } else if (-falta > SOBRA) {
+        t = 1 + 0.02f * (-falta < SALTA ? (-falta - SOBRA) / (SALTA - SOBRA) : 1);
     }
+    t = fabsf(t - 1) < 1e-3f ? 1 : t;
     float d = t - e->vel;
-    e->vel += d > 4e-4f ? 4e-4f : d < -4e-4f ? -4e-4f : d;
+    e->vel += d > 7e-4f ? 7e-4f : d < -7e-4f ? -7e-4f : d;
     e->cerca = t == 1 && fabsf(e->vel - 1) < 5e-4f;
     if (e->cerca) {
         e->vel = e->fr != 0 ? 0.9996f : 1;
@@ -140,15 +150,24 @@ static void decide(Estira *e)
     for (unsigned i = 0; i < EST_NIV; i++) {
         m = e->niv[i] < m ? e->niv[i] : m;
     }
+    if (e->calma) {
+        e->calma--;
+    } else if (m < POCO) { /* casi se acaba: la próxima, con más (una vez por tanda) */
+        e->meta = e->meta + META_MAS < META_MAX ? e->meta + META_MAS : META_MAX;
+        e->calma = 2 * EST_NIV;
+    } else {
+        e->meta = e->meta - META_BAJA > META_MIN ? e->meta - META_BAJA : META_MIN;
+    }
     ritmo(e, m);
+    const unsigned mucho = (unsigned)e->meta + SALTA;
     int s = 0;
     float ro = 0, pide;
     if (m < POCO) {
         /* con tiempo se espera un buen lugar; si apura, cualquiera */
         pide = 0.92f - 0.9f * (float)(POCO - m) / (float)POCO;
         s = busca(e, -1, PMAX, &ro);
-    } else if (m > MUCHO) {
-        pide = m > MUCHO * 2 ? 0 : 0.92f - 0.6f * (float)(m - MUCHO) / (float)MUCHO;
+    } else if (m > mucho) {
+        pide = m > mucho * 2 ? 0 : 0.92f - 0.6f * (float)(m - mucho) / (float)mucho;
         s = busca(e, 1, m - POCO > PMAX ? PMAX : (int)(m - POCO), &ro);
     }
     if (s && ro >= pide) {

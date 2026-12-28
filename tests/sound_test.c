@@ -202,8 +202,40 @@ int main(void)
         }
         printf("juego al %.1f %%: %u empalmes, tono %.1f Hz (de 300), lo más brusco %.0f, al final a %.4f\n", va * 100, (unsigned)e->empalmes - emp0,
                cruces / 6.0, curva, (double)e->vel);
-        CHECK(fabs(cruces / 6.0 - 300) < 10 && curva < 60 && e->vel == 1 && e->fr == 0);
+        CHECK(fabs(cruces / 6.0 - 300) < 12 && curva < 60 && e->vel == 1 && e->fr == 0);
         CHECK(caso == 1 || (unsigned)e->empalmes == emp0);
+    }
+    { /* 6c. v0.20.51: los atrasos de verdad vienen en tandas (varios cuadros seguidos
+       * de 17 a 39 ms, como en Burnout Revenge): un minuto, y pocos empalmes */
+        srand(5);
+        estira_nuevo(e);
+        double t = 0, prox = 0, virt = 0;
+        unsigned tanda = 0;
+        uint64_t hecho = 0;
+        int16_t o[2 * EST_TRAMO];
+        while (t < 60000) {
+            if (!tanda && rand() % 1000 < 6) {
+                tanda = 8;
+            }
+            const double dura = tanda ? 16.67 + 22.0 * rand() / RAND_MAX : 16.67 + 3.0 * rand() / RAND_MAX - 1.5;
+            tanda -= tanda > 0;
+            virt += 16.67;
+            for (int i = 1; i <= 3; i++) {
+                for (; prox <= t + dura * i / 3; prox += EST_TRAMO / 48.0) {
+                    estira_saca(e, o);
+                }
+                const unsigned n = (unsigned)((uint64_t)((virt - 16.67 + 16.67 * i / 3) * 48.0) - hecho);
+                CHECK(estira_cabe(e) >= n);
+                int16_t *w = estira_donde(e);
+                for (unsigned q = 0; q < n; q++) {
+                    w[2 * q] = w[2 * q + 1] = (int16_t)(9000 * sin((double)(hecho + q) * 2 * M_PI * 147 / 48000) + 4000 * sin((double)(hecho + q) * 2 * M_PI * 311 / 48000));
+                }
+                estira_puso(e, n), hecho += n;
+            }
+            t += dura;
+        }
+        printf("con atrasos en tandas, al %.1f %%: %.0f empalmes por minuto\n", 100 * (double)hecho / 48 / t, (double)e->empalmes);
+        CHECK(e->empalmes < 110 && !e->forzados); /* hasta la 0.20.50, 200 */
     }
     /* 7. una voz de 22 kHz pasada a 48: el tono queda, y su espejo casi no */
     for (int hz = 1000; hz <= 7000; hz += 2000) {

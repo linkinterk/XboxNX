@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.51
+
+- **Más nitidez: la resolución se ajusta sola.** El Xbox dibuja a 640x480, y así dibujaba XboxNX. A la gráfica de la Switch casi siempre le sobra tiempo, así que ahora los juegos suben hasta 1280x720 en la mano y 1920x1080 en la base. Cada segundo se mira cuánto tarda la gráfica: si no alcanza, baja; si sobra, sube. No le quita velocidad al juego, que casi siempre depende del procesador. En el menú, Pantalla → Resolución interna: Automática (de serie) o una fija. El contador de FPS dice a cuánto va.
+- **Las cinemáticas en negro, o que aparecen y desaparecen.** Prince of Persia: The Two Thrones pone sus videos en la memoria donde antes dibujó el resplandor del menú, y XboxNX seguía mostrando ese dibujo. Ahora, si el juego escribe encima, vale lo que escribió; y lo que dibujó un juego ya no le sale al siguiente. Le podía pasar a cualquier juego con videos.
+- **El sonido, con menos cortes cuando el juego se atrasa por ratos** (Burnout Revenge en carrera): guarda un poco más de sonido solo cuando hace falta, y repite unas tres veces menos.
+- Al cambiar la resolución, lo que hay en pantalla se conserva.
+
 ## 0.20.50
 
 - **Burnout Revenge: la pista se ve.** Al empezar la carrera solo se veía el carro pegado a la pantalla, todo quemado de blanco. En cada cuadro el juego dibuja primero los reflejos, en imágenes chicas, y después cambia a la escena y borra solo la profundidad. XboxNX borraba la de la imagen chica: la de la escena no se borraba nunca, y lo que tapó la cámara al principio se quedaba para siempre. Vale para cualquier juego que borre así.

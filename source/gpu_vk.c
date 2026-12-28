@@ -23,6 +23,7 @@
  */
 #if defined(XBOXNX_VULKAN)
 
+#include "resauto.h"
 #include "gpu_vk.h"
 #include "hash64.h"
 #include "vsh_spv.h"
@@ -119,13 +120,14 @@ static void note_front(uint32_t pa)
 static volatile int s_allow;  /* main.c soltó la ventana */
 static volatile int s_lost;   /* vkr no pudo con ella: main.c la abre otra vez */
 static volatile int s_live;   /* ya salió algún cuadro directo */
-static volatile unsigned s_want_scale = 1, s_win_w = 1280, s_win_h = 720;
+static volatile unsigned s_want_paso, s_win_w = 1280, s_win_h = 720; /* v0.20.51: el paso de resauto.h */
 static volatile int s_fill;
 static bool s_direct_on;      /* vulkan_directo.txt al abrir la app */
 static int s_pend = -1;       /* el cuadro mandado que falta copiar a la RAM */
 static uint32_t s_pend_pa, s_pend_pitch;
 static unsigned s_pend_b16;
-static unsigned a_scale, a_w, a_h; /* lo que ya tiene vkr */
+static unsigned a_w, a_h; /* lo que ya tiene vkr (a_w 0: nada) */
+static float a_sx, a_sy;
 
 /* el contador de FPS: main.c lo dibuja, el hilo de la GPU lo sube */
 static uint32_t s_ov[2][GVK_OV_W * GVK_OV_H];
@@ -281,7 +283,7 @@ void gvk_direct(bool on)
     }
     if (on) {
         s_lost = 0;
-        a_scale = 0; /* la app dejó la ventana en 1280x720 */
+        a_w = 0; /* la app dejó la ventana en 1280x720 */
         s_allow = 1;
         return;
     }
@@ -291,15 +293,20 @@ void gvk_direct(bool on)
     s_live = 0;
 }
 
-void gvk_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h)
+void gvk_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h)
 {
-    s_want_scale = scale < 1 ? 1 : scale > 3 ? 3 : scale;
+    s_want_paso = paso < RES_N ? paso : 0;
     s_fill = fill;
     s_win_w = win_w;
     s_win_h = win_h;
 }
 
-unsigned gvk_scale(void) { return s_want_scale; }
+/* v0.20.51: lo que lleva trabajando la gráfica, y en cuántos cuadros (para resauto.c) */
+void gvk_trabajo(uint64_t *ns, uint32_t *n)
+{
+    *ns = g_vkr_perf.gpu_ns;
+    *n = g_vkr_perf.gpu_n;
+}
 
 bool gvk_init(GpuStats *st)
 {
@@ -410,7 +417,7 @@ void gvk_set_ram(uint8_t *ram, uint32_t size)
 }
 
 
-/* v0.20.17: la RAM que hay debajo de cada superficie con swizzle que dibuja la
+/* v0.20.17: la RAM que hay debajo de cada superficie (al principio, solo con swizzle) que dibuja la
  * GPU. Lo dibujado no se copia a la RAM: si cambia, el juego soltó esa
  * superficie y puso ahí otra textura, y vale la RAM. */
 typedef struct {
@@ -429,8 +436,9 @@ static uint64_t marca_hash(uint32_t pa, uint32_t n)
         return hash64(g_ram + pa, n, 1);
     }
     uint64_t h = 1;
-    for (uint32_t i = 0; i < 64; i++) { /* 64 trozos repartidos */
-        h = hash64(g_ram + pa + (uint32_t)((uint64_t)(n - 64) * i / 63 & ~7ull), 64, h);
+    const uint32_t t = n < 262144 ? 64 : 256; /* trozos repartidos: en una pantalla, uno cada dos líneas */
+    for (uint32_t i = 0; i < t; i++) {
+        h = hash64(g_ram + pa + (uint32_t)((uint64_t)(n - 64) * i / (t - 1) & ~7ull), 64, h);
     }
     return h;
 }
@@ -508,15 +516,20 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int
         }
         vkr_offscreen_b8(V, kind > 3 ? 3 : kind);
         if (s_off_pa != pa || s_off_frame != s_frame) {
-            Marca *m = marca(pa, swz || kind);
-            if (swz || kind) {
+            /* v0.20.51: también las de 32 bits lineales. Prince of Persia: The Two
+             * Thrones pone sus cinemáticas en la memoria del resplandor del menú, y
+             * se seguía viendo lo último que se dibujó ahí: negro. (Las que se
+             * mostraron alguna vez, no: XboxNX mismo escribe en su RAM.) */
+            const bool con = swz || kind || !is_front(pa);
+            Marca *m = marca(pa, con);
+            if (con) {
                 m->pa = pa;
-                m->bytes = (uint32_t)w * (uint32_t)h * (kind == 1 ? 1 : 2); /* las hay de 16 bits */
+                m->bytes = (uint32_t)w * (uint32_t)h * (kind == 1 ? 1 : swz || kind ? 2 : 4); /* las hay de 16 bits */
                 m->h = marca_hash(pa, m->bytes);
                 m->frame = s_frame;
                 m->lost = false;
             } else if (m) {
-                m->bytes = 0; /* ahora es una de 32 bits lineal: sin marca, como siempre */
+                m->bytes = 0;
             }
         }
         s_off_pa = pa;
@@ -981,6 +994,21 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
         u->tex_scale[k][3] = (float)t->h;
     }
     u->stage_program = prog;
+    /* v0.20.51 (como h2nx): un combinador que elige por un umbral (mux) lee una
+     * máscara, no un dibujo. Las balas del contador de Halo 2 son una textura de
+     * 98x20 que se dibuja 1:1; a más resolución, el filtro inventaba valores entre
+     * una bala y la de al lado, y las gastadas salían como contornos rotos. */
+    if (a_sy > 1.0f) {
+        bool mux = false;
+        for (unsigned i = 0; i < (d->cctl & 15u) && i < 8; i++) {
+            mux |= ((d->c_ocw[i] | d->a_ocw[i]) & 0x4000u) != 0;
+        }
+        for (int k = 0; mux && k < 4; k++) {
+            if (d->tex[k].on && d->tex[k].linear && !d->tex[k].cube) {
+                st->linear[k] = 0;
+            }
+        }
+    }
     /* v0.20.14: relieve y reflejos (xbox.frag, stage_fetch) */
     u->other_input = d->other_input;
     if (!st->vol && (d->sgn_val || (d->tex[3].on && d->tex[3].mode == 0x12))) {
@@ -1518,6 +1546,22 @@ static void read_main(uint32_t pa)
     to_ram(pa, s_pitch, s_b16, s_pix);
 }
 
+/* Entre cuadros: la resolución y el tamaño de la ventana (rehace el destino, con lo que tenía). */
+static void cambia_medida(void)
+{
+    float sx, sy;
+    res_escala((int)s_want_paso, s_fill, &sx, &sy);
+    if (a_w == s_win_w && a_h == s_win_h && a_sx == sx && a_sy == sy) {
+        return;
+    }
+    a_w = s_win_w, a_h = s_win_h, a_sx = sx, a_sy = sy;
+    collect();
+    uint64_t t0 = ns_now();
+    if (vkr_set_display_xy(V, a_w, a_h, sx, sy)) {
+        vk_say("[VK] se dibuja a %.0fx%.0f, ventana %ux%u (%.1f ms)\n", 640 * sx, 480 * sy, a_w, a_h, (double)(ns_now() - t0) / 1e6);
+    }
+}
+
 /* El cuadro terminado, a la ventana; el anterior, a la RAM. */
 static void show_main(uint32_t pa)
 {
@@ -1539,13 +1583,7 @@ static void show_main(uint32_t pa)
         vk_say("[VK] pantalla directa\n");
     }
     /* entre cuadros: la escala y el tamaño de la ventana (rehace el destino) */
-    if (a_scale != s_want_scale || a_w != s_win_w || a_h != s_win_h) {
-        a_scale = s_want_scale, a_w = s_win_w, a_h = s_win_h;
-        collect();
-        if (vkr_set_display(V, a_w, a_h, (float)a_scale)) {
-            vk_say("[VK] escala %ux, ventana %ux%u\n", a_scale, a_w, a_h);
-        }
-    }
+    cambia_medida();
 }
 
 void gvk_flush_surface(uint32_t pa)
@@ -1571,6 +1609,9 @@ void gvk_flush_surface_async(uint32_t pa)
             show_main(pa);
         } else {
             read_main(pa);
+#ifndef __SWITCH__
+            cambia_medida(); /* pruebas en la PC (tools/replay.c, PASO) */
+#endif
         }
     }
 }
@@ -1628,7 +1669,7 @@ static void forget_all(void)
     s_w = s_h = s_pitch = 0;
     s_zmax = 0;
     s_off_pa = s_off_frame = 0;
-    a_scale = a_w = a_h = 0;
+    a_w = a_h = 0;
     for (unsigned i = 0; i < 512; i++) {
         s_marca[i].lost = s_marca[i].bytes != 0;
     }
@@ -1683,7 +1724,11 @@ void gvk_reset(void)
     if (V) {
         collect();
         vkr_tex_purge(V);
+        vkr_offscreen_done(V);
+        vkr_offscreen_forget(V, 0xFFFFFFFFu); /* v0.20.51: ni lo que dibujó en sus superficies: esa memoria ya es de otra cosa */
     }
+    memset(s_marca, 0, sizeof s_marca);
+    s_off_pa = 0, s_off_frame = 0;
     /* v0.20.48: nada de la pantalla del juego anterior */
     __atomic_store_n(&s_modo_nuevo, 0, __ATOMIC_RELEASE);
     s_nfront = 0;

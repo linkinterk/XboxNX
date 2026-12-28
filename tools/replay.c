@@ -114,6 +114,9 @@ int main(int argc, char **argv)
         if (getenv("PANTALLA")) { /* v0.20.49: el ancho de AvSetDisplayMode */
             gpu_display_mode((uint32_t)atoi(getenv("PANTALLA")), false);
         }
+        if (getenv("PASO")) { /* la resolución (resauto.h), a 16:9; con RECOMP_VK_PRESENT=0 solo cambia el dibujo */
+            gpu_display((unsigned)atoi(getenv("PASO")), true, 1280, 720);
+        }
         if (getenv("PRE")) { /* cuadros previos: los shaders guardados se compilan de a uno */
             for (int i = atoi(getenv("PRE")); i > 0; i--) {
                 gpu_end_frame();

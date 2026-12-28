@@ -26,6 +26,8 @@ typedef struct Estira {
     float gan;              /* 0 callado .. 1 */
     unsigned seguido;       /* lo repetido desde que llegó algo por última vez */
     bool espera;            /* callado, juntando para empezar */
+    float meta;             /* v0.20.51: cuánto se quiere tener guardado; sube con cada apuro */
+    unsigned calma;         /* tramos que faltan para poder subirla otra vez */
     float vel, fr;          /* v0.20.50: a qué velocidad se toca (1: tal cual) y por dónde va entre dos muestras */
     bool cerca;             /* casi tal cual: en cuanto caiga justo en una muestra, tal cual */
     double alarga;          /* las muestras de más (o de menos) que salieron por eso */

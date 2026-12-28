@@ -39,8 +39,8 @@ bool gvk_direct_ready(void);
 bool gvk_direct_failed(void);
 bool gvk_direct_live(void);
 void gvk_direct(bool on);
-void gvk_display(unsigned scale, bool fill, unsigned win_w, unsigned win_h);
-unsigned gvk_scale(void);
+void gvk_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h);
+void gvk_trabajo(uint64_t *ns, uint32_t *n);
 void gvk_overlay(const uint32_t *rgba);
 #endif
 

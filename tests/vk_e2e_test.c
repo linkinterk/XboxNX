@@ -615,6 +615,63 @@ static void borrar_solo_z(void)
     CHECK(!mal);
 }
 
+/* v0.20.51: el juego dibuja en una superficie de 32 bits y después usa esa memoria
+ * para otra cosa, escrita por el procesador (una cinemática): vale lo que escribió.
+ * Y si la dibuja otra vez, vale lo dibujado. */
+static void encima(void)
+{
+    const uint32_t OA = 0x03200000u, *pant = (uint32_t *)(void *)(ram + FA);
+    unsigned mal = 0;
+    for (unsigned k = 0; k < 12; k++) {
+        const bool dibuja = k % 6 < 2;
+        const uint32_t c = 0x102030u * (k + 1) & 0xFFFFFF;
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF000000u, 0xF);
+        if (dibuja) {
+            gpu_clear_color(OA, W * 4, H, 0, 0, W, H, 0xFF000000u | c, 0xF);
+        } else {
+            for (int i = 0; i < W * H; i++) ((uint32_t *)(void *)(ram + OA))[i] = 0xFF000000u | (c ^ (uint32_t)(i / W));
+        }
+        quad(FA, OA, 0, 0, W, H, 0, false);
+        gpu_flush_surface(FA), gpu_end_frame();
+        for (int i = 0; i < W * H; i++) mal += (pant[i] & 0xFFFFFF) != (dibuja ? c : (c ^ (uint32_t)(i / W)));
+    }
+    printf("escribir donde se había dibujado: %u píxeles mal\n", mal);
+    CHECK(!mal);
+}
+
+/* v0.20.51: cambiar la resolución con el juego andando. Lo que ya estaba en la
+ * pantalla (y en una superficie de su tamaño) sigue ahí, aunque el cuadro que
+ * viene dibuje solo un pedazo; y la profundidad nueva empieza borrada. */
+static void otra_medida(void)
+{
+    const uint32_t OA = 0x03000000u, *pant = (uint32_t *)(void *)(ram + FA);
+    unsigned mal = 0;
+    static const int pasos[] = {3, 5, 1, 0, 2, 4, 0, 3, 0};
+    gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF0000FFu, 0xF);
+    gpu_clear_color(OA, W * 4, H, 0, 0, W, H, 0xFF00C000u, 0xF);
+    gpu_flush_surface_async(FA), gpu_flush_surface_async(FA), gpu_end_frame();
+    for (unsigned k = 0; k < sizeof pasos / sizeof pasos[0]; k++) {
+        gpu_display((unsigned)pasos[k], true, 1280, 720);
+        gpu_flush_surface_async(FA), gpu_end_frame(); /* aquí cambia */
+        /* un cuadro que solo toca una esquina de cada una */
+        gpu_clear_color(OA, W * 4, H, 0, 0, 40, 40, 0xFFFF0000u, 0xF);
+        quad(FA, 0, 600, 440, W, H, 0, false);
+        gpu_flush_surface(FA), gpu_end_frame();
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                if (abs(x - 600) > 2 && abs(y - 440) > 2) mal += (pant[y * W + x] & 0xFFFFFF) != (x > 600 && y > 440 ? 0xFFFFFFu : 0x0000FFu);
+        /* y la superficie, entera, a la pantalla */
+        quad(FA, OA, 0, 0, W, H, 0, false);
+        gpu_flush_surface(FA), gpu_end_frame();
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                if (abs(x - 40) > 2 && abs(y - 40) > 2) mal += (pant[y * W + x] & 0xFFFFFF) != (x < 40 && y < 40 ? 0xFF0000u : 0x00C000u);
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF0000FFu, 0xF);
+    }
+    printf("cambiar de resolución: %u píxeles mal\n", mal);
+    CHECK(!mal);
+}
+
 /* v0.20.27: con W-buffer (Halo 2) la RAM del Xbox lleva w; la gráfica, 1 - k/w. La
  * niebla de Halo 2 lee esos bytes: leídos como estaban, todo quedaba lejísimos. */
 static void profundidad_w(void)
@@ -705,6 +762,8 @@ int main(int argc, char **argv)
     CHECK(dif == 0);
     CHECK(sw_pk_reused() > 0 && gpu_stats()->vk_reused > 0);
     borrar_solo_z();
+    otra_medida();
+    encima();
     fijos();
     { /* el juego cambia los vértices en medio del cuadro: no se usan los viejos */
         unsigned r0 = sw_pk_reused();

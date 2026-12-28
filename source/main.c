@@ -20,6 +20,7 @@
 #include "kernel.h"
 #include "net.h"
 #include "loader.h"
+#include "resauto.h"
 #include "runner.h"
 #include "dump.h"
 #include "diag.h"
@@ -44,7 +45,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.50"
+#define APP_VER   "0.20.51"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -168,7 +169,8 @@ static bool g_pfifo_want = true; /* v0.18.79: el push buffer en su hilo (ajustes
 static unsigned g_lang = 5, g_region;
 static bool g_wide;
 /* v0.18.89 (de la 0.18.86.4): la imagen del juego */
-static unsigned g_scale = 1; /* v0.20.0: escala interna con Vulkan */
+static unsigned g_res;       /* v0.20.51: la resolución: 0 automática; si no, el paso (resauto.h) + 1 */
+static ResAuto g_resauto;
 static unsigned g_vibra = VIBRA_NORMAL; /* v0.20.26 */
 /* v0.20.39, límite de FPS: 0 según el juego, 1 no, 2 a 30. v0.20.43: cada juego
  * el suyo (puesto a 30 en uno, Shaolin Monks iba después en cámara lenta). */
@@ -224,7 +226,7 @@ static void ajustes_guardar(void)
     if (f) {
         fprintf(f, "ajustes=3\nreloj=%u\ncuadros=%u\nnucleo_push=%d\nidioma=%u\nregion=%u\nancha=%d\n", g_nspi,
                 hw_frameskip(), g_pfifo_want ? 1 : 0, g_lang, g_region, g_wide ? 1 : 0);
-        fprintf(f, "escala=%u\nfps=%d\n", g_scale, g_fps_on ? 1 : 0); /* v0.20.0 */
+        fprintf(f, "resolucion=%u\nfps=%d\n", g_res, g_fps_on ? 1 : 0); /* v0.20.51 (antes, escala) */
         fprintf(f, "red=%d\n", net_mode()); /* v0.23.0 */
         fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
         fprintf(f, "agacharse_caminando=%d\n", g_agacha ? 1 : 0); /* v0.20.28 */
@@ -297,8 +299,8 @@ static void ajustes_leer(void)
             g_region = v;
         } else if (sscanf(line, "ancha=%u", &v) == 1) {
             g_wide = v != 0;
-        } else if (sscanf(line, "escala=%u", &v) == 1 && v >= 1 && v <= 3) {
-            g_scale = v;
+        } else if (sscanf(line, "resolucion=%u", &v) == 1 && v <= RES_N) {
+            g_res = v;
         } else if (sscanf(line, "red=%u", &v) == 1 && v <= 2) {
             net_set_mode((int)v);
         } else if (sscanf(line, "vibracion=%u", &v) == 1 && v < VIBRA_N) {
@@ -374,7 +376,8 @@ static void start_run(void)
 {
     limite_aplicar();
     hw_gamma_hook = gfx_set_rampa; /* v0.20.47 */
-    g_ui.eff_scale = 0; /* otra vez la resolución que se pidió */
+    memset(&g_resauto, 0, sizeof(g_resauto)); /* v0.20.51: cada juego, desde la del Xbox */
+    g_ui.res_paso = g_res ? g_res - 1 : 0;
     hw_set_pace(true); /* v0.22.13: nunca más rápido que un Xbox */
     load_into_memory();
     if (!g_load.ok) {
@@ -846,40 +849,26 @@ static void direct_off(void)
     }
 }
 
-/* v0.20.10: la resolución interna que se pidió (g_scale) o menos: si la
- * gráfica es la que frena (el juego pasa más de un cuarto del tiempo
- * esperándola, 3 s seguidos, y no llega a 28 FPS), baja un paso. Vuelve a lo
- * pedido al cambiarla en el menú o al abrir otro juego. */
-static void scale_auto(double fps)
+/* v0.20.51: el paso de resolución (resauto.h): el que se pidió, o el que decide
+ * res_auto con lo que tarda la gráfica. Hasta la 0.20.50 solo se podía pedir una
+ * escala fija del Xbox (1x de serie). */
+static void medida_tick(bool base)
 {
-    static unsigned asked;
-    static u64 t0;
-    static uint64_t w0;
-    static int bad;
-    u64 now = armGetSystemTick();
-    if (asked != g_scale || !g_ui.eff_scale) {
-        asked = g_ui.eff_scale = g_scale;
-        bad = 0;
-    }
-    u64 dt = armTicksToNs(now - t0);
-    if (dt < 1000000000ull) {
+    if (g_res) {
+        g_ui.res_paso = g_res - 1;
         return;
     }
-    uint64_t runs, busy, waits, w;
-    hw_pfifo_stats(&runs, &busy, &waits, &w);
-    bool slow = dt < 2000000000ull && w >= w0 && (w - w0) * 4 > dt && fps > 5 && fps < 28;
-    t0 = now, w0 = w;
-    bad = slow ? bad + 1 : 0;
-    if (bad >= 3 && g_ui.eff_scale > 1) {
-        g_ui.eff_scale--;
-        bad = 0;
-    }
+    uint64_t ns;
+    uint32_t n;
+    gpu_trabajo(&ns, &n);
+    g_ui.res_paso = (unsigned)res_auto(&g_resauto, prof_now_ns() / 1000000u, ns, n, hw_stats()->flips, g_ui.wide, base ? RES_BASE : RES_MANO);
 }
 
 static void direct_display(void)
 {
     bool dock = appletGetOperationMode() == AppletOperationMode_Console;
-    gpu_display(g_ui.eff_scale ? g_ui.eff_scale : g_scale, g_ui.wide, dock ? 1920 : 1280, dock ? 1080 : 720);
+    medida_tick(dock);
+    gpu_display(g_ui.res_paso, g_ui.wide, dock ? 1920 : 1280, dock ? 1080 : 720);
 }
 
 static u64 g_cap_t; /* cuándo se pidió la captura */
@@ -908,7 +897,7 @@ static void direct_overlay(double fps, double spd)
     if (g_cap_t && armTicksToNs(now - g_cap_t) < 20000000000ull && cs) { /* v0.22.1 */
         snprintf(t, sizeof(t), "%s", cs == 3 ? "Cuadro guardado" : cs < 0 ? "No se pudo capturar" : "Capturando el cuadro...");
     } else
-    snprintf(t, sizeof(t), "%.1f FPS · juego al %.0f%%", fps, spd * 100.0);
+    snprintf(t, sizeof(t), "%.1f FPS · juego al %.0f%% · %up", fps, spd * 100.0, res_lineas((int)g_ui.res_paso));
     gfx_target(px, GPU_OV_W, GPU_OV_H, GPU_OV_W);
     gfx_clear(HEX(0x000000));
     int w = gfx_text_width(20, t) + 24;
@@ -951,7 +940,6 @@ static bool direct_update(void)
         prof_take(g_ui.prof);
         direct_display(); /* por si se puso o se sacó de la base */
         ui_direct_tick(&g_ui, &fps, &spd);
-        scale_auto(fps);
         direct_overlay(fps, spd);
     }
     return true;
@@ -1533,8 +1521,13 @@ static void menu_build(int act)
     case 2: { /* Pantalla */
         bool vk = gpu_vulkan(), dr = gpu_direct_ready() && !gpu_direct_failed();
         r = menu_add("Resolución interna", dr, false);
-        if (HIT && dr) g_scale = (unsigned)menu_step((int)g_scale, d, 1, 1, 3), save = true;
-        MENU_VAL(r, !dr ? "necesita la pantalla directa" : g_ui.eff_scale && g_ui.eff_scale < g_scale ? "%ux (ahora %ux: la gráfica no alcanza)" : "%ux", g_scale, g_ui.eff_scale);
+        if (HIT && dr) g_res = (unsigned)menu_step((int)g_res, d, 1, 0, RES_N), save = true; /* v0.20.51 */
+        {
+            float sx, sy;
+            res_escala(g_res ? (int)g_res - 1 : (int)g_ui.res_paso, g_wide, &sx, &sy);
+            unsigned rw = (unsigned)(640 * sx + 0.5f), rh = (unsigned)(480 * sy + 0.5f);
+            MENU_VAL(r, !dr ? "necesita la pantalla directa" : g_res == 1 ? "%ux%u (la del Xbox)" : g_res ? "%ux%u" : "Automática (ahora %ux%u)", rw, rh);
+        }
 #ifdef XBOXNX_VULKAN
         bool fv = opt_file("vulkan_render.txt"), fd = opt_file("vulkan_directo.txt");
         r = menu_add("Dibujar con Vulkan", true, false);

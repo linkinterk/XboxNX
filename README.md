@@ -13,7 +13,7 @@ juegos ni nada de Microsoft: necesitas tus propias imágenes de disco.
 ## Qué hace
 
 - **Procesador:** traduce el código x86 del Xbox a ARM64 mientras se juega (JIT propio, con x87, MMX y SSE).
-- **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Resolución interna de 1x a 3x.
+- **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Resolución automática: hasta 720p en la mano y 1080p en la base, según lo que aguante la gráfica.
 - **Sonido:** el chip de audio del Xbox, con sus voces y efectos, en otro núcleo.
 - **Disco duro del Xbox:** carpetas normales en la SD, con tus partidas.
 - **Red:** System Link por Wi-Fi e Insignia (Xbox Live). *Nuevo y experimental.*

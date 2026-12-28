@@ -4,6 +4,7 @@
  * Colores del tema oscuro de hakuX (ui/theme/Theme.kt): fondo casi negro,
  * superficies grises y el verde de la época de Xbox aclarado para leerse.
  */
+#include "resauto.h"
 #include "net.h"
 #include "qr.h"
 #include "ui.h"
@@ -1336,8 +1337,10 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             static unsigned p_vsd, p_vsw, p_vdr;
             unsigned a = RDELTA(gs->vs_draws, p_vsd), b = RDELTA(gs->vs_wait, p_vsw), c = RDELTA(gs->draws, p_vdr);
             p_vsd = gs->vs_draws, p_vsw = gs->vs_wait, p_vdr = gs->draws;
-            fprintf(f, "Vulkan · resolución interna %ux · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir)\n",
-                    s->eff_scale, a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad);
+            float sx, sy;
+            res_escala((int)s->res_paso, s->wide, &sx, &sy);
+            fprintf(f, "Vulkan · se dibuja a %.0fx%.0f · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir)\n",
+                    640 * sx, 480 * sy, a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad);
         }
         fclose(f);
     }

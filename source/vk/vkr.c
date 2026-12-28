@@ -412,13 +412,14 @@ struct VkrContext {
         uint32_t b8;                    /* XboxNX v0.20.39: in the guest, 1: B8, 2: G8B8, 3: 16-bit linear, 0: the rest */
         struct VkrTex *tex8[6];         /* and how the title reads it (vkr_offscreen_tex8) */
         uint32_t gen;                   /* XboxNX v0.20.49: times it has been drawn into (vkr_offscreen_cube) */
+        int zfresh;                     /* see depth_fresh */
     } off[VKR_OFF_MAX];
     uint32_t off_bits[32];              /* XboxNX: which keys may be in off (off_may) */
     int noff, cur_off;
     struct {
         VkImage color, depth; VkImageView color_view, depth_view;
         uint32_t w, h, sw, sh; float scale, scale_x, squeeze2d, squeeze_all, zmax;
-        VkRect2D sc; uint32_t gsc[4]; int color_valid; VkSampleCountFlagBits samples;
+        VkRect2D sc; uint32_t gsc[4]; int color_valid; VkSampleCountFlagBits samples; int zfresh;
     } main;
     /* h2nx: depth buffers keyed by the guest's depth (zeta) address, shared by
      * every colour target drawn with it (vkr_use_zeta). Halo 2 writes depth while
@@ -481,6 +482,7 @@ struct VkrContext {
     VkImageView depth_sview;        /* depth only, for sampling (the scene pass) */
     int recording, in_pass;
     int color_valid;
+    int depth_fresh;                    /* XboxNX: the colour is good, the depth is a new image: cleared by its first pass */
 
     /* per-frame upload buffer (alias of fr[cur]) */
     VkBuffer buf;
@@ -3216,7 +3218,7 @@ fail:
 static void free_target(VkrContext *c)
 {
     int f;
-    if (!c->color) return;
+    if (!c->color && !c->depth) return; /* XboxNX: the colour may have been taken (vkr_set_display_xy) */
     wait_all_free(c);
     vkDeviceWaitIdle(c->dev);
     vkDestroyImageView(c->dev, c->color_view, NULL);
@@ -3905,7 +3907,14 @@ void vkr_set_main_zmax(VkrContext *c, float zmax)
     c->zmax = zmax;
 }
 
+static int vkr_retarget(VkrContext *c, uint32_t w, uint32_t h, float zmax);
 int vkr_set_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
+{
+    c->depth_fresh = 0;
+    return vkr_retarget(c, w, h, zmax);
+}
+
+static int vkr_retarget(VkrContext *c, uint32_t w, uint32_t h, float zmax)
 {
     void *map;
     int f;
@@ -3923,6 +3932,7 @@ int vkr_set_target(VkrContext *c, uint32_t w, uint32_t h, float zmax)
     VkImageUsageFlags pr_use = c->present ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
     if (!make_image_ms(c, VK_FORMAT_B8G8R8A8_UNORM,
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+                       | VK_IMAGE_USAGE_TRANSFER_DST_BIT       /* XboxNX: main_carry */
                        | (c->samples == VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_SAMPLED_BIT : 0),   /* always: self_live */
                        VK_IMAGE_ASPECT_COLOR_BIT, &c->color, &c->color_mem, &c->color_view,
                        c->sw, c->sh, 1, c->samples))
@@ -4465,8 +4475,10 @@ static void begin_pass(VkrContext *c)
     if (c->zeta_cur >= 0) {
         da.loadOp = c->zeta[c->zeta_cur].valid ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
         c->zeta[c->zeta_cur].valid = 1;
-    } else
-    da.loadOp = c->color_valid ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+    } else {
+        da.loadOp = c->color_valid && !c->depth_fresh ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        c->depth_fresh = 0;
+    }
     da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     da.clearValue.depthStencil.depth = 1.0f;
     ri.renderArea = sc; ri.layerCount = 1;
@@ -4915,6 +4927,7 @@ void vkr_offscreen_done(VkrContext *c)
     c->scale = c->main.scale; c->scale_x = c->main.scale_x;
     c->squeeze2d = c->main.squeeze2d; c->squeeze_all = c->main.squeeze_all;
     c->zmax = c->main.zmax; c->sc = c->main.sc; memcpy(c->gsc, c->main.gsc, sizeof c->gsc);
+    o->zfresh = c->depth_fresh; c->depth_fresh = c->main.zfresh;
     c->color_valid = c->main.color_valid; c->samples = c->main.samples;
     if (c->cur_off != (-1))
         c->img_gen++;
@@ -4935,6 +4948,41 @@ static void off_index(VkrContext *c)
         uint32_t b = off_bit(c->off[i].key);
         c->off_bits[b >> 5] |= 1u << (b & 31);
     }
+}
+
+/* XboxNX v0.20.51: src, stretched into dst (both B8G8R8A8), each in the layout it is in and left there. */
+static void blit_whole(VkrContext *c, VkImage src, VkImageLayout sl, uint32_t sw, uint32_t sh,
+                       VkImage dst, VkImageLayout dl, uint32_t dw, uint32_t dh)
+{
+    const VkPipelineStageFlags2 all = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    const VkAccessFlags2 rw = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    VkImageBlit bl = {0};
+    bl.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; bl.srcSubresource.layerCount = 1;
+    bl.dstSubresource = bl.srcSubresource;
+    bl.srcOffsets[1].x = (int32_t)sw; bl.srcOffsets[1].y = (int32_t)sh; bl.srcOffsets[1].z = 1;
+    bl.dstOffsets[1].x = (int32_t)dw; bl.dstOffsets[1].y = (int32_t)dh; bl.dstOffsets[1].z = 1;
+    barrier(c, src, VK_IMAGE_ASPECT_COLOR_BIT, sl, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, all, rw,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    barrier(c, dst, VK_IMAGE_ASPECT_COLOR_BIT, dl, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, all, rw,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdBlitImage(c->cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   1, &bl, VK_FILTER_LINEAR);
+    barrier(c, src, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sl,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, all, rw);
+    barrier(c, dst, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dl,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, all, rw);
+}
+
+/* A surface as wide as the frame, at the frame's new resolution: with what it
+ * had. A title may draw only a part of it, or read it before drawing (the
+ * trail of the last frame in a blur). */
+static void off_carry(VkrContext *c, const struct VkrOff *p, struct VkrOff *o)
+{
+    end_pass(c);
+    blit_whole(c, p->color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, p->sw, p->sh,
+               o->color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, o->sw, o->sh);
+    o->valid = 1;
+    o->zfresh = 1;
 }
 
 int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint32_t full_w,
@@ -5027,7 +5075,8 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
         end_pass(c);
         if (!make_image(c, VK_FORMAT_B8G8R8A8_UNORM,
                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-                            | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,   /* XboxNX: vkr_offscreen_self */
+                            | VK_IMAGE_USAGE_TRANSFER_SRC_BIT    /* XboxNX: vkr_offscreen_self */
+                            | VK_IMAGE_USAGE_TRANSFER_DST_BIT,   /* off_carry */
                         VK_IMAGE_ASPECT_COLOR_BIT, &o->color, &o->color_mem, &o->color_view,
                         o->sw, o->sh)
             || !make_image(c, c->depth_fmt, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
@@ -5048,6 +5097,15 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
             c->noff++;
         off_index(c);
     }
+    if (!o->valid)                      /* XboxNX: what it had at the resolution of before */
+        for (i = 0; i < c->noff; i++) {
+            struct VkrOff *p = &c->off[i];
+            if (p != o && p->key == key && p->valid && p->w == o->w && p->h == o->h
+                && (p->scale != o->scale || p->scale_x != o->scale_x)) {
+                off_carry(c, p, o);
+                break;
+            }
+        }
     o->last_use = c->flip_serial;
     /* h2nx: the newest write wins. Halo 2 reuses its glow memory at other
      * sizes (128x128 and 160x120 at 82B1B000): vkr_offscreen_tex returned the
@@ -5065,6 +5123,7 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
     c->main.squeeze2d = c->squeeze2d; c->main.squeeze_all = c->squeeze_all;
     c->main.zmax = c->zmax; c->main.sc = c->sc; memcpy(c->main.gsc, c->gsc, sizeof c->gsc);
     c->main.color_valid = c->color_valid; c->main.samples = c->samples;
+    c->main.zfresh = c->depth_fresh; c->depth_fresh = o->zfresh;
     barrier(c, o->color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             target_wait(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT), VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
@@ -5331,7 +5390,7 @@ int vkr_offscreen_size(VkrContext *c, uint32_t key, uint32_t *w, uint32_t *h)
 void vkr_offscreen_forget(VkrContext *c, uint32_t key)
 {
     for (int i = 0; i < c->noff; i++)
-        if (c->off[i].key == key && c->cur_off != i && c->off[i].valid) {
+        if ((c->off[i].key == key || key == 0xFFFFFFFFu) && c->cur_off != i && c->off[i].valid) {
             c->off[i].valid = 0;
             c->img_gen++;
         }
@@ -6781,13 +6840,52 @@ int vkr_set_display_xy(VkrContext *c, uint32_t win_w, uint32_t win_h, float scal
 #endif
     if (scale >= 0.5f && scale <= 8.0f && scale_x >= 0.5f && scale_x <= 8.0f
         && (fabsf(scale - c->scale) > 0.001f || fabsf(scale_x - c->scale_x) > 0.001f)) {
+        /* XboxNX v0.20.51: what is on the frame goes to the new one: a title
+         * that draws only what changes (menus, loading screens) had it black. */
+        VkImage old = VK_NULL_HANDLE;
+        VkDeviceMemory old_mem = VK_NULL_HANDLE;
+        VkImageView old_view = VK_NULL_HANDLE;
+        uint32_t osw, osh, i;
         vkr_offscreen_done(c);          /* h2nx: c->scale is the frame's, not an offscreen target's */
+        zeta_release(c);
+        if (c->color)
+            flush_wait(c);
         wait_all_free(c);               /* and no frame is still being read back (it frees their buffers) */
         vkDeviceWaitIdle(c->dev);
+        osw = c->sw; osh = c->sh;
+        for (i = 0; i < (uint32_t)c->nzeta; ) {     /* depth buffers of the old size: no use to anyone, and there are 8 */
+            struct VkrZeta *z = &c->zeta[i];
+            if (z->sw != osw || z->sh != osh) { i++; continue; }
+            zeta_tex_free(c, z);
+            vkDestroyImageView(c->dev, z->view, NULL);
+            vkDestroyImage(c->dev, z->img, NULL);
+            vkFreeMemory(c->dev, z->mem, NULL);
+            c->nzeta--;
+            if (i != (uint32_t)c->nzeta)
+                *z = c->zeta[c->nzeta];
+            memset(&c->zeta[c->nzeta], 0, sizeof c->zeta[0]);
+        }
         c->scale = scale;
         c->scale_x = scale_x;
-        if (c->color && c->w && c->h && !vkr_set_target(c, c->w, c->h, c->zmax))
-            vk_say("[VKR] display: the %.2fx target could not be made\n", scale);
+        if (c->color && c->w && c->h) {
+            if (c->color_valid && c->samples == VK_SAMPLE_COUNT_1_BIT) {
+                old = c->color; old_mem = c->color_mem; old_view = c->color_view;
+                c->color = VK_NULL_HANDLE; c->color_mem = VK_NULL_HANDLE; c->color_view = VK_NULL_HANDLE;
+            }
+            if (!vkr_retarget(c, c->w, c->h, c->zmax))
+                vk_say("[VKR] display: the %.2fx target could not be made\n", scale);
+            else if (old && begin_cmd(c)) {
+                blit_whole(c, old, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, osw, osh,
+                           c->color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, c->sw, c->sh);
+                c->color_valid = c->depth_fresh = flush_wait(c);
+            }
+            if (old) {
+                vkDeviceWaitIdle(c->dev);
+                vkDestroyImageView(c->dev, old_view, NULL);
+                vkDestroyImage(c->dev, old, NULL);
+                vkFreeMemory(c->dev, old_mem, NULL);
+            }
+        }
         changed = 1;
     }
 #if defined(__SWITCH__)
