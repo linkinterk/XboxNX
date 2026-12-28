@@ -2814,9 +2814,14 @@ static Block *get_block(Cpu *c, uint32_t eip)
     Rd r = {c->vm->ram + ((size_t)pp << 12), eip & 0xFFFu, false};
     uint32_t page_va = eip & ~0xFFFu;
     unsigned n = 0;
+    /* v0.20.50: un bloque se corta donde llega otro camino: a donde salta uno de
+     * sus jcc hacia adelante, o al principio de un bucle que está en medio. Antes
+     * seguía de largo, y lo que venía después se traducía otra vez para cada jcc
+     * que llegaba ahí: el código de un juego ocupaba hasta el doble, y lo que más
+     * tarda es traer código que no está en la caché del procesador. */
     static int corta = -1;
     if (corta < 0) {
-        corta = getenv("CPU_CORTA") ? atoi(getenv("CPU_CORTA")) : 0;
+        corta = getenv("CPU_SIN_CORTAR") ? 0 : 3; /* pruebas */
     }
     uint32_t meta[BLK_MAX];
     unsigned nmeta = 0;

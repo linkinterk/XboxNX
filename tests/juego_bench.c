@@ -2,7 +2,9 @@
  * miles de funciones de decenas de instrucciones (campos de objetos, pila,
  * coma flotante, saltos que dependen de los datos), llamadas entre sí desde
  * muchos sitios y ninguna mucho más que otra.
- * Uso: juego_bench [funciones] [objetos en KB] [segundos] */
+ * Uso: juego_bench [funciones] [objetos en KB] [segundos]
+ * COMPARA=semilla: en vez de medir, contra el intérprete (con más formas de
+ * cruzar un salto: flags, x87 y SSE vivos, bucles). */
 #include "cpu.h"
 #include "vm.h"
 
@@ -41,8 +43,30 @@ static void bs(const char *h)
 }
 static void d4(uint32_t v) { b1(v), b1(v >> 8), b1(v >> 16), b1(v >> 24); }
 
+static bool g_comp;
+/* cosas que quedan vivas donde se juntan dos caminos */
+static void op_cruza(void)
+{
+    unsigned o = 4 * rn(24), p = 4 * rn(24), q = 4 * rn(6);
+    switch (rn(9)) {
+    case 0: bs("3B C1 74 02 8B C8 0F"); b1(0x90 + rn(16)); bs("C2 0F B6 D2 03 C2"); break; /* cmp; je; mov; setcc dl; movzx; add */
+    case 1: b1(0xA9); d4(1u << rn(32)); bs("75 03 83 C1 05 0F"); b1(0x40 + rn(10)); bs("C1"); break; /* test; jne; add ecx, 5; cmovcc eax, ecx */
+    case 2: bs("6A"); b1(1 + rn(5)); bs("5A 03 C1 33 46"); b1(o); bs("4A 75 F8"); break; /* push n; pop edx; l: add; xor; dec edx; jnz l */
+    case 3: bs("D9 46"); b1(o); b1(0xA8), b1(1u << rn(8)); bs("74 03 D8 4E"); b1(p); bs("D9 5D"); b1(0xE0 + q); break;
+    case 4: bs("F3 0F 10 46"); b1(o); b1(0xA8), b1(1u << rn(8)); bs("74 05 F3 0F 59 46"); b1(p); bs("F3 0F 11 45"); b1(0xE0 + q); break;
+    case 5: bs("03 C1 72 03 8D 40 07 15"); d4(rnd()); break; /* add; jc; lea (sin flags); adc eax, imm */
+    case 6: bs("D9 46"); b1(o); bs("D8 5E"); b1(p); bs("DF E0 F6 C4 41 75 02 03 C8 25 FF FF 00 00"); break; /* fcomp; fnstsw; test ah; jne; add; and */
+    case 7: bs("83 E1 0F 7E 08 49 03 46"); b1(o); bs("85 C9 7F F8 EB 02 F7 D8 83 E1 07"); break; /* bucle que cuenta con ecx (acotado abajo) */
+    default: bs("3B 46"); b1(o); bs("0F 8C 05 00 00 00 8B 4E"); b1(p); bs("EB 02 F7 D0"); break; /* si / si no */
+    }
+}
+
 static void op(void)
 {
+    if (g_comp && !rn(3)) {
+        op_cruza();
+        return;
+    }
     unsigned o = 4 * rn(24), p = 4 * rn(24), q = 4 * rn(6);
     switch (rn(14)) {
     case 0: bs("8B 46"); b1(o); break;                    /* mov eax, [esi + o] */
@@ -103,10 +127,74 @@ static double seg(void)
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
+/* COMPARA: el JIT y el intérprete, por turnos de las mismas instrucciones */
+static int compara(Vm *vm, uint32_t main_va, uint32_t objb)
+{
+    static Cpu c[2];
+    size_t n = objb;
+    uint8_t *m0 = malloc(n), *m1 = malloc(n), *z = calloc(1, 0x2000 + 0x20000);
+    for (size_t i = 0; i < n; i++) {
+        m0[i] = m1[i] = *vm_host(vm, OBJ + (uint32_t)i);
+    }
+    uint8_t d[2][0x2000], *st[2] = {calloc(1, 0x20000), calloc(1, 0x20000)};
+    for (uint32_t i = 0; i < 0x2000; i++) {
+        d[0][i] = d[1][i] = *vm_host(vm, DATA + i);
+    }
+    for (int k = 0; k < 2; k++) {
+        cpu_init(&c[k], vm);
+        c[k].use_blocks = k == 0;
+        c[k].jit_hot = k == 0 ? 2 : 0;
+        c[k].fpu_cw = 0x027F;
+        c[k].r[R_ESP] = PILA + 0x1E000;
+        c[k].eip = main_va;
+    }
+    uint64_t van = 0;
+    int mal = 0;
+    for (int t = 0; t < 60 && !mal; t++) {
+        uint64_t max = t < 20 ? 1 + rnd() % 3000 : 50000 + rnd() % 200000;
+        for (int k = 0; k < 2; k++) { /* cada uno con su memoria */
+            uint8_t *m = k ? m1 : m0;
+            for (uint32_t i = 0; i < n; i += 4096) memcpy(vm_host(vm, OBJ + i), m + i, 4096);
+            for (uint32_t i = 0; i < 0x2000; i += 4096) memcpy(vm_host(vm, DATA + i), d[k] + i, 4096);
+            for (uint32_t i = 0; i < 0x20000; i += 4096) memcpy(vm_host(vm, PILA + i), st[k] + i, 4096);
+            uint64_t a = c[k].icount;
+            CpuStop p = cpu_run(&c[k], k ? van : max);
+            if (!k) {
+                van = c[0].icount - a;
+            }
+            if (p != CPU_LIMIT && p != CPU_RUNNING) {
+                printf("paró (%d): %s en %08X, dirección %08X, %02X %02X %02X %02X\n", k, cpu_stop_text(p), (unsigned)c[k].stop_eip, (unsigned)c[k].fault_addr, c[k].stop_bytes[0], c[k].stop_bytes[1], c[k].stop_bytes[2], c[k].stop_bytes[3]);
+                mal = 1;
+            }
+            for (uint32_t i = 0; i < n; i += 4096) memcpy(m + i, vm_host(vm, OBJ + i), 4096);
+            for (uint32_t i = 0; i < 0x2000; i += 4096) memcpy(d[k] + i, vm_host(vm, DATA + i), 4096);
+            for (uint32_t i = 0; i < 0x20000; i += 4096) memcpy(st[k] + i, vm_host(vm, PILA + i), 4096);
+        }
+        bool ig = !memcmp(c[0].r, c[1].r, sizeof(c[0].r)) && c[0].eip == c[1].eip && !memcmp(m0, m1, n) &&
+                  !memcmp(d[0], d[1], 0x2000) && !memcmp(st[0], st[1], 0x20000) && c[0].fp.top == c[1].fp.top;
+        if (!ig) {
+            printf("DISTINTO en el turno %d (%llu instrucciones): eip %08X %08X\n", t, (unsigned long long)c[0].icount,
+                   (unsigned)c[0].eip, (unsigned)c[1].eip);
+            for (int i = 0; i < 8; i++) {
+                printf(" %08X/%08X", (unsigned)c[0].r[i], (unsigned)c[1].r[i]);
+            }
+            printf("\n");
+            mal = 1;
+        }
+    }
+    free(z);
+    printf("%s: %.1f M instrucciones comparadas\n", mal ? "FALLO" : "todo bien", (double)c[0].icount / 1e6);
+    return mal;
+}
+
 int main(int argc, char **argv)
 {
     static Vm vm;
     static Cpu c;
+    if (getenv("COMPARA")) {
+        g_comp = true;
+        g_s ^= strtoull(getenv("COMPARA"), NULL, 0) * 0x9E3779B97F4A7C15ull;
+    }
     g_nf = argc > 1 ? (uint32_t)atoi(argv[1]) : 8000;
     g_nf = g_nf > FMAX ? FMAX : g_nf < NIV * 2 ? NIV * 2 : g_nf;
     uint32_t kb = argc > 2 ? (uint32_t)atoi(argv[2]) : 512;
@@ -147,6 +235,9 @@ int main(int argc, char **argv)
     }
     for (uint32_t i = 0; i < 16; i++) {
         vm_wr32(&vm, NUM + 4 * i, 0x3F800000u + rn(1 << 20));
+    }
+    if (g_comp) {
+        return compara(&vm, main_va, (kb * 1024 + 8191) & ~4095u);
     }
     cpu_init(&c, &vm);
     c.use_blocks = true;
