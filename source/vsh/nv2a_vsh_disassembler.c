@@ -2,7 +2,9 @@
 
 #include <stdlib.h>
 
-#define NV2A_MAX_TRANSFORM_PROGRAM_LENGTH 136
+/* XboxNX v0.20.51: 136 in the NV2A. The programs XboxNX writes for the fixed
+ * function (nv2a_ffprog.h), with many lights, are longer. */
+#define NV2A_MAX_TRANSFORM_PROGRAM_LENGTH 320
 
 #define EXTRACT(token, index, start, size) \
   (token[(index)] >> start) & ~(0xFFFFFFFF << size)

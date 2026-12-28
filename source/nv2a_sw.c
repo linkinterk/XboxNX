@@ -2236,7 +2236,7 @@ static bool g_vs_gpu = true;
 static uint64_t g_vs_key;
 static uint64_t g_src_key; /* de qué programa es el texto de g_vs_src */
 static uint16_t g_vs_mask;
-static char g_vs_src[48 * 1024];
+static char g_vs_src[160 * 1024];
 
 /* Etapa 5: los vértices de los índices pendientes, solo con los atributos del
  * programa (en el orden de sus bits), cada uno una vez, y los índices que ve
@@ -3011,7 +3011,7 @@ static bool vs_text(uint16_t *mask)
         unsigned max;
         const uint32_t *w = prog_words(&max), *end = w + max * 4;
         char *o = g_vs_src;
-        _Static_assert(sizeof(g_vs_src) > PROG_SLOTS * 32 + 1, "g_vs_src para las palabras");
+        _Static_assert(sizeof(g_vs_src) > FP_MAX * 32 + 1, "g_vs_src para las palabras");
         for (bool fin = false; !fin && w < end; w += 4) {
             fin = (w[3] & 1u) != 0;
             for (int k = 0; k < 4; k++) {

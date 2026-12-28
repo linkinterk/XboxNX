@@ -6,13 +6,13 @@
  * huesos, coordenadas generadas y niebla, el vertex program que hace las mismas
  * cuentas, con sus matrices en las constantes. Desde ahí sigue el camino de los
  * programas del juego: la gráfica los corre, y se guardan para la próxima vez.
- * Si no cabe en 136 instrucciones, lo hace la CPU como antes. */
+ * Con las 8 luces, huesos y todo lo demás, menos de 320 instrucciones. */
 #ifndef XBOXNX_NV2A_FFPROG_H
 #define XBOXNX_NV2A_FFPROG_H
 
 #include "nv2a_ff.h"
 
-#define FP_MAX 136u
+#define FP_MAX 320u /* v0.20.51: el NV2A llega a 136, pero este programa no lo corre él: con 5 o más luces no cabía */
 typedef struct FfProg {
     uint32_t w[FP_MAX * 4];
     unsigned n;

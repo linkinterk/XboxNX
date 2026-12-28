@@ -1036,6 +1036,7 @@ typedef struct {
     int idx; /* el de vkr; -1: no se pudo */
 } VsProg;
 #define VS_MAX 1024
+#define VS_INS 320 /* v0.20.51: los de la función fija pasan de las 136 del NV2A */
 #define VS_HASH 4096
 static VsProg s_vs[VS_MAX];
 static unsigned s_nvs;
@@ -1125,10 +1126,10 @@ static void vs_load(void)
     if (!f) {
         return;
     }
-    uint32_t n, w[136 * 4];
+    uint32_t n, w[VS_INS * 4];
     bool ok = fread(&n, 4, 1, f) == 1 && n == VS_FILE_MAGIC;
     while (ok && fread(&n, 4, 1, f) == 1) {
-        ok = n && n <= 136 && fread(w, 16, n, f) == n;
+        ok = n && n <= VS_INS && fread(w, 16, n, f) == n;
         if (ok) {
             uint64_t key = vs_key_of(w, n);
             if (!vs_find(key)) {
@@ -1155,7 +1156,7 @@ static void vs_save(const uint32_t *w, uint32_t n)
         uint32_t m = VS_FILE_MAGIC;
         fwrite(&m, 4, 1, f);
     }
-    uint32_t rec[1 + 136 * 4];
+    uint32_t rec[1 + VS_INS * 4];
     rec[0] = n;
     memcpy(rec + 1, w, (size_t)n * 16);
     fwrite(rec, 4 + (size_t)n * 16, 1, f);
@@ -1178,9 +1179,9 @@ bool gvk_vs_prepare(uint64_t key, const char *src)
     }
     VsProg *p = vs_find(key);
     if (!p && src) {
-        uint32_t w[136 * 4];
+        uint32_t w[VS_INS * 4];
         size_t l = strlen(src);
-        if (!l || l % 32 || l > 136 * 32) {
+        if (!l || l % 32 || l > VS_INS * 32) {
             return false;
         }
         for (size_t i = 0; i < l / 8; i++) {

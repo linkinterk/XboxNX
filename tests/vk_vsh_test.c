@@ -135,8 +135,8 @@ int main(int argc, char **argv)
         gvk_end_frame();
     }
     for (int k = 0; k < cuantos; k++) {
-        static uint32_t w[136 * 4];
-        static char txt[136 * 32 + 1];
+        static uint32_t w[320 * 4]; /* v0.20.51: los de la función fija pasan de 136 */
+        static char txt[320 * 32 + 1];
         Nv2aVshProgram prog = {0};
         unsigned n;
         for (int i = 0; i < N * 64; i++) g_in[i] = (float)(rnd() % 2001) / 1000.0f - 0.7f;
@@ -145,7 +145,7 @@ int main(int argc, char **argv)
             p[0] = (float)(20 + (i % 16) * 30), p[1] = (float)(20 + (i / 16) * 40), p[2] = 100, p[3] = 1;
         }
         for (;;) { /* hasta que salga uno válido y que se traduzca */
-            unsigned body = 1 + rnd() % (k % 10 == 9 ? 120 : 24);
+            unsigned body = 1 + rnd() % (k % 20 == 19 ? 300 : k % 10 == 9 ? 120 : 24);
             for (unsigned i = 0; i < body; i++) rnd_ins(w + i * 4, i == 0);
             n = body;
             /* casi todos muestran un registro, a escala; el resto, lo que haya quedado en oD0 */

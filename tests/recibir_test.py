@@ -515,11 +515,14 @@ bien("g.zip.listo" in quedan(c) and "cabe.iso.parte" in quedan(c), "va saliendo:
 d = c.dir
 c.p.stdin.write("fin\n")
 c.p.stdin.flush()
-bien(c.p.wait(20) == 0 and sorted(x.name for x in d.iterdir()) == ["cualquiera.iso", "g.zip.listo", "z.zip.listo"], "cerrar a la mitad: %s" % sorted(x.name for x in d.iterdir()))
+salio = c.p.wait(20)
+quedo = sorted(x.name for x in d.iterdir())
+chico = "zeta.iso" in quedo  # el de atrás es tan chico que a veces alcanza a salir antes de cerrar
+bien(salio == 0 and quedo == ["cualquiera.iso", "g.zip.listo", "zeta.iso" if chico else "z.zip.listo"], "cerrar a la mitad: %s" % quedo)
 c = Consola(sigue=d)
-bien(abre(c, "g.zip")["va"] == "listo" and abre(c, "z.zip")["va"] == "listo" and quedan(c) == ["cabe.iso", "cualquiera.iso", "zeta.iso"], "siguió solo: %s" % quedan(c))
+bien(abre(c, "g.zip")["va"] == "listo" and (chico or abre(c, "z.zip")["va"] == "listo") and quedan(c) == ["cabe.iso", "cualquiera.iso", "zeta.iso"], "siguió solo: %s" % quedan(c))
 bien((c.dir / "cabe.iso").read_bytes() == Z, "y bien")
-bien(c.fin() == "llegaron=2", "cuántos")
+bien(c.fin() == ("llegaron=1" if chico else "llegaron=2"), "cuántos")
 g.unlink()
 c = Consola()
 
