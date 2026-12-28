@@ -78,12 +78,6 @@ static struct {
     size_t size, used; /* used: hasta dónde llegan los trozos empezados */
     size_t hot, hot_end, cold, cold_end; /* v0.20.40: el trozo de ahora */
     uint64_t nhot, ncold; /* bytes de lo uno y de lo otro (pruebas) */
-    /* v0.20.50: el bloque que sigue al que se acaba de traducir va pegado a él, en
-     * el lugar de su último "b": sin salto y en la misma línea de la caché */
-    struct Block *sig;
-    bool pegado, sig_call; /* se está traduciendo uno así; sigue a un call */
-    size_t sig_at;    /* dónde está ese "b" */
-    uint32_t sig_w;   /* y cuál era */
     uint64_t compiled; /* bloques traducidos (para la pantalla) */
     uint32_t epoch; /* sube al vaciar el búfer: los bloques de antes ya no valen */
     bool tried, ok;
@@ -3748,63 +3742,7 @@ static void emit_entrada(Em *e, Slow *bx, uint32_t vp, uint32_t vg, size_t data_
     E(e, 0xF9000000u | (OFF(jit_cur) / 8) << 10 | 19u << 5 | W9);                             /* str x9 */
 }
 
-static int g_jit_pegar = -1; /* CPU_SIN_PEGAR=1 (pruebas) */
-/* El bloque de next, si ya corrió y falta traducirlo: irá pegado a b. */
-static Block *sig_block(Cpu *c, const Block *b, uint32_t next, bool call)
-{
-    if (g_jit_pegar < 0) {
-        g_jit_pegar = getenv("CPU_SIN_PEGAR") == NULL;
-    }
-    if (!g_jit_pegar || !g_link_on || (next >> 12) != (b->eip >> 12) || !c->blocks) {
-        return NULL;
-    }
-    BlockSlot *tab = c->blocks;
-    for (Block *t = tab[(next ^ (next >> 16)) & (BLK_HASH - 1)].b; t; t = t->next) {
-        if (t->eip != next) {
-            continue;
-        }
-        if (!t->n || !t->hits || t->spin || t->ppage != b->ppage || t->gen != b->gen || (t->jit && t->jit_epoch == g_jit.epoch)) {
-            return NULL;
-        }
-        /* el x87 se traduce con lo que hay ahora en su pila: solo si ahí es lo mismo */
-        bool x1 = call, x2 = false;
-        for (unsigned i = 0; i < b->n; i++) {
-            x1 = x1 || fk_x87(&b->in[i]);
-        }
-        for (unsigned i = 0; i < t->n; i++) {
-            x2 = x2 || fk_x87(&t->in[i]);
-        }
-        return x1 && x2 ? NULL : t;
-    }
-    return NULL;
-}
-
-static bool jit_compile1(Cpu *c, Block *b);
-/* Traduce b y, pegados, los que le siguen (hasta 16). */
 static bool jit_compile(Cpu *c, Block *b)
-{
-    g_jit.sig = NULL;
-    g_jit.pegado = false;
-    bool ok = jit_compile1(c, b);
-    for (unsigned n = 0; ok && g_jit.sig; n++) {
-        Block *s = g_jit.sig;
-        size_t at = g_jit.sig_at;
-        uint32_t w = g_jit.sig_w;
-        g_jit.sig = NULL;
-        g_jit.pegado = true;
-        if (n >= 16 || !jit_compile1(c, s)) { /* no cupo: su "b", como estaba */
-            jit_begin_write();
-            *(uint32_t *)(void *)(g_jit.rw + at) = w;
-            jit_publish(at, 4);
-            g_jit.hot = (at + 4 + 15) & ~(size_t)15;
-            g_jit.sig = NULL;
-        }
-        g_jit.pegado = false;
-    }
-    return ok;
-}
-
-static bool jit_compile1(Cpu *c, Block *b)
 {
     if (!jit_init() || !c->vm->code || !b->n) {
         return false;
@@ -3980,9 +3918,6 @@ static bool jit_compile1(Cpu *c, Block *b)
         /* primero las Insn (las funciones de C las reciben) y luego el código */
         size_t ibytes = sizeof(JHdr) + (((size_t)b->n * sizeof(Insn) + 15) & ~(size_t)15);
         if (g_jit.hot + 256 > g_jit.hot_end || g_jit.cold + ibytes + 512 > g_jit.cold_end) {
-            if (g_jit.pegado) {
-                break; /* no cabe junto al otro */
-            }
             jit_trozo();
         }
         const bool nuevo = g_jit.hot + JIT_CORRE == g_jit.hot_end; /* el trozo, sin nada todavía */
@@ -4048,7 +3983,7 @@ static bool jit_compile1(Cpu *c, Block *b)
          * antes de la entrada rápida; si a este bloque casi seguro se llega desde
          * la suya (no parece el principio de una función ni la vuelta de un call),
          * aparte: era una de cada 8 instrucciones de lo que corre */
-        const bool lejos = g_jit.pegado ? g_jit.sig_call : entra_de_lejos(c, b->eip);
+        const bool lejos = entra_de_lejos(c, b->eip);
         if (lejos) {
             emit_entrada(&e, &bx, vp, vg, data_off);
         }
@@ -4207,10 +4142,6 @@ static bool jit_compile1(Cpu *c, Block *b)
             movw(&e, W9, b->in[b->n - 1].next);
             strw(&e, W9, XC, OFF(eip));
         }
-        const Insn *ult = &b->in[b->n - 1];
-        const bool es_call = g_pv_on && (ult->fn == x_call_e || (ult->fn == x_call && fixed != ult->next));
-        Block *sig = (stale || es_call) && !e.fj ? sig_block(c, b, ult->next, es_call) : NULL;
-        uint32_t *sig_b = NULL;
         if (g_link_on && e.fj) {
             uint32_t *tk = fwd_bcond(&e, e.fj_cc);
             emit_link(&e, e.fj_next);
@@ -4307,13 +4238,6 @@ static bool jit_compile1(Cpu *c, Block *b)
             E(&e, 0xD61F0000u | 13u << 5);               /* br x13 */
         }
         }
-        if (sig && !e.full && e.p > start && e.p[-1] == 0x14000000u) {
-            /* v0.20.50: lo último es el "b" al que sigue: ahí irá ese bloque, y las
-             * salidas de los jcc, con lo que casi no corre */
-            sig_b = e.p - 1;
-            e.p = (uint32_t *)(g_jit.rw + data_off + ibytes);
-            e.end = (uint32_t *)(g_jit.rw + g_jit.cold_end);
-        }
         /* las salidas de los jcc de en medio: devuelve al presupuesto las que
          * no se hicieron, cuenta las hechas y busca el siguiente */
         for (unsigned k = 0; k < nside; k++) {
@@ -4332,11 +4256,9 @@ static bool jit_compile1(Cpu *c, Block *b)
         }
         emit_ic(&e);
         /* v0.20.40: hasta aquí lo que corre; lo demás, a la otra parte del trozo */
-        uint32_t *hot_stop = sig_b ? sig_b + 1 : e.p;
-        if (!sig_b) {
-            e.p = (uint32_t *)(g_jit.rw + data_off + ibytes);
-            e.end = (uint32_t *)(g_jit.rw + g_jit.cold_end);
-        }
+        uint32_t *hot_stop = e.p;
+        e.p = (uint32_t *)(g_jit.rw + data_off + ibytes);
+        e.end = (uint32_t *)(g_jit.rw + g_jit.cold_end);
         /* v0.18.86: sin presupuesto o con una interrupción al salir: el
          * bloque está hecho, al despachador con su EIP */
         uint32_t *xf_done[BLK_MAX + 4];
@@ -4382,7 +4304,7 @@ static bool jit_compile1(Cpu *c, Block *b)
         if (e.full) {
             /* no cupo en lo que queda del trozo: en otro. En uno entero ya no
              * cabe nunca (o no alcanzó una de las tablas): sin traducir */
-            if (nuevo || g_jit.pegado) {
+            if (nuevo) {
                 break;
             }
             jit_trozo();
@@ -4403,14 +4325,6 @@ static bool jit_compile1(Cpu *c, Block *b)
 #endif
         jit_publish(off, len);
         g_jit.hot = (off + len + 15) & ~(size_t)15;
-        if (sig_b) {
-            g_jit.sig = sig;
-            g_jit.sig_call = es_call;
-            g_jit.sig_at = off + len - 4;
-            g_jit.sig_w = *sig_b;
-            g_jit.hot = g_jit.sig_at;
-            len -= 4;
-        }
         g_jit.cold = (data_off + clen + 15) & ~(size_t)15;
         g_jit.nhot += len;
         g_jit.ncold += clen;
