@@ -928,6 +928,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
                              (d->regs[NV_PAPU_FECTL] & ~(uint32_t)(NV_PAPU_FECTL_FEMETHMODE | NV_PAPU_FECTL_FETRAPREASON)) |
                                  NV_PAPU_FECTL_FEMETHMODE_TRAPPED | NV_PAPU_FECTL_FETRAPREASON_REQUESTED,
                              __ATOMIC_SEQ_CST);
+            __atomic_fetch_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_FETINTSTS, __ATOMIC_SEQ_CST); /* v0.20.54: aquí y una vez (update_irq) */
             DPRINTF("idle voice %d\n", argument);
             apu_st(&d->set_irq, true);
         } else {
@@ -976,12 +977,18 @@ bool mcpx_apu_vp_busy(MCPXAPUState *d, uint32_t method, uint32_t argument)
     return v < MCPX_HW_MAX_VOICES && apu_ld(&d->vp.voice_spinlocks[v].v);
 }
 
+static uint16_t g_idle_antes = 0xFFFF; /* la voz de un aviso quitado: la primera del cuadro siguiente (con fe_spin) */
+
 /* XboxNX: el juego escribe FECTL sin g_mx. seen: el que leyó antes de
  * cambiarlo; si entre tanto el VP puso una trampa, no se pierde. Al
  * detenerlo, espera a que nadie esté recorriendo las listas de voces (el
- * juego las va a cambiar); el siguiente cuadro ya lo ve detenido. */
-void mcpx_apu_vp_fectl_write(MCPXAPUState *d, uint32_t val, uint32_t seen)
+ * juego las va a cambiar); el siguiente cuadro ya lo ve detenido.
+ * v0.20.54: si suelta el FE de una trampa cuyo aviso todavía no atendió (la
+ * trampa cayó mientras lo tenía detenido), el aviso se quita: la voz sigue en
+ * su lista y se avisa en otro cuadro, o ya la soltó. true: se quitó. */
+bool mcpx_apu_vp_fectl_write(MCPXAPUState *d, uint32_t val, uint32_t seen)
 {
+    bool quitado = false;
     const uint32_t bits = NV_PAPU_FECTL_FEMETHMODE | NV_PAPU_FECTL_FETRAPREASON;
     apu_spin_lock(&d->vp.fe_spin);
     uint32_t cur = d->regs[NV_PAPU_FECTL];
@@ -990,11 +997,31 @@ void mcpx_apu_vp_fectl_write(MCPXAPUState *d, uint32_t val, uint32_t seen)
         val = (val & ~bits) | (cur & bits);
     }
     __atomic_store_n(&d->regs[NV_PAPU_FECTL], val, __ATOMIC_SEQ_CST);
+    if ((val & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_TRAPPED) {
+        /* con fe_spin: el de una trampa nueva se pone con él, después */
+        quitado = __atomic_fetch_and(&d->regs[NV_PAPU_ISTS], ~(uint32_t)NV_PAPU_ISTS_FETINTSTS, __ATOMIC_SEQ_CST) &
+                  NV_PAPU_ISTS_FETINTSTS;
+        if (quitado) {
+            g_idle_antes = (uint16_t)d->regs[NV_PAPU_FEDECPARAM];
+        }
+    }
     apu_spin_unlock(&d->vp.fe_spin);
     if ((val & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING) {
         apu_spin_lock(&d->vp.walk_spin);
         apu_spin_unlock(&d->vp.walk_spin);
     }
+    return quitado;
+}
+
+/* La trampa sigue puesta, confirmada y sin soltar: avisar otra vez. */
+void mcpx_apu_vp_trampa_otra(MCPXAPUState *d)
+{
+    apu_spin_lock(&d->vp.fe_spin);
+    if ((d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) == NV_PAPU_FECTL_FEMETHMODE_TRAPPED) {
+        __atomic_fetch_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_FETINTSTS, __ATOMIC_SEQ_CST);
+        apu_st(&d->set_irq, true);
+    }
+    apu_spin_unlock(&d->vp.fe_spin);
 }
 
 uint64_t mcpx_apu_vp_read(void *opaque, uint32_t addr, unsigned int size)
@@ -2585,6 +2612,13 @@ static void idle_report(MCPXAPUState *d, const uint16_t *idle, unsigned n)
      * on (a voice not reported now is in a later frame: it stays listed) */
     /* XboxNX: tampoco si el juego acaba de detener el FE (queda para otro cuadro) */
     if ((d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING) {
+        for (unsigned i = 0; i < n && g_idle_antes != 0xFFFF; i++) {
+            if (idle[i] == g_idle_antes) {
+                k = i;
+                break;
+            }
+        }
+        g_idle_antes = 0xFFFF;
         fe_method(d, SE2FE_IDLE_VOICE, idle[k]);
         off_notify_now(d, idle[k]);     /* its VOICE_OFF's, with the trap (voice_off) */
         s_age[idle[k]] = 0;

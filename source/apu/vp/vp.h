@@ -144,7 +144,8 @@ typedef struct {
 uint64_t mcpx_apu_vp_read(void *opaque, uint32_t addr, unsigned int size);
 void mcpx_apu_vp_write(void *opaque, uint32_t addr, uint64_t val, unsigned int size);
 bool mcpx_apu_vp_busy(MCPXAPUState *d, uint32_t method, uint32_t argument);
-void mcpx_apu_vp_fectl_write(MCPXAPUState *d, uint32_t val, uint32_t seen);
+bool mcpx_apu_vp_fectl_write(MCPXAPUState *d, uint32_t val, uint32_t seen); /* true: quitó un aviso (update_irq) */
+void mcpx_apu_vp_trampa_otra(MCPXAPUState *d);
 
 void mcpx_apu_vp_init(MCPXAPUState *d);
 void mcpx_apu_vp_finalize(MCPXAPUState *d);

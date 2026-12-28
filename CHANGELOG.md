@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.54
+
+- **Max Payne se detenía en la intro.** Cuando un sonido termina, el chip de sonido le avisa al juego para que lo suelte. XboxNX volvía a poner ese aviso solo, justo después de que el juego lo confirmaba, o cuando el juego detenía el chip un momento. Casi siempre no pasaba nada; pero a veces el juego lo atendía otra vez, buscaba un sonido que ya había soltado y se paraba. Ahora cada aviso llega una sola vez, y el que ya no vale se quita. **Le podía pasar a cualquier juego**, en cualquier momento con sonido.
+- El sonido interrumpe al juego la mitad de las veces: cada sonido que terminaba costaba dos interrupciones.
+
 ## 0.20.53
 
 - **Tus partidas son las mismas con Insignia encendido o apagado.** Hasta ahora, al encender Insignia los juegos usaban otro disco y parecía que el avance se había borrado (seguía ahí: volvía al apagarlo). Ahora hay un solo lugar. La primera vez que abras cada juego, XboxNX junta lo que tenía en los dos. Si el mismo avance está en los dos y es distinto, te pregunta con cuál seguir; el otro queda guardado y se puede cambiar en el menú, General → Avance guardado. No se borra nada.

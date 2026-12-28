@@ -45,7 +45,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.53"
+#define APP_VER   "0.20.54"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 

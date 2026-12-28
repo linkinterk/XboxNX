@@ -44,18 +44,26 @@ static void unlink_voice(uint32_t v)
     }
     W(NV_PAPU_FECTL, R(NV_PAPU_FECTL) & 0xFFFFFF1F);
 }
+/* Como el DirectSound de Max Payne (37F5F8): lee ISTS, lo confirma y, si trae el
+ * aviso de la trampa y el motivo de FECTL es el suyo, atiende la voz de
+ * FEDECPARAM sin preguntar más: una que ya soltó no está en su tabla (NULL). */
+static uint64_t isrs, vacias, propias;
 static void isr(void)
 {
     if (!apu_irq()) return;
     uint32_t st = R(NV_PAPU_ISTS);
-    if ((R(NV_PAPU_FECTL) & 0xE0) == 0xE0) {
-        uint32_t m = R(NV_PAPU_FEDECMETH), v = R(NV_PAPU_FEDECPARAM);
-        if (m != 0x8000 || v >= NV) { printf("trampa rara: %x %x\n", m, v); exit(1); }
+    isrs++;
+    W(NV_PAPU_ISTS, st);
+    if (!(st & NV_PAPU_ISTS_FETINTSTS)) { vacias++; return; }
+    uint32_t f = R(NV_PAPU_FECTL), m = R(NV_PAPU_FEDECMETH), v = R(NV_PAPU_FEDECPARAM);
+    if ((f & 0xF00) == 0xF00 && (m & 0xFFFF) == 0x8000) {
+        if (v >= NV) { printf("trampa rara: %x %x\n", m, v); exit(1); }
         traps++;
         if (on[v] == 2) { unlink_voice(v); on[v] = 0; noff--; }
-        else { printf("trampa de una voz que suena o libre: %u (%d)\n", v, on[v]); exit(1); }
+        else { printf("trampa de una voz que suena o libre: %u (%d), trampas %llu, FECTL %x ISTS %x\n", v, on[v], (unsigned long long)traps, f, st); exit(1); }
     }
-    W(NV_PAPU_ISTS, st);
+    W(NV_PAPU_FECTL, (R(NV_PAPU_FECTL) & ~0x60u) | 0x80);
+    W(NV_PAPU_FECTL, R(NV_PAPU_FECTL) & 0xFFFFFF1F);
 }
 int main(int argc, char **argv)
 {
@@ -112,6 +120,11 @@ int main(int argc, char **argv)
             printf("\n");
             return 1;
         }
+        if (ops % 512 == 0) { /* suelta por su cuenta una voz apagada: su aviso, si ya venía, no vale */
+            for (uint32_t i = 0; i < NV; i++) {
+                if (on[i] == 2) { unlink_voice(i); on[i] = 0; noff--; propias++; break; }
+            }
+        }
         if (ops % 16 == 0) { /* SetEffectData */
             uint32_t a = rand() % 0xB00;
             for (int i = 0; i < 128; i++) { sh[a + i] = rand() & 0xFFFFFF; W(0x30000 + (a + i) * 4, sh[a + i]); gpw++; }
@@ -128,6 +141,7 @@ int main(int argc, char **argv)
     printf("todo bien: %llu vueltas, %llu trampas, %llu palabras al GP, %llu cuadros (saltados %llu), en cola %llu · juego %.0f ns por acceso, peor %.0f us\n",
            (unsigned long long)ops, (unsigned long long)traps, (unsigned long long)gpw, (unsigned long long)s->frames,
            (unsigned long long)s->skipped, (unsigned long long)s->queued, (double)total / calls, worst / 1e3);
+    printf("interrupciones %llu, sin trampa %llu, soltadas sin aviso %llu\n", (unsigned long long)isrs, (unsigned long long)vacias, (unsigned long long)propias);
     (void)fixes;
     return traps > 20 ? 0 : 1;
 }

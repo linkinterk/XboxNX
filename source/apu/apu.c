@@ -232,12 +232,15 @@ void apu_thread_start(pthread_t *t, const char *name, void *(*fn)(void *), void 
 
 /* ---- registros ---- */
 
+/* v0.20.54: el aviso de la trampa (FETINTSTS) se pone una vez, donde el FE se
+ * detiene (fe_method). Antes salía otra vez de FECTL cada que se miraba la
+ * línea: con el juego recién confirmándolo (ISTS se confirma antes de soltar
+ * el FE) o con el FE detenido por el juego. La segunda atención leía la misma
+ * voz, ya soltada: Max Payne se paró en la intro leyendo de una voz NULL
+ * (37EFE6), y cada trampa costaba dos interrupciones. */
 static void update_irq(MCPXAPUState *d)
 {
     pthread_mutex_lock(&d->irq_lock); /* v0.22.15: el aviso del juego (ISTS) ya no espera a g_mx */
-    if (d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE_TRAPPED) {
-        __atomic_fetch_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_FETINTSTS, __ATOMIC_SEQ_CST);
-    }
     if ((d->regs[NV_PAPU_IEN] & NV_PAPU_ISTS_GINTSTS) &&
         ((d->regs[NV_PAPU_ISTS] & ~NV_PAPU_ISTS_GINTSTS) & d->regs[NV_PAPU_IEN])) {
         __atomic_fetch_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_GINTSTS, __ATOMIC_SEQ_CST);
@@ -262,6 +265,8 @@ static uint64_t regs_read(void *opaque, uint32_t addr, unsigned int size)
     return addr < 0x20000 ? d->regs[addr] : 0;
 }
 
+static uint32_t g_fectl_seen; /* el FECTL que el juego leyó por última vez */
+
 static void regs_write(void *opaque, uint32_t addr, uint64_t val, unsigned int size)
 {
     MCPXAPUState *d = opaque;
@@ -271,6 +276,11 @@ static void regs_write(void *opaque, uint32_t addr, uint64_t val, unsigned int s
         __atomic_fetch_and(&d->regs[NV_PAPU_ISTS], ~(uint32_t)val, __ATOMIC_SEQ_CST);
         d->ists_writes++;
         update_irq(d);
+        break;
+    case NV_PAPU_FECTL:
+        if (mcpx_apu_vp_fectl_write(d, (uint32_t)val, g_fectl_seen)) {
+            update_irq(d); /* un aviso que ya no vale */
+        }
         break;
     case NV_PAPU_FEMEMDATA: /* la escritura "mágica": la notificación se escribe ya */
         apu_ram_st32(d->regs[NV_PAPU_FEMEMADDR], (uint32_t)val);
@@ -333,7 +343,6 @@ static volatile bool g_quit; /* al salir de la app: el hilo de los cuadros termi
 /* v0.22.17: DirectSound cambia un bit de este registro miles de veces por
  * segundo y aquí no hace nada (solo se guarda): sin candado */
 #define REG_PLAIN 0x1510u
-static uint32_t g_fectl_seen; /* el FECTL que el juego leyó por última vez */
 
 uint32_t apu_read(Kernel *k, uint32_t off, int size)
 {
@@ -385,11 +394,7 @@ void apu_write(Kernel *k, uint32_t off, int size, uint32_t v)
             if (off == NV_PAPU_FEMEMDATA) {
                 q_drain(true); /* DirectSound espera con esto a que sus órdenes estén hechas */
             }
-            if (off == NV_PAPU_FECTL) {
-                mcpx_apu_vp_fectl_write(d0, v, g_fectl_seen);
-            } else {
-                regs_write(d0, off, v, 4);
-            }
+            regs_write(d0, off, v, 4);
             g_stats.writes++;
             return;
         }
@@ -513,6 +518,8 @@ static void se_frame_(MCPXAPUState *d)
 #define GP_FRAME_NS 666667ull /* 32 muestras a 48 kHz */
 #define OFF_WAIT_FRAMES 64
 
+#define TRAMPA_CUADROS 300 /* v0.20.54: 0.2 s */
+static unsigned g_trampa_cuadros; /* la trampa, confirmada y sin soltar */
 static unsigned g_off_frames; /* cuadros parados con VOICE_OFF esperando */
 
 /* Los cuadros pendientes hasta now (con g_mx tomado). */
@@ -533,6 +540,15 @@ static void run_frames(MCPXAPUState *d, uint64_t now)
         if (GET_MASK(d->regs[NV_PAPU_SECTL], NV_PAPU_SECTL_XCNTMODE) == NV_PAPU_SECTL_XCNTMODE_OFF ||
             (fectl & NV_PAPU_FECTL_FEMETHMODE_TRAPPED) || (fectl & NV_PAPU_FECTL_FEMETHMODE_HALTED)) {
             d->set_irq = true;
+        }
+        /* una trampa confirmada que nadie soltó (el FE sigue en ella): se avisa
+         * otra vez, o el sonido se quedaría detenido para siempre */
+        if ((fectl & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_TRAPPED ||
+            (d->regs[NV_PAPU_ISTS] & NV_PAPU_ISTS_FETINTSTS)) {
+            g_trampa_cuadros = 0;
+        } else if (++g_trampa_cuadros >= TRAMPA_CUADROS) {
+            g_trampa_cuadros = 0;
+            mcpx_apu_vp_trampa_otra(d);
         }
         if (d->set_irq) {
             d->set_irq = false;
