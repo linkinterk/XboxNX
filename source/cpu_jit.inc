@@ -2825,18 +2825,22 @@ static bool is_flret(uint32_t eip)
 
 /* Los grupos de need que el código desde eip lee antes de pisarlos. Tras un
  * ret (salvo los de g_flret), saltos indirectos y llamadas al kernel no se
- * leen; un call sigue en la función. Si no se sabe, todos. */
+ * leen; un call sigue en la función. Si no se sabe, todos.
+ * v0.20.50: todos los que se leen, no solo los de la primera que lee alguno: tras
+ * "inc", un js que venía después hacía dar el CF de antes por muerto, aunque más
+ * adelante alguien lo leyera. */
 static unsigned fl_peek(Cpu *c, uint32_t eip, unsigned need, unsigned depth, FlSeen *sn)
 {
+    unsigned got = 0;
     while (need) {
         for (unsigned k = 0; k < sn->n; k++) {
             if (sn->eip[k] == eip && (sn->need[k] & need) == need) {
-                return 0; /* ya se miró desde aquí con lo mismo (o más) */
+                return got; /* ya se miró desde aquí con lo mismo (o más) */
             }
         }
         if (!sn->budget || sn->n >= 48) {
             sn->unsure = true;
-            return need;
+            return got | need;
         }
         sn->budget--;
         sn->eip[sn->n] = eip;
@@ -2844,20 +2848,18 @@ static unsigned fl_peek(Cpu *c, uint32_t eip, unsigned need, unsigned depth, FlS
         Insn in;
         if (!fl_decode(c, eip, &in)) {
             sn->unsure = true;
-            return need;
+            return got | need;
         }
         unsigned rd, wr;
         fl_info(&in, &rd, &wr);
-        if (rd & need) {
-            return rd & need;
-        }
-        need &= ~wr;
+        got |= rd & need;
+        need &= ~(rd | wr);
         InsnFn f = in.fn;
         if (f == x_ret && need && is_flret(in.start)) {
-            return need;
+            return got | need;
         }
         if (!need || f == x_ret || f == x_call_e || f == x_jmp_e || f == x_kcall) {
-            return 0;
+            return got;
         }
         if (f == x_jmp || f == x_call) {
             eip = in.imm;
@@ -2866,16 +2868,15 @@ static unsigned fl_peek(Cpu *c, uint32_t eip, unsigned need, unsigned depth, FlS
         if (f == x_jcc) {
             if (!depth) {
                 sn->unsure = true;
-                return need;
+                return got | need;
             }
             unsigned l = fl_peek(c, in.imm, need, depth - 1, sn);
-            if (l) {
-                return l;
-            }
+            got |= l;
+            need &= ~l;
         }
         eip = in.next;
     }
-    return 0;
+    return got;
 }
 
 static int g_jit_no_peek = -1;

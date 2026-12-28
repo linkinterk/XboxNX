@@ -672,7 +672,7 @@ static void link_open(void)
  * Antes la partida se quedaba sin red hasta volver a abrir el juego. */
 static bool sock_muerto(int e)
 {
-    return e == EPIPE || e == ENOTCONN || e == ENETDOWN || e == ENETRESET || e == ESHUTDOWN || e == EBADF || e == ENOTSOCK;
+    return e == EPIPE || e == ENOTCONN || e == ENETDOWN || e == ENETRESET || e == EBADF || e == ENOTSOCK;
 }
 
 static void link_send(const uint8_t *f, int len)
