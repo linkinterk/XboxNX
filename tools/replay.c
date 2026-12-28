@@ -31,6 +31,15 @@ typedef struct { uint32_t m, v, base; } CapRec;
 static uint32_t clear_value, clear_h, clear_v, color_off, color_base, surf_pitch;
 
 static uint32_t surf_format;
+/* como hw.c: el rectángulo va en puntos de la pantalla; con antialiasing, al doble */
+static int cx1(void) { return (int)(clear_h & 0xFFFF) * (surf_format >> 12 & 15 ? 2 : 1); }
+static int cx2(void)
+{
+    int x = (int)((clear_h >> 16) + 1) * (surf_format >> 12 & 15 ? 2 : 1), w = (int)(surf_pitch & 0xFFFF) / 4;
+    return w && x > w ? w : x;
+}
+static int cy1(void) { return (int)(clear_v & 0xFFFF) * ((surf_format >> 12 & 15) == 2 ? 2 : 1); }
+static int cy2(void) { return (int)((clear_v >> 16) + 1) * ((surf_format >> 12 & 15) == 2 ? 2 : 1); }
 static void color_clear(uint32_t flags)
 {
     if (!(flags & 0xF0)) {
@@ -45,7 +54,7 @@ static void color_clear(uint32_t flags)
     uint32_t mask = (flags & 0x10 ? 0x00FF0000u : 0) | (flags & 0x20 ? 0x0000FF00u : 0) |
                     (flags & 0x40 ? 0x000000FFu : 0) | (flags & 0x80 ? 0xFF000000u : 0);
     uint32_t pitch = surf_pitch & 0xFFFF;
-    uint32_t x1 = clear_h & 0xFFFF, x2 = (clear_h >> 16) + 1, y1 = clear_v & 0xFFFF, y2 = (clear_v >> 16) + 1;
+    uint32_t x1 = (uint32_t)cx1(), x2 = (uint32_t)cx2(), y1 = (uint32_t)cy1(), y2 = (uint32_t)cy2();
     for (uint32_t y = y1; y < y2; y++) {
         for (uint32_t x = x1; x < x2 && x * 4 < pitch; x++) {
             uint32_t a = color_base + color_off + y * pitch + x * 4;
@@ -288,8 +297,7 @@ int main(int argc, char **argv)
                 case 0x020C: surf_pitch = v; break;
                 case 0x1D94:
                     if ((v & 0xF0) && (surf_format & 15) != 3) {
-                        gpu_clear_color(color_off, surf_pitch & 0xFFFF, (int)((clear_v >> 16) + 1), (int)(clear_h & 0xFFFF),
-                                        (int)(clear_v & 0xFFFF), (int)((clear_h >> 16) + 1), (int)((clear_v >> 16) + 1), clear_value,
+                        gpu_clear_color(color_off, surf_pitch & 0xFFFF, cy2(), cx1(), cy1(), cx2(), cy2(), clear_value,
                                         (v & 0x10 ? 4u : 0) | (v & 0x20 ? 2u : 0) | (v & 0x40 ? 1u : 0) | (v & 0x80 ? 8u : 0));
                     }
                     break;
@@ -338,9 +346,7 @@ int main(int argc, char **argv)
         case 0x1D94:
             if (gpu_enabled() && (v & 0xF0) && (surf_format & 15) != 3) {
                 unsigned m4 = (v & 0x10 ? 4u : 0) | (v & 0x20 ? 2u : 0) | (v & 0x40 ? 1u : 0) | (v & 0x80 ? 8u : 0);
-                gpu_clear_color(color_base + color_off, surf_pitch & 0xFFFF, (int)((clear_v >> 16) + 1),
-                                (int)(clear_h & 0xFFFF), (int)(clear_v & 0xFFFF), (int)((clear_h >> 16) + 1),
-                                (int)((clear_v >> 16) + 1), clear_value, m4);
+                gpu_clear_color(color_base + color_off, surf_pitch & 0xFFFF, cy2(), cx1(), cy1(), cx2(), cy2(), clear_value, m4);
             } else {
                 color_clear(v);
             }

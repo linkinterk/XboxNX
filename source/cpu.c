@@ -3376,6 +3376,65 @@ CpuStop cpu_run(Cpu *c, uint64_t max)
     return CPU_LIMIT;
 }
 
+#if defined(__aarch64__)
+static void inv_limpia(void) { uint64_t v; __asm__ volatile("mrs %0, fpsr\nbic %0, %0, #1\nmsr fpsr, %0" : "=r"(v) : : "memory"); }
+static bool inv_hubo(void) { uint64_t v; __asm__ volatile("mrs %0, fpsr" : "=r"(v) : : "memory"); return v & 1; }
+#else
+#include <fenv.h>
+static void inv_limpia(void) { feclearexcept(FE_INVALID); }
+static bool inv_hubo(void) { return fetestexcept(FE_INVALID) != 0; }
+#endif
+
+CpuStop cpu_run_mira(Cpu *c, uint64_t max, CpuInv *v)
+{
+    c->fetch_host = NULL;
+    for (uint64_t i = 0; i < max; i++) {
+        uint32_t eip = c->eip, r[8];
+        const uint8_t *h = (eip & 4095) < 4088 ? vm_host(c->vm, eip) : NULL;
+        bool fp = h && ((h[0] & 0xF8) == 0xD8 || (h[0] == 0x0F && h[1] >= 0x50 && h[1] < 0x60) || (h[0] == 0xF3 && h[1] == 0x0F));
+        double a = 0, b = 0;
+        uint16_t cw = c->fpu_cw;
+        if (fp) {
+            a = c->fp.st[c->fp.top], b = c->fp.st[(c->fp.top + 1) & 7];
+            memcpy(r, c->r, sizeof(r));
+            inv_limpia();
+        }
+        v->instr++;
+        CpuStop st = step(c);
+        if (fp && inv_hubo()) {
+            unsigned j = 0;
+            v->total++;
+            while (j < v->n && v->q[j].eip != eip) {
+                j++;
+            }
+            if (j == v->n && j < CPU_INV_MAX) {
+                v->n++;
+                memset(&v->q[j], 0, sizeof(v->q[j]));
+                v->q[j].eip = eip, v->q[j].st0 = a, v->q[j].st1 = b, v->q[j].cw = cw;
+                memcpy(v->q[j].b, h, 8);
+                memcpy(v->q[j].r, r, sizeof(r));
+                /* [esp + n] y [reg + n] de 8 bits, que son casi todas; las demás, 0 */
+                uint8_t m = h[1];
+                if (h[0] >= 0xD8 && h[0] <= 0xDF && m < 0xC0) {
+                    uint32_t ea = (m & 7) == 4 ? (h[2] == 0x24 ? r[R_ESP] + (m >> 6 == 1 ? (uint32_t)(int8_t)h[3] : 0) : 0)
+                                  : (m & 0xC7) == 5 ? (uint32_t)h[2] | (uint32_t)h[3] << 8 | (uint32_t)h[4] << 16 | (uint32_t)h[5] << 24
+                                                    : r[m & 7] + (m >> 6 == 1 ? (uint32_t)(int8_t)h[2] : 0);
+                    v->q[j].mem = ea && vm_host(c->vm, ea) ? vm_rd32(c->vm, ea) : 0;
+                }
+            }
+            if (j < CPU_INV_MAX) {
+                v->q[j].veces++;
+            }
+        }
+        if (st != CPU_RUNNING) {
+            flags_sync(c);
+            return c->stop;
+        }
+    }
+    flags_sync(c);
+    return CPU_LIMIT;
+}
+
 /* Al salir de la app: soltar la memoria del JIT. Sin esto, al volver al
  * hbmenu el cargador encontraba memoria de código todavía mapeada. */
 void cpu_jit_exit(void)

@@ -70,6 +70,7 @@ enum {
 int xbe_parse(const uint8_t *hdr, uint32_t hdr_len, XbeInfo *out);
 const char *xbe_error(int rc);
 const XbeLib *xbe_find_lib(const XbeInfo *x, const char *name);
+bool xbe_usa_live(const XbeInfo *x); /* v0.20.52: trae la biblioteca de Xbox Live (XONLINE, XONLINES...) */
 /* Región en texto ("NA JP EU"). */
 void xbe_region_str(uint32_t region, char *out, unsigned cap);
 /* Offset en el archivo XBE de una VA dentro de alguna sección (o de las

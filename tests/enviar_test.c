@@ -32,6 +32,14 @@ static const char *texto(void)
     env_texto(t, sizeof(t));
     return t;
 }
+static void tapa_secreto(uint8_t *p, size_t n)
+{
+    for (size_t i = 0; i + 7 <= n; i++) {
+        if (!memcmp(p + i, "SECRETO", 7)) {
+            memset(p + i, '.', 7);
+        }
+    }
+}
 static void espera(void)
 {
     while (env_estado() == ENV_ENVIANDO) usleep(5000);
@@ -129,6 +137,34 @@ int main(int argc, char **argv)
     CHECK(env_captura(D "cap"));
     espera();
     CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == n0 + 3 && strstr(o, "se detuvo"));
+    { /* v0.20.52: lo que es de la consola se borra, también entre dos pedazos (256 KB) */
+        static char g[700000], v[700001];
+        memset(g, 'x', sizeof(g));
+        memcpy(g + 5, "SECRETO", 7), memcpy(g + 262144 - 3, "SECRETO", 7), memcpy(g + 262144 - 16 - 4, "SECRETO", 7);
+        memcpy(g + 262144 + 16 + 262144 - 16 - 2, "SECRETO", 7), memcpy(g + sizeof(g) - 7, "SECRETO", 7);
+        FILE *f = fopen(D "cap/cuadro_ram.bin", "wb");
+        fwrite(g, 1, sizeof(g), f);
+        fclose(f);
+        env_tapa(tapa_secreto);
+        CHECK(env_captura(D "cap"));
+        espera();
+        n0++;
+        CHECK(system("zcat build-test/github/arbol/captura_ram.bin.gz > build-test/ram_tapada") == 0);
+        f = fopen("build-test/ram_tapada", "rb");
+        CHECK(f && fread(v, 1, sizeof(v), f) == sizeof(g));
+        fclose(f);
+        unsigned eq = 0;
+        for (size_t i = 0; i < sizeof(g); i++) {
+            eq += v[i] == (g[i] == 'x' ? 'x' : '.');
+        }
+        CHECK(eq == sizeof(g));
+        env_tapa(NULL);
+        pon("cap/cuadro_ram.bin", "LA-RAM");
+        pon("diagnostico.txt", "se detuvo \n");
+        CHECK(env_captura(D "cap"));
+        espera();
+        n0++;
+    }
     CHECK(system("test \"$(zcat build-test/github/arbol/captura_ram.bin.gz)$(zcat build-test/github/arbol/captura_cuadro.bin.gz)$(zcat build-test/github/arbol/captura_estado.bin.gz)\" = LA-RAMEL-CUADROEL-ESTADO") == 0);
     n0++;
 

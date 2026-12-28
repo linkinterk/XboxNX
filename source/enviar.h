@@ -8,12 +8,14 @@
  *
  * Van solo los registros de texto de la lista de enviar.c y, si el dueño captura
  * un cuadro, esa captura (lleva la RAM del juego: el que llama no la manda con
- * Insignia encendido, porque ahí estarían los datos de su cuenta). Nunca la
+ * Insignia encendido si el juego usa Xbox Live, porque ahí estarían los datos de su
+ * cuenta; y de las demás se borra lo que diga env_tapa). Nunca la
  * EEPROM, las claves, los volcados enteros, las partidas ni la ISO. En el
  * repositorio queda solo lo último. */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define ENV_REPO "XboxNX-registros"
 
@@ -26,6 +28,9 @@ void env_init(const char *dir, const char *version);
 bool env_hay(void);                 /* hay un token bien escrito */
 bool env_enviar(const char *por);   /* junta y manda lo que cambió; por: qué pasó */
 bool env_captura(const char *dir);  /* la captura de esa carpeta: cuadro.bin, cuadro_ram.bin y cuadro_estado.bin */
+/* v0.20.52: antes de mandar un pedazo de la RAM (sin límites de alineación), borrar
+ * en él lo que sea de la consola: cada cosa, de 16 bytes o menos */
+void env_tapa(void (*fn)(uint8_t *p, size_t n));
 void env_exit(void);                /* corta lo que haya; lo que faltó sale la próxima vez */
 EnvEstado env_estado(void);
 void env_texto(char *o, size_t n);  /* para la pantalla; "" si no hay nada que decir */

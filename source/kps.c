@@ -580,6 +580,14 @@ static void dpc_start(Kernel *k, Cpu *c)
     c->r[R_ESP] = esp;
     c->eip = rd(k, dpc + DPC_ROUTINE);
     c->flags = 0x202;
+    /* v0.20.52: sin nada en el x87. Seguía con lo del hilo interrumpido: a media
+     * cuenta, con la pila casi llena, lo que calculaba el DPC (DirectSound, sus
+     * volúmenes) salía inválido. En la consola guarda y vacía KeSaveFloatingPointState */
+    memset(&c->fp, 0, sizeof(c->fp));
+    c->fp.empty = 0xFF;
+    c->fpu_cw = 0x027F;
+    c->fpu_sw = 0;
+    c->mxcsr = 0x1F80;
     wr8(k, K_KPCR_VA + PCR_IRQL, 2); /* DISPATCH_LEVEL */
     k->in_dpc = true;
     k->dpcs_run++;
@@ -881,6 +889,49 @@ static uint64_t recuperar(Kernel *k, uint64_t max)
     uint64_t n = (uint64_t)atras < max ? (uint64_t)atras : max;
     k->now_ns += n;
     return n;
+}
+
+/* v0.20.52: el juego y la gráfica, a la vez de verdad. Cada instrucción cuenta 1 ns
+ * y tarda de dos a cuatro: con el juego atrasado, un cuadro de 18 ms de verdad son
+ * 5 de los suyos. La gráfica termina un cuadro y espera al vblank para empezar el
+ * siguiente; en el reloj de verdad ese vblank ya pasó, pero el del juego no llega
+ * hasta que el juego termina su cuadro y se pone a esperar. Entonces recién empieza
+ * la gráfica, y el juego, que en Max Payne le pide algo de ese cuadro, la espera:
+ * 5 ms de cada 23 con el otro núcleo libre mientras tanto.
+ * Si la gráfica solo espera al vblank y el juego va atrasado, ese vblank es ahora.
+ * No cambia cuántos hay por cuadro: solo si lo que falta es lo que el juego igual iba
+ * a pasar esperando (sus vblanks por cuadro menos lo que calcula). */
+#define ADELANTO_HOLGURA_NS 2000000u
+bool kps_adelanta_flip(Kernel *k)
+{
+    uint64_t vb;
+    int64_t atras;
+    if (k->in_isr || k->in_dpc || k->sin_adelanto || !hw_flip_espera(&vb) || vb <= k->now_ns || !hw_pace_lag(k->now_ns, &atras)) {
+        return false;
+    }
+    uint64_t falta = vb - k->now_ns;
+    uint32_t n = (k->cuadro_vb + 8) >> 4;
+    n = n ? n : 1;
+    if (atras < (int64_t)falta + ATRASO_NS || hw_stats()->vblanks + 1 - k->flip_vb > n ||
+        k->cuadro_cpu + falta > n * HW_VBLANK_NS + ADELANTO_HOLGURA_NS) {
+        return false;
+    }
+    k->now_ns = vb;
+    k->adelantos++;
+    k->adelanto_ns += falta;
+    return true;
+}
+
+void kps_flip_hecho(Kernel *k, uint32_t vblank)
+{
+    uint64_t cpu = k->cpu_ns - k->flip_cpu;
+    uint32_t vb = vblank - k->flip_vb;
+    vb = vb < 8 ? vb : 8;
+    cpu = cpu < 8 * HW_VBLANK_NS ? cpu : 8 * HW_VBLANK_NS;
+    k->cuadro_cpu = (3 * k->cuadro_cpu + cpu) / 4;
+    k->cuadro_vb = (3 * k->cuadro_vb + 16 * vb + 2) / 4;
+    k->flip_cpu = k->cpu_ns;
+    k->flip_vb = vblank;
 }
 
 /* v0.20.48: el juego espera a que el DSP de los efectos lea una orden (ver

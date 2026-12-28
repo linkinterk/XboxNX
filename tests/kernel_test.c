@@ -1562,6 +1562,32 @@ static void eeprom_tests(void)
     vm_read(&vm, SCRATCH + 0x700, in, 12);
     CHECK(!memcmp(in, "123456789012", 12));
     CHECK(strstr(kernel_eeprom_info(), "tu consola") != NULL && strstr(kernel_eeprom_info(), "1234") == NULL);
+    { /* v0.20.52: en una captura no queda nada de la consola, esté donde esté */
+        memcpy(e, orig, 256);
+        CHECK(kernel_eeprom_decrypt(e) != NULL);
+        static uint8_t r[4096];
+        for (unsigned i = 0; i < sizeof(r); i++) {
+            r[i] = (uint8_t)(i * 7 + 3);
+        }
+        memcpy(r + 101, e + 0x1C, 16), memcpy(r + 700, "123456789012", 12), memcpy(r + 1000, e + 0x40, 6);
+        memcpy(r + 1500, e + 0x48, 16), memcpy(r + 2001, orig + 0x10, 16), memcpy(r + 4080, e + 0x1C, 16);
+        uint32_t hd = kernel_data_va(&k, "XboxHDKey"), sg = kernel_data_va(&k, "XboxSignatureKey");
+        CHECK(hd && sg && rd(hd) == 0xA3A2A1A0u);
+        vm_write(&vm, sg, "clave de la firm", 16);
+        memcpy(r + 3000, "clave de la firm", 16);
+        kernel_tapa_anota(&k);
+        kernel_tapa(r, sizeof(r));
+        static const unsigned d[][2] = {{101, 16}, {700, 12}, {1000, 6}, {1500, 16}, {2001, 16}, {3000, 16}, {4080, 16}};
+        for (unsigned i = 0; i < sizeof(r); i++) {
+            bool tapado = false;
+            for (unsigned j = 0; j < 7; j++) {
+                tapado |= i >= d[j][0] && i < d[j][0] + d[j][1];
+            }
+            CHECK(r[i] == (tapado ? 0 : (uint8_t)(i * 7 + 3)));
+        }
+        vm_write(&vm, sg, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16);
+        memcpy(e, orig, 256);
+    }
     f = fopen("build-test/eeprom_consola.bin", "rb");
     CHECK(f && fread(e, 1, 256, f) == 256 && !memcmp(e, orig, 256));
     fclose(f);
@@ -2072,6 +2098,173 @@ static void sondeo_tests(void)
         k.irq_obj[HW_IRQ_NV2A] = 0;
     }
     printf("3j esperar a la GPU preguntando: se salta\n");
+}
+
+/* v0.20.52: de dónde sale un número inválido (cpu_run_mira) */
+static void mira_tests(void)
+{
+    g_pc = 0;
+    uint32_t main_va = here();
+    b1(0xD9); b1(0xE8);                                    /* fld1 */
+    b1(0xD9); b1(0xFA);                                    /* fsqrt: bien */
+    b1(0xD9); b1(0xE0);                                    /* fchs */
+    uint32_t mala = here();
+    b1(0xD9); b1(0xFA);                                    /* fsqrt de -1 */
+    b1(0xD9); b1(0xFA);                                    /* de un inválido: no es de aquí */
+    b1(0xD8); b1(0xC0);                                    /* fadd st0, st0: tampoco */
+    b1(0xD9); b1(0x1D); d4(SCRATCH + 0x5C0);               /* fstp */
+    b1(0xF4);
+    static Cpu fc;
+    static CpuInv v;
+    boot(main_va);
+    cpu_init(&fc, &vm);
+    fc.eip = main_va;
+    fc.r[R_ESP] = SCRATCH + 0x380;
+    CHECK(cpu_run_mira(&fc, 100, &v) == CPU_HLT);
+    CHECK(v.n == 1 && v.total == 1 && v.q[0].eip == mala && v.q[0].veces == 1 && v.q[0].st0 == -1.0 && v.q[0].b[1] == 0xFA && v.instr == 8);
+    CHECK((rd(SCRATCH + 0x5C0) & 0x7FC00000u) == 0x7FC00000u);
+}
+
+/* v0.20.52: el juego y la gráfica a la vez (kps_adelanta_flip), como Max Payne: en
+ * cada cuadro calcula (más de un vblank de verdad, mucho menos del suyo), manda sus
+ * órdenes en dos partes, y al empezar el siguiente espera a que la gráfica termine
+ * lo que mandó. La gráfica (su hilo) recorre 1 MB por cuadro y al final espera al
+ * vblank para seguir con el otro. */
+static bool adelanto_una(void)
+{
+    const uint32_t NVA = 0xFD000000u, PBA = 0x800000u, KI = SCRATCH + 0x640, NC = SCRATCH + 0x56C, N = 40, TAM = 0x100000, ANILLO = 4 * TAM;
+    double ms[2], grafica = 0;
+    bool lento = false;
+    uint32_t vueltas = 50000;
+    for (int modo = -1; modo < 2; modo++) { /* primero cuánto tarda aquí; sin adelantar; y adelantando */
+        g_pc = 0;
+        uint32_t isr = here();
+        mov_mem_imm(NVA + 0x600100u, 1);                   /* PCRTC_INTR_0: atendido */
+        b1(0xA1); d4(NVA + 0x400710u);                     /* mov eax, [PGRAPH_SURFACE] */
+        b1(0x8B); b1(0xC8);                                /* mov ecx, eax */
+        b1(0xC1); b1(0xE8); b1(4);                         /* shr eax, 4 */
+        b1(0x33); b1(0xC1);                                /* xor eax, ecx */
+        b1(0xA9); d4(0x00700000u);                         /* test eax, ¿lectura == escritura? */
+        b1(0x75); b1(10);                                  /* jnz: nada que mostrar */
+        mov_mem_imm(NVA + 0x40071Cu, 2);                   /* el flip */
+        b1(0xB8); d4(1);
+        b1(0xC2); b1(0x08); b1(0x00);
+        uint32_t main_va = here();
+        push(0); push(0); push(23); push(0x33); push(0x77); push(isr); push(KI);
+        kcall("KeInitializeInterrupt");
+        push(KI);
+        kcall("KeConnectInterrupt");
+        mov_mem_imm(NVA + 0x140u, 1);
+        mov_mem_imm(NVA + 0x600140u, 1);
+        b1(0xBE); d4(PBA);                                 /* mov esi, el push buffer */
+        uint32_t cuadro = here();
+        for (int mitad = 0; mitad < 2; mitad++) {
+            b1(0xB9); d4(vueltas);                         /* mov ecx: lo que calcula */
+            uint32_t l = here();
+            b1(0x33); b1(0xD1);                            /* xor edx, ecx (no es una espera) */
+            b1(0x49);
+            b1(0x75); b1((uint8_t)(l - (here() + 1)));
+            b1(0x81); b1(0xC6); d4(TAM / 2);               /* add esi */
+            if (mitad) {
+                b1(0x81); b1(0xFE); d4(PBA + ANILLO);      /* cmp esi, el final: la vuelta */
+                b1(0x75); b1(5);
+                b1(0xBE); d4(PBA);
+            }
+            b1(0x89); b1(0x35); d4(NVA + 0x800040u);       /* mov [PUT], esi */
+        }
+        uint32_t w = here();
+        b1(0x8B); b1(0xC6);                                /* mov eax, esi */
+        b1(0x2B); b1(0x05); d4(NVA + 0x800044u);           /* sub eax, [GET] */
+        b1(0x25); d4(ANILLO - 1);                          /* and eax: cuánto falta */
+        b1(0x83); b1(0xF8); b1(12);                        /* cmp eax, 12 (el cambio de cuadro) */
+        b1(0x77); b1((uint8_t)(w - (here() + 1)));         /* ja w */
+        b1(0xFF); b1(0x05); d4(NC);                        /* inc dword [cuadros] */
+        b1(0x83); b1(0x3D); d4(NC); b1((uint8_t)N);        /* cmp dword [cuadros], N */
+        b1(0x0F); b1(0x82); d4(cuadro - (here() + 4));     /* jb cuadro */
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        wr(NC, 0);
+        k.ns_per_instr = 1;
+        k.sin_adelanto = modo < 1;
+        const uint32_t H = 0x6;
+        uint32_t v = 0x100;
+        hw_mmio(&k, NVA + 0x2210u, 4, true, &v);
+        v = H;
+        hw_mmio(&k, NVA + 0x700000u + 0x10000 + 8 * H, 4, true, &v);
+        v = 0x80000000u | (0x2000 >> 4);
+        hw_mmio(&k, NVA + 0x700000u + 0x10000 + 8 * H + 4, 4, true, &v);
+        v = 0x97;
+        hw_mmio(&k, NVA + 0x700000u + 0x2000, 4, true, &v);
+        for (uint32_t c = 0; c < 4; c++) { /* cada cuadro: relleno (NO_OPERATION 0) y el cambio */
+            uint32_t *p = (uint32_t *)(void *)(vm.ram + PBA + c * TAM), m = TAM / 4;
+            for (uint32_t i = 0; i < m; i += 2) {
+                p[i] = (1u << 18) | 0x0100, p[i + 1] = 0;
+            }
+            p[m - 6] = (1u << 18) | 0x012C, p[m - 5] = 0;
+            p[m - 4] = 0, p[m - 3] = (1u << 18) | 0x0130, p[m - 2] = 0; /* 0: un paquete vacío */
+            p[m - 1] = c < 3 ? 0 : PBA | 1; /* el último, a la vuelta */
+        }
+        static const uint32_t ini[] = {(1u << 18) | 0x0000, 0x6, (1u << 18) | 0x0128, 2, (1u << 18) | 0x0120, 0, (1u << 18) | 0x0124, 1};
+        memcpy(vm.ram + PBA - sizeof(ini), ini, sizeof(ini));
+        v = 1;
+        hw_mmio(&k, NVA + 0x400720u, 4, true, &v);
+        v = PBA;
+        hw_mmio(&k, NVA + 0x800040u, 4, true, &v);
+        v = PBA - (uint32_t)sizeof(ini);
+        hw_mmio(&k, NVA + 0x800044u, 4, true, &v);
+        v = PBA;
+        hw_mmio(&k, NVA + 0x800040u, 4, true, &v);
+        hw_set_pace(true);
+        k.now_ns += 16683350u;
+        hw_tick(&k); /* el freno cuenta desde aquí */
+        uint64_t v0 = hw_stats()->vblanks, g0 = k.now_ns, t0 = prof_now_ns(), b0, b1_, x;
+        hw_pfifo_stats(&x, &b0, &x, &x);
+        RunState st = RUN_ACTIVE;
+        while (st == RUN_ACTIVE && prof_now_ns() - t0 < 30000000000u) {
+            st = runner_slice(&g_run, 100000);
+        }
+        double t = (double)(prof_now_ns() - t0) / 1e6;
+        unsigned vb = (unsigned)(hw_stats()->vblanks - v0);
+        CHECK(st == RUN_SYSTEM_STOP && rd(NC) == N);
+        hw_pfifo_hold(true), hw_pfifo_hold(false);
+        hw_pfifo_stats(&x, &b1_, &x, &x);
+        double gr = (double)(b1_ - b0) / 1e6 / N;
+        hw_set_pace(false);
+        if (modo < 0) { /* de cálculo, por cuadro: el doble que la gráfica y más que un vblank */
+            double por = t / N - gr, q = gr * 2 > 22 ? gr * 2 : 22;
+            q = 50000 * q / (por > 1 ? por : 1);
+            vueltas = q < 50000 ? 50000 : q > 1200000 ? 1200000 : (uint32_t)q;
+            continue;
+        }
+        ms[modo] = t;
+        grafica = gr;
+        printf("%s: %.1f ms por cuadro (la gráfica, %.1f), %.2f vblanks y %.1f ms del juego; %u adelantos\n",
+               modo ? "  y adelantando el vblank" : "3l el juego y la gráfica, uno y después el otro", t / N, gr,
+               (double)vb / N, (double)(k.now_ns - g0) / 1e6 / N, k.adelantos);
+        CHECK(vb >= N - 3 && vb <= N + 4); /* un cuadro por vblank, igual que sin adelantarlos */
+        lento |= !modo && t / N > 20; /* (con qemu el JIT llega de sobra a los 60: no hay nada que adelantar) */
+        CHECK(modo || k.adelantos == 0);
+    }
+    k.sin_adelanto = false;
+    return !lento || (k.adelantos > N / 2 && ms[1] < ms[0] - grafica * N * 0.5); /* lo de la gráfica ya no se suma */
+}
+
+static void adelanto_tests(void)
+{
+    if (hw_pfifo_on()) {
+        return;
+    }
+    setenv("XBOXNX_PFIFO_HILO", "1", 1);
+    hw_pfifo_set(true);
+    CHECK(hw_pfifo_on());
+    bool bien = false;
+    for (int i = 0; i < 4 && !bien; i++) { /* mide tiempo de verdad: con la PC ocupada, otra vez */
+        bien = adelanto_una();
+    }
+    CHECK(bien);
+    hw_pfifo_exit();
+    unsetenv("XBOXNX_PFIFO_HILO");
 }
 
 /* v0.20.48: el juego deja una orden al DSP de los efectos y da vueltas hasta que
@@ -3289,6 +3482,8 @@ int main(int argc, char **argv)
     dpc_espera_tests();
     carga_tests();
     espera_pasada_tests();
+    mira_tests();
+    adelanto_tests();
     sondeo_tests();
     dsp_tests();
     copia_tests();

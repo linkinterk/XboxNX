@@ -173,6 +173,16 @@ const XbeLib *xbe_find_lib(const XbeInfo *x, const char *name)
     return NULL;
 }
 
+bool xbe_usa_live(const XbeInfo *x)
+{
+    for (unsigned i = 0; i < x->nlibs; i++) {
+        if (strncmp(x->libs[i].name, "XONLIN", 6) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool xbe_va_to_file(const XbeInfo *x, uint32_t va, uint32_t *file_off, uint32_t *avail)
 {
     if (va >= x->base && va - x->base < x->sizeof_headers) {

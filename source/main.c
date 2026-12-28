@@ -45,7 +45,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.51"
+#define APP_VER   "0.20.52"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -526,7 +526,7 @@ static void load_into_memory(void)
         /* v0.23.0: con Insignia, otro disco duro: la EEPROM y las claves de tu
          * consola cambian la firma de las partidas, y las tuyas no se tocan */
         bool live = net_mode() == NET_LIVE && kernel_live_ready(HDD_ROOT);
-        g_ram_live = net_mode() == NET_LIVE;
+        g_ram_live = net_mode() == NET_LIVE; /* y más abajo, si el juego la usa */
         kio_set_media(&g_kernel, &g_game.disc, live ? HDD_ROOT "_live" : HDD_ROOT);
         game_use_xbe(&g_game, NULL, NULL);
         if (relaunch_apply()) {
@@ -544,6 +544,11 @@ static void load_into_memory(void)
             }
             net_set_log("sdmc:/switch/XboxNX/red.txt");
             net_attach(&g_kernel);
+            kernel_tapa_anota(&g_kernel);
+            env_tapa(kernel_tapa);
+            /* v0.20.52: un juego sin la biblioteca de Xbox Live no lee la cuenta: su captura
+             * se puede mandar aunque Insignia esté encendido (sin lo de la consola) */
+            g_ram_live = g_ram_live && (xbe_usa_live(&g_game.xbe) || g_game.other);
         }
     }
     g_load.ms = (unsigned)(armTicksToNs(armGetSystemTick() - t0) / 1000000);
@@ -1119,6 +1124,41 @@ static void pad_to_xbox(PadState *pad, u64 h, NcPadState *ps)
     ps->ry = (int16_t)r.y;
 }
 
+/* v0.20.52: con cada captura, dos cuadros de instrucciones buscando de dónde salen
+ * los números inválidos (cpu_run_mira) */
+#define MIRA_INSTR 10000000u
+static bool g_mira;
+static void mira_empieza(void)
+{
+    memset(&g_run.inv, 0, sizeof(g_run.inv));
+    g_run.mira = MIRA_INSTR;
+    g_mira = true;
+}
+
+static void mira_termina(void)
+{
+    g_mira = false;
+    FILE *f = fopen(DIR_APP "invalidas.txt", "w");
+    if (!f) {
+        return;
+    }
+    const CpuInv *v = &g_run.inv;
+    fprintf(f, "v%s · %s (%08X) · cuentas con resultado inválido: %llu en %llu instrucciones, en %u sitios\n", APP_VER, g_game.xbe.title_name,
+            (unsigned)g_game.xbe.title_id, (unsigned long long)v->total, (unsigned long long)v->instr, v->n);
+    for (unsigned i = 0; i < v->n; i++) {
+        fprintf(f, "%08X ×%u  ", (unsigned)v->q[i].eip, (unsigned)v->q[i].veces);
+        for (unsigned j = 0; j < 8; j++) {
+            fprintf(f, "%02X", v->q[i].b[j]);
+        }
+        fprintf(f, "  st0 %.17g st1 %.17g [mem] %08X cw %04X ·", v->q[i].st0, v->q[i].st1, (unsigned)v->q[i].mem, v->q[i].cw);
+        for (unsigned j = 0; j < 8; j++) {
+            fprintf(f, " %08X", (unsigned)v->q[i].r[j]);
+        }
+        fprintf(f, "\n");
+    }
+    fclose(f);
+}
+
 /* v0.22.1: el cuadro que sigue, a volcados/cuadro_NNN (para tools/replay.c) */
 static char g_cap_dir[160];
 static bool capture_start(bool con_registro)
@@ -1142,6 +1182,7 @@ static bool capture_start(bool con_registro)
     hw_capture_arm(g_cap_dir);
     snprintf(g_cap_path, sizeof(g_cap_path), "%s", g_cap_dir);
     g_cap_t = armGetSystemTick();
+    mira_empieza();
     return true;
 }
 
@@ -1377,6 +1418,7 @@ static void volcado(void)
     /* y el cuadro siguiente entero, para repetirlo en la PC */
     snprintf(g_cap_path, sizeof(g_cap_path), "%s", vok || vdir[0] ? vdir : "sdmc:/switch/XboxNX/volcado");
     hw_capture_arm(g_cap_path);
+    mira_empieza();
     hw_pfifo_hold(false);
     g_cap_seen = 1;
 }
@@ -2177,6 +2219,9 @@ int main(int argc, char **argv)
                         /* v0.20.49: y lo que se estaba viendo (con Insignia no: ver más abajo) */
                         if (env_hay() && !g_ram_live) {
                             capture_start(true);
+                        } else if (env_hay()) {
+                            snprintf(g_ui.toast, sizeof(g_ui.toast), "Van los registros, sin imagen: con Insignia encendido lleva datos "
+                                                                     "de tu cuenta (menú +, Red: apagarla) · X: volver");
                         }
                     }
                     if (g_game.other && g_run.state == RUN_ACTIVE) {
@@ -2225,13 +2270,17 @@ int main(int argc, char **argv)
                     snprintf(g_ui.toast, sizeof(g_ui.toast), "El programa se detuvo: el motivo quedó en switch/XboxNX (parada...txt)");
                 }
                 int cs = hw_capture_state();
-                if (cs != g_cap_seen) {
+                if (g_mira && !g_run.mira) {
+                    mira_termina();
+                }
+                if (cs != g_cap_seen && !(cs == 3 && g_mira)) { /* se manda todo junto */
                     g_cap_seen = cs;
                     /* v0.20.20: con Insignia no: la RAM lleva la identidad de la consola */
                     bool va = cs == 3 && !g_ram_live && env_captura(g_cap_path);
                     snprintf(g_ui.toast, sizeof(g_ui.toast), "%s",
                              cs == 2 ? "Capturando un cuadro entero... (sigue corriendo, puede tardar)"
                              : va ? "Cuadro capturado, y va a tu GitHub (tarda un poco)"
+                             : cs == 3 && g_ram_live && env_hay() ? "Guardado en la SD. No se envió: con Insignia encendido lleva datos de tu cuenta (menú +, Red)"
                              : cs == 3 ? "Cuadro capturado: cuadro.bin y cuadro_ram.bin, en la carpeta del volcado"
                              : cs < 0 ? "No se pudo capturar el cuadro" : "Esperando el próximo cuadro para capturarlo...");
                 }

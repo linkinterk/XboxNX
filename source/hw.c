@@ -75,7 +75,7 @@
 #define PMC_INTR_PGRAPH (1u << 12)
 #define PMC_INTR_PTIMER (1u << 20)
 #define PMC_INTR_PCRTC  (1u << 24)
-#define FRAME_NS  16683333ull /* 59.94 Hz */
+#define FRAME_NS  HW_VBLANK_NS
 #define LINES     525u
 
 #define SURF_WRITE  0x00700000u
@@ -928,7 +928,28 @@ static void cap_flip(Kernel *k)
         void *st = malloc(ss);
         if (st) {
             sw_state_get(st);
-            cap_write("cuadro_estado.bin", st, ss);
+            /* v0.20.52: y al final, qué página física es cada virtual (para seguir el
+             * código y los datos del juego en la RAM de la captura) */
+            size_t np = 0;
+            for (uint32_t v = 0x10; v < 0x80000u; v++) {
+                np += k->vm->pt[v] != 0;
+            }
+            uint8_t *tod = malloc(ss + 8 + np * 8);
+            if (tod) {
+                uint32_t *q = (uint32_t *)(void *)(tod + ss), cab[2] = {0x53474150u, 0};
+                memcpy(tod, st, ss);
+                size_t e = 0;
+                for (uint32_t v = 0x10; v < 0x80000u && e < np; v++) {
+                    if (k->vm->pt[v]) {
+                        uint32_t par[2] = {v, k->vm->pt[v]};
+                        memcpy((uint8_t *)q + 8 + 8 * e++, par, 8);
+                    }
+                }
+                cab[1] = (uint32_t)e;
+                memcpy(q, cab, 8);
+                cap_write("cuadro_estado.bin", tod, ss + 8 + e * 8);
+                free(tod);
+            }
             gpu_log_save(NULL); /* vulkan.txt al día */
             free(st);
             if (g_cap.state != 2) {
@@ -1237,6 +1258,21 @@ static inline void pb_atraso(uint32_t bytes)
     }
 }
 
+/* v0.20.52: el push buffer está parado en un FLIP_STALL (el cuadro ya está, falta
+ * el vblank) y detrás hay trabajo del cuadro siguiente; y si el juego va detrás
+ * del tiempo de verdad (se mira en cada vblank). Ver kps_adelanta_flip. */
+#define DETRAS_BYTES 1024u
+static int g_flip_espera, g_atrasado;
+bool hw_flip_espera(uint64_t *vblank)
+{
+    if (!g_hw.nv || !__atomic_load_n(&g_flip_espera, __ATOMIC_ACQUIRE) || surf_get(SURF_READ) != surf_get(SURF_WRITE) ||
+        (nv_ld(NV_PCRTC_INTR_0) & 1) || !(nv_ld(NV_PCRTC_INTR_EN_0) & 1)) {
+        return false; /* o el ISR del último vblank todavía no corrió */
+    }
+    *vblank = g_hw.next_vblank;
+    return true;
+}
+
 /* Recorre el push buffer de GET a PUT (o hasta tener que esperar). */
 static void pb_run_(Kernel *k);
 
@@ -1261,6 +1297,7 @@ static void pb_run_(Kernel *k)
     unsigned branches = 0;
     uint32_t dicho = get; /* el GET que ve el juego */
     g_hw.stall = PB_GO;
+    __atomic_store_n(&g_flip_espera, 0, __ATOMIC_RELAXED);
     for (unsigned budget = 0; get != put && budget < 4000000; budget++) {
         /* v0.18.79: que el juego vea el avance (el hilo). v0.20.50: cada 1 KB, y antes
          * de leer un paquete largo. D3D cambia órdenes que ya mandó si GET dice que
@@ -1335,6 +1372,13 @@ static void pb_run_(Kernel *k)
             int r = pb_method(k, g_hw.subch, g_hw.method, *w);
             if (r == PB_FLIP) {
                 g_hw.stall = r; /* el método se repite cuando haya flip */
+                put = nv_ld(NV_PFIFO_CACHE1_DMA_PUT);
+                if (put - (get + 4) >= DETRAS_BYTES) { /* sin signo: si PUT dio la vuelta, también */
+                    __atomic_store_n(&g_flip_espera, 1, __ATOMIC_RELEASE);
+                    if (__atomic_load_n(&g_atrasado, __ATOMIC_RELAXED)) {
+                        __atomic_store_n(&k->irq_kick, 1, __ATOMIC_RELEASE); /* que el juego lo mire ya */
+                    }
+                }
                 break;
             }
             get += 4;
@@ -1554,6 +1598,7 @@ static void nv_write(Kernel *k, uint32_t off, int size, uint32_t value)
     case NV_PGRAPH_INCREMENT:
         if (value & 2) { /* el flip del ISR del vblank: avanza la lectura */
             surf_inc(SURF_READ, SURF_MODULO);
+            kps_flip_hecho(k, g_hw.st.vblanks);
             pb_kick(k);
         }
         return;
@@ -1728,6 +1773,7 @@ static void pace_vblank(uint64_t guest)
         return;
     }
     int64_t ahead = (int64_t)(guest - g_pace.guest) - (int64_t)(now - g_pace.real);
+    __atomic_store_n(&g_atrasado, ahead < -1000000, __ATOMIC_RELAXED);
     if (ahead > 100000000) { /* un salto grande: desde aquí */
         g_pace.real = now, g_pace.guest = guest;
     } else if (ahead < -PACE_DEBT_NS) { /* demasiado atrasado (o suspendido): solo se recuerda eso */

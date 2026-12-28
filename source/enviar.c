@@ -29,7 +29,7 @@
 static const char *const k_files[] = {
     "cierre.txt",      "cierre.txt.ant",  "caja_negra_anterior.txt", "caja_negra.txt", "vulkan.txt", "vulkan_anterior.txt",
     "diagnostico.txt", "parada.txt",      "resumen.txt",             "perfil.txt",     "perfil_gpu.txt", "salida.txt", "gpu.txt",
-    "gpu_fallo.txt",   "pantalla.txt",    "reinicios.txt",           "red.txt",        "ajustes.txt",
+    "gpu_fallo.txt",   "pantalla.txt",    "reinicios.txt", "invalidas.txt", "red.txt",        "ajustes.txt",
     "cierre_atmosphere.txt", "recibir.txt",
 };
 #define NFILES (sizeof(k_files) / sizeof(k_files[0]))
@@ -572,28 +572,42 @@ static bool estrena(CURL *c, Buf *o)
     return r == 201 || no_pudo(r);
 }
 
-/* un archivo entero, comprimido (gzip) */
-static bool comprime(const char *path, Buf *b)
+static void (*g_tapa)(uint8_t *p, size_t n); /* v0.20.52 */
+void env_tapa(void (*fn)(uint8_t *p, size_t n)) { g_tapa = fn; }
+
+/* un archivo entero, comprimido (gzip); tapar: es la RAM del juego. Los últimos
+ * TAPA_COLA bytes de cada pedazo esperan al siguiente: lo que caiga entre dos, entero */
+#define TAPA_COLA 16u
+static bool comprime(const char *path, Buf *b, bool tapar)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
         return false;
     }
     enum { K = 1 << 18 };
-    unsigned char *in = malloc(K), *out = malloc(K);
+    unsigned char *in = malloc(K + TAPA_COLA), *out = malloc(K);
+    size_t cola = 0;
     z_stream z = {0};
     bool ok = in && out && deflateInit2(&z, 3, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK;
     bool abierto = ok;
     for (int fin = 0; ok && !fin;) {
         z.next_in = in;
-        z.avail_in = (unsigned)fread(in, 1, K, f);
-        fin = z.avail_in < K;
+        size_t n = fread(in + cola, 1, K, f);
+        fin = n < K;
+        n += cola;
+        cola = 0;
+        if (tapar && g_tapa) {
+            g_tapa(in, n);
+            cola = fin ? 0 : TAPA_COLA;
+        }
+        z.avail_in = (unsigned)(n - cola);
         do {
             z.next_out = out;
             z.avail_out = K;
             deflate(&z, fin ? Z_FINISH : Z_NO_FLUSH);
             ok = add(b, out, K - z.avail_out) && !atomic_load(&E.stop);
         } while (ok && z.avail_out == 0);
+        memmove(in, in + n - cola, cola);
     }
     if (abierto) {
         deflateEnd(&z);
@@ -645,7 +659,7 @@ static bool sube(void)
         Buf z = {0};
         snprintf(q, sizeof(q), "%s/%s", cap, partes[i]);
         cambia(ENV_ENVIANDO, "Enviando la captura a tu GitHub (%u de 3)...", (unsigned)i + 1);
-        if (comprime(q, &z)) {
+        if (comprime(q, &z, i == 1)) {
             long r = sube_uno(c, z.p, z.n, &o, sha[1 + i]);
             ok = r == 201 || no_pudo(r);
         } else if (atomic_load(&E.stop)) {

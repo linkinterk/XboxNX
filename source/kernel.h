@@ -281,6 +281,13 @@ typedef struct Kernel {
     bool cs_ya; /* v0.20.49: el código x86 ya hizo la primera parte de la sección crítica */
     uint32_t horas, hora_base, hora_antes, hora_cuadro;
     uint64_t carga_ns;           /* lo que se le sumó en total */
+    /* v0.20.52: el vblank que solo la gráfica espera, antes (kps_adelanta_flip) */
+    uint64_t cpu_ns;             /* tiempo del juego en instrucciones (sin esperas) */
+    uint64_t flip_cpu, cuadro_cpu; /* el que llevaba en el último flip hecho; y el de un cuadro (media) */
+    uint32_t flip_vb, cuadro_vb; /* en qué vblank fue; y vblanks por cuadro (media, en dieciseisavos) */
+    bool sin_adelanto;           /* pruebas */
+    unsigned adelantos;          /* cuántas veces, y cuánto */
+    uint64_t adelanto_ns;
     unsigned cedidos;            /* cuántas veces */
     int cede_a;                  /* v0.20.35: para este, que llevaba mucho sin correr (índice + 1; 0: para cualquiera) */
     unsigned hambrientos, impulsos; /* turnos dados así */
@@ -396,6 +403,8 @@ bool kps_schedule(Kernel *k, struct Cpu *c, bool preempt);
 /* v0.20.27: en cada vuelta de runner_slice, con la hora de verdad */
 #define HORA_VECES 500u /* v0.20.49: por cuadro; con más, el juego solo está mirando la hora */
 bool kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void));
+bool kps_adelanta_flip(Kernel *k);               /* v0.20.52: true: ya es el vblank */
+void kps_flip_hecho(Kernel *k, uint32_t vblank); /* el ISR del vblank cambió de cuadro (hw.c) */
 /* El hilo actual terminó con este estado. */
 void kps_exit(Kernel *k, uint32_t status);
 /* Vuelve de un DPC (stub 0x3FE). */
@@ -431,6 +440,8 @@ uint32_t kernel_data_va(const Kernel *k, const char *name);
 void kernel_set_console(unsigned language, unsigned region, bool wide); /* wide: el juego en 16:9 */
 /* v0.20.0: de dónde salió la EEPROM (sin datos de la consola), y descifrar una real (256 bytes). */
 const char *kernel_eeprom_info(void);
+void kernel_tapa_anota(Kernel *k);       /* v0.20.52: con el juego ya cargado: qué no puede salir en una captura */
+void kernel_tapa(uint8_t *p, size_t n);  /* y lo borra de p (env_tapa) */
 const char *kernel_eeprom_decrypt(uint8_t *e);
 /* v0.23.0: la identidad para la red (ksys.c) */
 bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6]);

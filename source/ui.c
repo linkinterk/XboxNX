@@ -1339,8 +1339,15 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             p_vsd = gs->vs_draws, p_vsw = gs->vs_wait, p_vdr = gs->draws;
             float sx, sy;
             res_escala((int)s->res_paso, s->wide, &sx, &sy);
-            fprintf(f, "Vulkan · se dibuja a %.0fx%.0f · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir)\n",
-                    640 * sx, 480 * sy, a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad);
+            static unsigned p_ade;
+            static uint64_t p_adn;
+            const Kernel *kk = s->run ? s->run->k : NULL; /* v0.20.52: kps_adelanta_flip */
+            unsigned ad = RDELTA(kk ? kk->adelantos : 0, p_ade);
+            uint64_t an = RDELTA(kk ? kk->adelanto_ns : 0, p_adn);
+            p_ade = kk ? kk->adelantos : 0, p_adn = kk ? kk->adelanto_ns : 0;
+            fprintf(f, "Vulkan · se dibuja a %.0fx%.0f · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir) · "
+                       "vblank adelantado a la gráfica: %u veces (%.0f ms del juego)\n",
+                    640 * sx, 480 * sy, a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad, ad, (double)an / 1e6);
         }
         fclose(f);
     }

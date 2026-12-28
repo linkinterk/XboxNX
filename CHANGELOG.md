@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.52
+
+- **El juego y la gráfica trabajan a la vez también cuando el juego va atrasado.** Al terminar un cuadro, la gráfica espera al refresco de la pantalla para empezar el siguiente. Pero lo esperaba con el reloj del juego, que en las partes pesadas va más lento que el de verdad: empezaba tarde, y el juego se quedaba esperándola con otro núcleo de la consola libre. En Max Payne eran unos 5 de cada 23 milésimas de segundo por cuadro. Ahora, si el juego va atrasado y la gráfica solo espera eso, sigue de una vez. Vale para todos los juegos; se nota en los que esperan a la gráfica en cada cuadro.
+- **El sonido y las interrupciones empiezan con su cuenta limpia.** Cuando el sistema del Xbox interrumpía al juego a media operación, el código del sonido seguía con la calculadora del juego a medio llenar, y podía sacar volúmenes inválidos.
+- **Las capturas para el registro salen también con Insignia encendido** en los juegos que no usan Xbox Live. Antes de mandarla se borran de ella las claves, el número de serie y la dirección de red de la consola. En los que sí lo usan (Halo 2, Conker, Unreal Championship 2, Burnout Revenge) sigue sin enviarse, y ahora se dice por qué.
+- Cada captura busca de dónde salen los números inválidos: durante dos cuadros se anota la instrucción exacta (es para encontrar por qué los carros de Max Payne salen sin ruedas). La consola se siente lenta un segundo, solo al capturar.
+
 ## 0.20.51
 
 - **Más nitidez: la resolución se ajusta sola.** El Xbox dibuja a 640x480, y así dibujaba XboxNX. A la gráfica de la Switch casi siempre le sobra tiempo, así que ahora los juegos suben hasta 1280x720 en la mano y 1920x1080 en la base. Cada segundo se mira cuánto tarda la gráfica: si no alcanza, baja; si sobra, sube. No le quita velocidad al juego, que casi siempre depende del procesador. En el menú, Pantalla → Resolución interna: Automática (de serie) o una fija. El contador de FPS dice a cuánto va.

@@ -551,12 +551,22 @@ RunState runner_slice(Runner *r, uint64_t max)
         r->cpu.clock_icount = before; /* rdtsc: k->now_ns vale hasta aquí */
         r->cpu.ns_per_instr = k->ns_per_instr ? k->ns_per_instr : 1;
         prof_push(PROF_CPU);
-        CpuStop st = cpu_run(&r->cpu, n);
+        CpuStop st;
+        if (r->mira && !k->in_isr && !k->in_dpc) {
+            n = n < r->mira ? n : r->mira;
+            uint64_t i0 = r->inv.instr;
+            st = cpu_run_mira(&r->cpu, n, &r->inv);
+            i0 = r->inv.instr - i0;
+            r->mira -= i0 < r->mira ? i0 : r->mira;
+        } else {
+            st = cpu_run(&r->cpu, n);
+        }
         prof_pop();
         uint64_t done = r->cpu.icount - before;
         max = done + 1 >= max ? 0 : max - done - 1; /* al menos 1 por vuelta */
         r->quantum_left = done >= r->quantum_left ? 0 : r->quantum_left - done;
         k->now_ns += done * (k->ns_per_instr ? k->ns_per_instr : 1);
+        k->cpu_ns += done * (k->ns_per_instr ? k->ns_per_instr : 1);
         if (k->cur >= 0 && !k->in_dpc) {
             KThread *t = &k->threads[k->cur];
             t->instructions += done;
@@ -566,6 +576,9 @@ RunState runner_slice(Runner *r, uint64_t max)
         r->cpu.tsc_n = 0;
         if (kps_carga_reloj(k, prof_now_ns)) { /* v0.20.27; v0.20.49: ya tocaba algo (un vblank): ahora, no al final del turno */
             r->quantum_left = 0;
+        }
+        if (kps_adelanta_flip(k)) {
+            k->irq_kick = 1; /* su ISR, ahora, y sigue el mismo hilo */
         }
         /* v0.18.70: el hilo del sonido sigue al tiempo del juego en cada
          * vuelta (antes solo al replanificar: un hilo que calculaba o

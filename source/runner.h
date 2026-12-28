@@ -60,6 +60,8 @@ typedef struct Runner {
     uint64_t kfast_ps;       /* v0.22.14: prioridad y secciones críticas (kps_fast_call) */
     uint32_t kf_who[8];      /* v0.18.62: quién pide la hora (dirección de vuelta), los más */
     uint64_t kf_n[8];
+    uint64_t mira;           /* v0.20.52: instrucciones que faltan mirar una por una (cpu_run_mira), al capturar */
+    CpuInv inv;
     uint32_t spin_who[8], spin_cnt[8]; /* v0.20.35: dónde da vueltas esperando (y qué hilo, en spin_th) */
     uint8_t spin_th[8];
     uint32_t kf_who2[8];     /* v0.18.68: y quién llamó a esa función ([ebp+4]) */

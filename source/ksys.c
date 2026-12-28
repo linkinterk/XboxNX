@@ -10,6 +10,9 @@
  * Semántica según hakuX (native/kernel/rtl.c, ex.c, xc.c y ke.c,
  * GPL-3.0-or-later); implementación propia salvo xc_crypto.c, que es de hakuX.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* memmem */
+#endif
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1244,6 +1247,66 @@ static uint8_t *eeprom(Kernel *k)
         vm_write(k->vm, hd, g_eeprom + 0x1C, 16);
     }
     return g_eeprom;
+}
+
+/* v0.20.52: lo que en la RAM del juego identifica a la consola, para borrarlo de
+ * una captura antes de mandarla (enviar.c): pedazos de la EEPROM (clave del disco,
+ * número de serie, dirección de red, clave en línea; y como viene, cifrada) y las
+ * claves que el kernel le da al juego. */
+static struct { uint8_t b[16]; uint8_t n; } g_tapar[48];
+static unsigned g_ntapar;
+static void tapar(const uint8_t *b, unsigned n)
+{
+    unsigned distintos = 0;
+    for (unsigned i = 1; i < n; i++) {
+        distintos += b[i] != b[0];
+    }
+    if (distintos > 1 && g_ntapar < sizeof(g_tapar) / sizeof(g_tapar[0])) { /* en ceros: no hay */
+        memcpy(g_tapar[g_ntapar].b, b, n);
+        g_tapar[g_ntapar++].n = (uint8_t)n;
+    }
+}
+
+void kernel_tapa_anota(Kernel *k)
+{
+    static const struct { const char *n; unsigned len; } q[] = {{"XboxHDKey", 16}, {"XboxEEPROMKey", 16}, {"XboxLANKey", 16},
+                                                                {"XboxSignatureKey", 16}, {"XboxAlternateSignatureKeys", 256}};
+    static const uint8_t p[][2] = {{0x1C, 16}, {0x34, 12}, {0x40, 6}, {0x48, 16}};
+    uint8_t b[16];
+    g_ntapar = 0;
+    const uint8_t *e = eeprom(k);
+    for (unsigned i = 0; i < sizeof(p) / sizeof(p[0]); i++) {
+        tapar(e + p[i][0], p[i][1]);
+    }
+    char ruta[260];
+    uint8_t c[EEPROM_SIZE + 1];
+    eeprom_beside(k, "eeprom_consola.bin", ruta, sizeof(ruta));
+    if (file_all(ruta, c, sizeof(c)) == EEPROM_SIZE) { /* cifrada */
+        for (unsigned i = 0; i < 0x30; i += 16) {
+            tapar(c + i, 16);
+        }
+    }
+    for (unsigned i = 0; i < sizeof(q) / sizeof(q[0]); i++) {
+        uint32_t va = kernel_data_va(k, q[i].n);
+        for (unsigned j = 0; va && j < q[i].len; j += 16) {
+            if (vm_read(k->vm, va + j, b, 16)) {
+                tapar(b, 16);
+            }
+        }
+    }
+    memset(b, 0, sizeof(b));
+    memset(c, 0, sizeof(c));
+}
+
+void kernel_tapa(uint8_t *p, size_t n)
+{
+    for (unsigned i = 0; i < g_ntapar; i++) {
+        uint8_t *q = p;
+        while ((size_t)(p + n - q) >= g_tapar[i].n && (q = memmem(q, (size_t)(p + n - q), g_tapar[i].b, g_tapar[i].n)) != NULL) {
+            memset(q, 0, g_tapar[i].n);
+            q += g_tapar[i].n;
+        }
+    }
 }
 
 /* La red va a arrancar con este juego (net.c). live: con Insignia. mac: la de

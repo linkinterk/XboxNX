@@ -113,6 +113,8 @@ void hw_set_flip_min(unsigned vblanks); /* v0.20.39: un cuadro cada tantos vblan
 unsigned hw_flip_min(void);
 void hw_set_pace(bool on);   /* v0.22.13: que el juego no pase del 100% */
 uint64_t hw_paced_ns(void);  /* lo dormido por eso */
+bool hw_flip_espera(uint64_t *vblank); /* v0.20.52: la gráfica solo espera al vblank para seguir con el cuadro siguiente; cuándo toca */
+#define HW_VBLANK_NS 16683333ull /* 59.94 Hz */
 bool hw_pace_lag(uint64_t guest, int64_t *ns); /* cuánto va el juego detrás del tiempo de verdad; false: no se sabe */
 uint64_t hw_pfifo_wakes(void); /* v0.22.12: veces que hubo que despertar al hilo */
 uint64_t hw_pfifo_wait(uint64_t max_ns);
