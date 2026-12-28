@@ -282,6 +282,7 @@ void gpu_direct(bool on);
 /* La escala interna (1 a 3), estirar a toda la pantalla y el tamaño de la ventana. */
 void gpu_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h); /* paso: la resolución (resauto.h) */
 void gpu_trabajo(uint64_t *ns, uint32_t *n); /* v0.20.51: lo que lleva trabajando la gráfica, y en cuántos cuadros */
+void gpu_detalle(bool on); /* v0.20.56: las texturas que se ven de lado, nítidas */
 /* El recuadro de arriba a la izquierda (GPU_OV_W x GPU_OV_H, RGBA con alfa), o NULL. */
 void gpu_overlay(const uint32_t *rgba);
 /* v0.20.18: lo que dijo la gráfica (Vulkan) hasta ahora, a path; NULL: a

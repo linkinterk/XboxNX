@@ -35,7 +35,7 @@ typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, U
 
 /* v0.20.0: el menú encima del juego (main.c llena las filas). */
 #define UI_MENU_TABS 6
-#define UI_MENU_ROWS 10
+#define UI_MENU_ROWS 11
 typedef struct UiMenuRow {
     char label[48], value[72];
     bool on;     /* se puede cambiar o apretar */
@@ -73,6 +73,7 @@ typedef struct UiState {
     bool run_diag;           /* v0.18.68: los datos encima del juego (tocar la imagen) */
     bool touch;              /* v0.20.32: al jugar, tocar la pantalla muestra los datos (si no, no hace nada) */
     unsigned res_paso;       /* v0.20.51: la resolución que se usa ahora (resauto.h) */
+    bool detalle;        /* v0.20.56: el filtro de las texturas, encendido */
     bool wide;               /* v0.18.84: la imagen estirada a 16:9 (toda la pantalla) */
     char console[96];        /* v0.18.84: idioma, región y pantalla (en la biblioteca) */
     bool menu;               /* v0.20.0: el menú encima del juego (el juego espera) */

@@ -27,7 +27,7 @@ static struct {
 bool diag_on(void) { return D.on; }
 
 /* las que hace runner.c por su cuenta: HalReturnToFirmware, KeBugCheck, KeBugCheckEx */
-static bool by_runner(unsigned ord) { return ord == 49 || ord == 95 || ord == 96; }
+static bool by_runner(unsigned ord) { return ord == 49 || ord == 95 || ord == 96 || ord == 360; }
 
 void diag_start(const char *path, const char *version, const Game *g, const LoadReport *load)
 {

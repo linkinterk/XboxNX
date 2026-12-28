@@ -1615,6 +1615,33 @@ static uint64_t NtQueueApcThread(KCall *c)
     return ST_SUCCESS;
 }
 
+/* v0.20.56: los mismos, por su objeto. KAPC { Type 0, ApcMode 2, Inserted 3, hilo 4,
+ * lista 8, KernelRoutine 10h, RundownRoutine 14h, NormalRoutine 18h, contexto 1Ch,
+ * argumentos 20h y 24h }. La KernelRoutine (que casi siempre solo libera el
+ * objeto) no se llama. */
+static uint64_t KeInitializeApc(KCall *c)
+{
+    const uint32_t p = c->a[0];
+    wr(c->k, p, 18u | (c->a[5] & 1u) << 16);
+    wr(c->k, p + 4, c->a[1]);
+    wr(c->k, p + 0x10, c->a[2]), wr(c->k, p + 0x14, c->a[3]), wr(c->k, p + 0x18, c->a[4]);
+    wr(c->k, p + 0x1C, c->a[4] ? c->a[6] : 0);
+    return 0;
+}
+static uint64_t KeInsertQueueApc(KCall *c)
+{
+    const uint32_t p = c->a[0];
+    int ti = thread_of(c->k, rd(c->k, p + 4));
+    if (ti < 0 || c->k->threads[ti].state == KT_DEAD) {
+        return 0;
+    }
+    wr(c->k, p + 0x20, c->a[1]), wr(c->k, p + 0x24, c->a[2]);
+    if (rd(c->k, p + 0x18)) {
+        kps_queue_apc(c->k, ti, rd(c->k, p + 0x18), rd(c->k, p + 0x1C), c->a[1], c->a[2]);
+    }
+    return 1;
+}
+
 /* NtUserIoApcDispatcher(ApcContext, IoStatusBlock, Reserved): la rutina de
  * XAPI para ReadFileEx/WriteFileEx: llama a la de la aplicación,
  * CompletionRoutine(dwErrorCode, dwNumberOfBytesTransfered, lpOverlapped). */
@@ -2324,6 +2351,8 @@ void kps_register(Kernel *k)
     kernel_impl(k, "KePulseEvent", KePulseEvent);
     kernel_impl(k, "KeInitializeSemaphore", KeInitializeSemaphore);
     kernel_impl(k, "NtQueueApcThread", NtQueueApcThread);
+    kernel_impl(k, "KeInitializeApc", KeInitializeApc);
+    kernel_impl(k, "KeInsertQueueApc", KeInsertQueueApc);
     kernel_impl(k, "NtUserIoApcDispatcher", NtUserIoApcDispatcher);
     kernel_impl(k, "KeReleaseSemaphore", KeReleaseSemaphore);
     kernel_impl(k, "KeInitializeMutant", KeInitializeMutant);

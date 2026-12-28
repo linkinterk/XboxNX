@@ -922,6 +922,49 @@ static void two_byte(Cpu *c, const Dec *d, int osz)
     case 0x08:
     case 0x06: /* clts */
         return;
+    /* v0.20.56: las que faltaban del Pentium III (tests/cpu_todas.c) */
+    case 0x00: { /* sldt str lldt ltr verr verw */
+        uint8_t m = fetch8(c);
+        Ea e = modrm_ea(c, d, m);
+        unsigned r = (m >> 3) & 7;
+        if (r < 2) {
+            ea_set(c, &e, e.reg ? osz : 2, r ? 0x20 : 0); /* el TSS del kernel del Xbox */
+        } else if (r < 6) {
+            (void)ea_get(c, &e, 2);
+            if (r > 3) {
+                set_flag(c, F_ZF, true);
+            }
+        } else {
+            unimpl(c, d, "0F 00 /6-7");
+        }
+        return;
+    }
+    case 0x01: { /* sgdt sidt lgdt lidt smsw lmsw invlpg */
+        uint8_t m = fetch8(c);
+        Ea e = modrm_ea(c, d, m);
+        unsigned r = (m >> 3) & 7;
+        if (r == 4) {
+            ea_set(c, &e, e.reg ? osz : 2, 0x0033);
+        } else if (r == 6) {
+            (void)ea_get(c, &e, 2);
+        } else if (e.reg || r == 5) {
+            unimpl(c, d, "0F 01");
+        } else if (r < 2) { /* el tamaño y dónde: no hay tablas de verdad que leer */
+            mwr(c, e.addr, 2, r ? 0x7FF : 0x37);
+            mwr(c, e.addr + 2, 4, 0);
+        }
+        return;
+    }
+    case 0x02: case 0x03: { /* lar lsl: los segmentos son planos */
+        uint8_t m = fetch8(c);
+        Ea e = modrm_ea(c, d, m);
+        bool hay = (ea_get(c, &e, 2) & 0xFFF8u) != 0;
+        if (hay && c->stop == CPU_RUNNING) {
+            reg_set(c, (m >> 3) & 7, osz, op == 0x02 ? 0x00CF9300u : 0xFFFFFFFFu);
+        }
+        set_flag(c, F_ZF, hay);
+        return;
+    }
     /* v0.20.47: el resto de las del sistema: lo que un Xbox contesta, y lo que se escribe se ignora */
     case 0x20: case 0x21: { /* mov r, cr / dr */
         uint8_t m = fetch8(c);
@@ -1549,6 +1592,12 @@ static CpuStop step(Cpu *c)
                 break; /* contestada aquí mismo, sin salir de cpu_run */
             }
             c->stop = CPU_KCALL;
+            break;
+        }
+        if (v == 0x2D) { /* v0.20.56: el servicio del depurador (DbgPrint): sin él, sigue tras el int 3 que lleva detrás */
+            if (fetch8(c) != 0xCC) {
+                c->eip--;
+            }
             break;
         }
         snprintf(b, sizeof(b), "int 0x%02X", v);

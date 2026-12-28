@@ -13,7 +13,7 @@ juegos ni nada de Microsoft: necesitas tus propias imágenes de disco.
 ## Qué hace
 
 - **Procesador:** traduce el código x86 del Xbox a ARM64 mientras se juega (JIT propio, con x87, MMX y SSE).
-- **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Resolución automática: hasta 720p en la mano y 1080p en la base, según lo que aguante la gráfica.
+- **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Texturas nítidas a lo lejos. Resolución automática: 720p en la mano y 1080p en la base, y por encima (bordes suaves) cuando sobra, según lo que aguante la gráfica.
 - **Sonido:** el chip de audio del Xbox, con sus voces y efectos, en otro núcleo.
 - **Disco duro del Xbox:** carpetas normales en la SD, con tus partidas.
 - **Red:** System Link por Wi-Fi e Insignia (Xbox Live). *Nuevo y experimental.*
@@ -86,7 +86,7 @@ Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. Tambié
 
 - **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, **datos al tocar la pantalla** (viene en No: un toque al jugar no hace nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
 - **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
-- **Pantalla:** resolución, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
+- **Pantalla:** resolución, texturas nítidas a lo lejos, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
 - **Red:** apagada, System Link o Insignia, cómo va la conexión, y **Preparar Insignia, paso a paso**.
 - **Sistema:** idioma, región, EEPROM, vértices en la gráfica, versión, enviar los registros a tu GitHub, capturar un cuadro y guardar un volcado para depurar.
@@ -197,7 +197,7 @@ ISO ─► cargador ─► RAM del Xbox (64 MB) ◄─► JIT x86 → ARM64     
 | Memoria | `vm.c`, `vm_flat.inc` | páginas del Xbox, y un bloque de 4 GB para que el JIT llegue con una sola instrucción |
 | CPU | `cpu.c`, `cpu_fp.inc` | intérprete, para lo raro y como referencia de las pruebas |
 | JIT | `cpu_jit*.inc` | bloques a ARM64 con registros, flags y x87 en los de la Switch |
-| Kernel | `k*.c`, `kextra.inc` | hilos, memoria, archivos, tiempo, EEPROM y criptografía: 250 funciones escritas de cero |
+| Kernel | `k*.c`, `kextra.inc` | hilos, memoria, archivos, tiempo, EEPROM y criptografía: 296 de 337 funciones, escritas de cero |
 | Hardware | `hw.c`, `aci.c`, `usb/` | registros, interrupciones, vblank, mandos |
 | Gráficos | `nv2a_sw.c`, `gpu.c`, `gpu_vk.c`, `vk/`, `vsh*` | del push buffer a la gráfica; los vertex programs pasan a SPIR-V o GLSL |
 | Sonido | `apu/`, `sound.c` | voces, DSP y salida |

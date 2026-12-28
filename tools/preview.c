@@ -302,11 +302,11 @@ int main(int argc, char **argv)
     ui_draw(&s);
     save(argv[3], "13_pantalla");
     { /* v0.20.0: el menú encima del juego */
-        static const char *const m[][2] = {{"Resolución interna", "2x"}, {"Dibujar con Vulkan", "sí"}, {"Pantalla directa", "sí (al reabrir XboxNX)"},
+        static const char *const m[][2] = {{"Resolución interna", "Automática (ahora 1920x1080)"}, {"Texturas nítidas a lo lejos", "Automático"}, {"Dibujar con Vulkan", "sí"}, {"Pantalla directa", "sí (al reabrir XboxNX)"},
                                            {"Formato", "16:9"}, {"Saltar cuadros", "no"}, {"Contador de FPS", "sí"}, {"Brillo", "+0"},
                                            {"Contraste", "100%"}, {"Saturación", "100% (no en pantalla directa)"}, {"Gamma", "100%"}};
-        s.menu = true, s.menu_tab = 2, s.menu_n = 10;
-        for (int i = 0; i < 10; i++) {
+        s.menu = true, s.menu_tab = 2, s.menu_n = 11;
+        for (int i = 0; i < (int)(sizeof(m) / sizeof(m[0])); i++) {
             snprintf(s.menu_rows[i].label, sizeof(s.menu_rows[i].label), "%s", m[i][0]);
             snprintf(s.menu_rows[i].value, sizeof(s.menu_rows[i].value), "%s", m[i][1]);
             s.menu_rows[i].on = i != 5;

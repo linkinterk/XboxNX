@@ -669,8 +669,223 @@ static uint64_t RtlSnprintf(KCall *c)
 }
 static uint64_t RtlVsnprintf(KCall *c) { return snprintf_end(c, k_format(c->k, c->a[0], c->a[1], c->a[2], c->a[3])); }
 
+/* ==== v0.20.56: la lista completa del kernel, repasada: lo que ningún juego de
+ * los probados había pedido y otros sí pueden pedir. ==== */
+
+/* Colas de un controlador. KDEVICE_QUEUE { Type 0, Size 2, Busy 3, lista 4 };
+ * KDEVICE_QUEUE_ENTRY { lista 0, SortKey 8, Inserted 0Ch } */
+static uint64_t KeInitializeDeviceQueue(KCall *c)
+{
+    uint32_t q = c->a[0];
+    vm_wr32(c->vm, q, 20u | 0x0Cu << 16);
+    vm_wr32(c->vm, q + 4, q + 4);
+    vm_wr32(c->vm, q + 8, q + 4);
+    return 0;
+}
+static uint64_t dq_mete(KCall *c, bool con_clave)
+{
+    uint32_t q = c->a[0], e = c->a[1], h = q + 4;
+    uint8_t *busy = vm_host(c->vm, q + 3), *ins = vm_host(c->vm, e + 0x0C);
+    if (!busy || !ins) {
+        return 0;
+    }
+    if (con_clave) {
+        vm_wr32(c->vm, e + 8, c->a[2]);
+    }
+    if (!*busy) { /* el controlador estaba libre: que lo atienda ya */
+        *busy = 1;
+        *ins = 0;
+        return 0;
+    }
+    uint32_t sig = h; /* antes de cuál */
+    if (con_clave) {
+        for (sig = vm_rd32(c->vm, h); sig != h && vm_host(c->vm, sig) && vm_rd32(c->vm, sig + 8) <= c->a[2];) {
+            sig = vm_rd32(c->vm, sig);
+        }
+    }
+    uint32_t ant = vm_rd32(c->vm, sig + 4);
+    vm_wr32(c->vm, e, sig), vm_wr32(c->vm, e + 4, ant);
+    vm_wr32(c->vm, ant, e), vm_wr32(c->vm, sig + 4, e);
+    *ins = 1;
+    return 1;
+}
+static uint64_t KeInsertDeviceQueue(KCall *c) { return dq_mete(c, false); }
+static uint64_t KeInsertByKeyDeviceQueue(KCall *c) { return dq_mete(c, true); }
+static void dq_quita(KCall *c, uint32_t e)
+{
+    uint32_t s = vm_rd32(c->vm, e), a = vm_rd32(c->vm, e + 4);
+    vm_wr32(c->vm, a, s), vm_wr32(c->vm, s + 4, a);
+    uint8_t *ins = vm_host(c->vm, e + 0x0C);
+    if (ins) {
+        *ins = 0;
+    }
+}
+static uint64_t dq_saca(KCall *c, bool con_clave)
+{
+    uint32_t h = c->a[0] + 4, e = vm_rd32(c->vm, h);
+    if (e == h || !vm_host(c->vm, e)) {
+        uint8_t *busy = vm_host(c->vm, c->a[0] + 3);
+        if (busy) {
+            *busy = 0;
+        }
+        return 0;
+    }
+    if (con_clave) { /* la primera con esa clave o una mayor; si no hay, la primera */
+        for (uint32_t x = e; x != h && vm_host(c->vm, x); x = vm_rd32(c->vm, x)) {
+            if (vm_rd32(c->vm, x + 8) >= c->a[1]) {
+                e = x;
+                break;
+            }
+        }
+    }
+    dq_quita(c, e);
+    return e;
+}
+static uint64_t KeRemoveDeviceQueue(KCall *c) { return dq_saca(c, false); }
+static uint64_t KeRemoveByKeyDeviceQueue(KCall *c) { return dq_saca(c, true); }
+static uint64_t KeRemoveEntryDeviceQueue(KCall *c)
+{
+    uint8_t *ins = vm_host(c->vm, c->a[1] + 0x0C);
+    if (!ins || !*ins) {
+        return 0;
+    }
+    dq_quita(c, c->a[1]);
+    return 1;
+}
+
+/* RtlMapGenericMask(AccessMask, GenericMapping { leer, escribir, ejecutar, todo }) */
+static uint64_t RtlMapGenericMask(KCall *c)
+{
+    uint32_t m = vm_rd32(c->vm, c->a[0]);
+    for (int i = 0; i < 4; i++) {
+        if (m >> (31 - i) & 1) {
+            m |= vm_rd32(c->vm, c->a[1] + 4u * (uint32_t)i);
+        }
+    }
+    vm_wr32(c->vm, c->a[0], m & 0x0FFFFFFFu);
+    return 0;
+}
+
+/* RtlGetCallersAddress(CallersAddress, CallersCaller): por los marcos de EBP */
+static uint64_t RtlGetCallersAddress(KCall *c)
+{
+    uint32_t b = c->cpu->r[R_EBP], v[2] = {0, 0};
+    for (int i = 0; i < 2 && vm_host(c->vm, b) && vm_host(c->vm, b + 7); i++) {
+        v[i] = vm_rd32(c->vm, b + 4);
+        b = vm_rd32(c->vm, b);
+    }
+    for (int i = 0; i < 2; i++) {
+        if (c->a[i]) {
+            vm_wr32(c->vm, c->a[i], v[i]);
+        }
+    }
+    return 0;
+}
+
+/* PsQueryStatistics(PS_STATISTICS { Length, ThreadCount, HandleCount }) */
+static uint64_t PsQueryStatistics(KCall *c)
+{
+    if (vm_rd32(c->vm, c->a[0]) != 0x0C) {
+        return 0xC000000Du; /* STATUS_INVALID_PARAMETER */
+    }
+    uint32_t n = 0;
+    for (int i = 0; i < K_MAX_THREADS; i++) {
+        n += c->k->threads[i].state != KT_FREE;
+    }
+    vm_wr32(c->vm, c->a[0] + 4, n);
+    vm_wr32(c->vm, c->a[0] + 8, c->k->files_open + n);
+    return 0;
+}
+
+/* Otras que son otra ya hecha con los argumentos de otra forma. */
+static uint64_t por(KCall *c, unsigned ord) { return c->k->impl[ord] ? c->k->impl[ord](c) : 0; }
+static uint64_t KeSetEventBoostPriority(KCall *c) { return por(c, 145); } /* KeSetEvent */
+static uint64_t IoCreateFile(KCall *c) { return por(c, 190); }            /* NtCreateFile, y unas opciones que no cambian nada */
+static uint64_t PsCreateSystemThread(KCall *c)
+{
+    /* (ThreadHandle, ThreadId, StartRoutine, StartContext, DebuggerThread) a la Ex:
+     * (handle, extra, pila, TLS, id, rutina, contexto, suspendido, depurador, rutina de arranque) */
+    const uint32_t a[5] = {c->a[0], c->a[1], c->a[2], c->a[3], c->a[4]};
+    memset(c->a, 0, sizeof(c->a));
+    c->a[0] = a[0], c->a[2] = 0x3000, c->a[4] = a[1], c->a[5] = a[2], c->a[6] = a[3], c->a[8] = a[4];
+    return por(c, 255);
+}
+/* NtWriteFileGather(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock,
+ * SegmentArray, Length, ByteOffset): páginas sueltas, a un archivo de corrido */
+static uint64_t NtWriteFileGather(KCall *c)
+{
+    const uint32_t lista = c->a[5], len = c->a[6];
+    uint32_t va = kmm_pool_alloc(c->k, len ? len : 4);
+    if (!va) {
+        return 0xC000009Au; /* STATUS_INSUFFICIENT_RESOURCES */
+    }
+    static uint8_t b[VM_PAGE];
+    for (uint32_t d = 0; d < len; d += VM_PAGE) {
+        uint32_t n = len - d < VM_PAGE ? len - d : VM_PAGE;
+        if (!vm_read(c->vm, vm_rd32(c->vm, lista + d / VM_PAGE * 4) & ~(VM_PAGE - 1), b, n) || !vm_write(c->vm, va + d, b, n)) {
+            kmm_pool_free(c->k, va, len ? len : 4);
+            return 0xC0000005u;
+        }
+    }
+    c->a[5] = va;
+    uint64_t st = por(c, 236); /* NtWriteFile, que se queda con su propia copia */
+    kmm_pool_free(c->k, va, len ? len : 4);
+    return st;
+}
+/* ExRaiseStatus(Status), RtlRaiseStatus(Status): una excepción con ese código */
+static uint64_t RtlRaiseStatus(KCall *c)
+{
+    uint32_t r = kmm_pool_alloc(c->k, 0x50), sp = c->cpu->r[R_ESP];
+    if (!r) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < 0x50; i += 4) {
+        vm_wr32(c->vm, r + i, 0);
+    }
+    vm_wr32(c->vm, r, c->a[0]);
+    vm_wr32(c->vm, r + 4, 1); /* EXCEPTION_NONCONTINUABLE */
+    vm_wr32(c->vm, r + 0x0C, vm_rd32(c->vm, sp));
+    vm_wr32(c->vm, sp + 4, r); /* RtlRaiseException toma su argumento de la pila */
+    c->a[0] = r;
+    return por(c, 302);
+}
+static uint64_t ExRaiseException(KCall *c) { return por(c, 302); }
+
+/* Del depurador, que en una consola de tienda no está; de hardware que aquí no
+ * hace falta tocar; y avisos: no hacer nada es lo correcto. */
+static uint64_t nada(KCall *c) { (void)c; return 0; }
+static uint64_t si(KCall *c) { (void)c; return 1; }
+static uint64_t MmDbgWriteCheck(KCall *c) { return vm_host(c->vm, c->a[0]) ? c->a[0] : 0; }
+
 static void kextra_register(Kernel *k)
 {
+    kernel_impl(k, "KeInitializeDeviceQueue", KeInitializeDeviceQueue);
+    kernel_impl(k, "KeInsertDeviceQueue", KeInsertDeviceQueue);
+    kernel_impl(k, "KeInsertByKeyDeviceQueue", KeInsertByKeyDeviceQueue);
+    kernel_impl(k, "KeRemoveDeviceQueue", KeRemoveDeviceQueue);
+    kernel_impl(k, "KeRemoveByKeyDeviceQueue", KeRemoveByKeyDeviceQueue);
+    kernel_impl(k, "KeRemoveEntryDeviceQueue", KeRemoveEntryDeviceQueue);
+    kernel_impl(k, "RtlMapGenericMask", RtlMapGenericMask);
+    kernel_impl(k, "RtlGetCallersAddress", RtlGetCallersAddress);
+    kernel_impl(k, "PsQueryStatistics", PsQueryStatistics);
+    kernel_impl(k, "KeSetEventBoostPriority", KeSetEventBoostPriority);
+    kernel_impl(k, "IoCreateFile", IoCreateFile);
+    kernel_impl(k, "PsCreateSystemThread", PsCreateSystemThread);
+    kernel_impl(k, "NtWriteFileGather", NtWriteFileGather);
+    kernel_impl(k, "ExRaiseStatus", RtlRaiseStatus);
+    kernel_impl(k, "RtlRaiseStatus", RtlRaiseStatus);
+    kernel_impl(k, "ExRaiseException", ExRaiseException);
+    kernel_impl(k, "MmDbgWriteCheck", MmDbgWriteCheck);
+    kernel_impl(k, "HalEnableSystemInterrupt", si);
+    static const char *const n[] = {
+        "DbgBreakPointWithStatus", "DbgLoadImageSymbols", "DbgUnLoadImageSymbols", "DbgPrompt", "FscInvalidateIdleBlocks",
+        "HalDisableSystemInterrupt", "HalRequestSoftwareInterrupt", "HalClearSoftwareInterrupt", "HalWriteSMCScratchRegister",
+        "KeSetPriorityProcess", "RtlAssert", "RtlRip", "RtlWalkFrameChain", "RtlCaptureStackBackTrace", "MmDbgAllocateMemory",
+        "MmDbgFreeMemory", "MmDbgQueryAvailablePages", "MmDbgReleaseAddress", "PsSetCreateThreadNotifyRoutine", "KeTestAlertThread",
+    };
+    for (unsigned i = 0; i < sizeof(n) / sizeof(n[0]); i++) {
+        kernel_impl(k, n[i], nada);
+    }
     kernel_impl(k, "InterlockedPushEntrySList", InterlockedPushEntrySList);
     kernel_impl(k, "InterlockedPopEntrySList", InterlockedPopEntrySList);
     kernel_impl(k, "InterlockedFlushSList", InterlockedFlushSList);

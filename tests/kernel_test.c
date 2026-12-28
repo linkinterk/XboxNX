@@ -3024,6 +3024,124 @@ static void excepciones_tests(void)
     printf("3i excepciones: lanzar, atrapar, deshacer y seguir\n");
 }
 
+/* v0.20.56: la lista completa del kernel: lo que no se había pedido nunca. */
+static void cobertura_tests(void)
+{
+    { /* lo que queda sin hacer: que no crezca sin querer */
+        unsigned hay = 0, faltan = 0;
+        for (unsigned o = 1; o < K_ORDINAL_MAX; o++) {
+            const KExport *e = kernel_export(o);
+            if (e && e->kind != KX_DATA) {
+                hay++;
+                faltan += !k.impl[o] && o != 49 && o != 95 && o != 96 && o != 360; /* esas, runner.c */
+            }
+        }
+        printf("3a funciones del kernel: %u, sin hacer %u\n", hay, faltan);
+        CHECK(hay == 337 && faltan <= 42);
+    }
+    { /* colas de un controlador */
+        const uint32_t Q = SCRATCH + 0x700, E = SCRATCH + 0x720;
+        for (uint32_t i = 0; i < 0x100; i += 4) {
+            wr(Q + i, 0);
+        }
+        call("KeInitializeDeviceQueue", Q, 0, 0, 0, 0);
+        CHECK(rd(Q) == (20u | 0xCu << 16) && rd(Q + 4) == Q + 4 && rd(Q + 8) == Q + 4);
+        CHECK(call("KeInsertDeviceQueue", Q, E, 0, 0, 0) == 0); /* estaba libre: no se encola */
+        CHECK(call("KeInsertByKeyDeviceQueue", Q, E + 0x10, 30, 0, 0) == 1);
+        CHECK(call("KeInsertByKeyDeviceQueue", Q, E + 0x20, 10, 0, 0) == 1);
+        CHECK(call("KeInsertByKeyDeviceQueue", Q, E + 0x30, 20, 0, 0) == 1);
+        CHECK(call("KeInsertDeviceQueue", Q, E + 0x40, 0, 0, 0) == 1); /* al final */
+        CHECK(rd(Q + 4) == E + 0x20 && rd(E + 0x20) == E + 0x30 && rd(E + 0x30) == E + 0x10 && rd(E + 0x10) == E + 0x40 && rd(E + 0x40) == Q + 4);
+        CHECK(call("KeRemoveByKeyDeviceQueue", Q, 15, 0, 0, 0) == E + 0x30);
+        CHECK(call("KeRemoveEntryDeviceQueue", Q, E + 0x10, 0, 0, 0) == 1 && call("KeRemoveEntryDeviceQueue", Q, E + 0x10, 0, 0, 0) == 0);
+        CHECK(call("KeRemoveDeviceQueue", Q, 0, 0, 0, 0) == E + 0x20 && call("KeRemoveDeviceQueue", Q, 0, 0, 0, 0) == E + 0x40);
+        CHECK(call("KeRemoveDeviceQueue", Q, 0, 0, 0, 0) == 0 && call("KeInsertDeviceQueue", Q, E, 0, 0, 0) == 0); /* libre otra vez */
+    }
+    {
+        const uint32_t M = SCRATCH + 0x700;
+        wr(M, 0x80000001u), wr(M + 4, 0x120089), wr(M + 8, 0x120116), wr(M + 12, 0x1200A0), wr(M + 16, 0x1F01FF);
+        call("RtlMapGenericMask", M, M + 4, 0, 0, 0);
+        CHECK(rd(M) == 0x120089u);
+        wr(M, 0x0C);
+        CHECK(call("PsQueryStatistics", M, 0, 0, 0, 0) == 0 && rd(M + 4) >= 1);
+    }
+    { /* páginas sueltas a un archivo */
+        uint32_t st, h = create("\\Device\\Harddisk0\\Partition1\\junta.bin", 0x40110080u | 0x80000000u, 5, 0x60, &st);
+        CHECK(h != 0);
+        const uint32_t P = 0x00FA0000u, L = SCRATCH + 0x700, OFF = SCRATCH + 0x720;
+        if (h) {
+            CHECK(vm_alloc_at(&vm, P, 0x4000));
+            for (uint32_t i = 0; i < 0x4000; i += 4) {
+                wr(P + i, i * 2654435761u);
+            }
+            wr(L, P + 0x2000), wr(L + 4, P + 0x1000);
+            wr(OFF, 0), wr(OFF + 4, 0);
+            uint32_t a[8] = {h, 0, 0, 0, IOSB, L, 0x1800, OFF};
+            CHECK(calln("NtWriteFileGather", 8, a) == ST_SUCCESS && rd(IOSB + 4) == 0x1800);
+            uint32_t b[8] = {h, 0, 0, 0, IOSB, P + 0x3000, 0x1000, OFF};
+            wr(OFF, 0x800);
+            CHECK(calln("NtReadFile", 8, b) == ST_SUCCESS);
+            for (int w = 0; w < 2000 && kio_async_pending(); w++) { /* de la SD: la lee otro hilo */
+                kio_async_wait(&k, 5000000u);
+            }
+            unsigned mal = 0;
+            for (uint32_t i = 0; i < 0x1000; i += 4) {
+                mal += rd(P + 0x3000 + i) != rd(i < 0x800 ? P + 0x2800 + i : P + 0x1000 + i - 0x800);
+            }
+            CHECK(!mal);
+            call("NtClose", h, 0, 0, 0, 0);
+        }
+    }
+    for (int modo = 0; modo < 2; modo++) { /* un hilo con PsCreateSystemThread, un APC por su objeto, y una excepción con un código */
+        const uint32_t N = SCRATCH + 0x740, APC = SCRATCH + 0x780, IV = SCRATCH + 0x7C0;
+        g_pc = 0;
+        uint32_t apc = here();                 /* (contexto, a1, a2) */
+        b1(0x8B); b1(0x44); b1(0x24); b1(0x04);
+        store_eax(N);
+        b1(0x8B); b1(0x44); b1(0x24); b1(0x08);
+        store_eax(N + 4);
+        b1(0x8B); b1(0x44); b1(0x24); b1(0x0C);
+        store_eax(N + 8);
+        b1(0xC2); b1(0x0C); b1(0x00);
+        uint32_t hilo = here();                /* (contexto) */
+        b1(0x8B); b1(0x44); b1(0x24); b1(0x04);
+        store_eax(N + 0x0C);
+        push(0);
+        kcall("PsTerminateSystemThread");
+        uint32_t main_va = here();
+        push(0); push(0x5678); push(hilo); push(N + 0x14); push(N + 0x10);
+        kcall("PsCreateSystemThread");
+        store_eax(N + 0x18);
+        push(0x1234); push(1); push(apc); push(0); push(0);
+        kcall("KeGetCurrentThread");
+        b1(0x50);                              /* push eax */
+        push(APC);
+        kcall("KeInitializeApc");
+        push(0); push(22); push(11); push(APC);
+        kcall("KeInsertQueueApc");
+        store_eax(N + 0x1C);
+        push(IV); push(1); push(1);
+        kcall("KeDelayExecutionThread");
+        store_eax(N + 0x20);
+        push(IV); push(0); push(0);
+        kcall("KeDelayExecutionThread");
+        push(0xC0000022u);
+        kcall("RtlRaiseStatus");
+        b1(0xF4);
+        boot(main_va);
+        g_run.cpu.use_blocks = modo == 0;
+        g_run.cpu.jit_hot = modo == 0 ? 1 : 0;
+        for (uint32_t i = 0; i < 0x60; i += 4) {
+            wr(N + i, 0);
+        }
+        wr(IV, 0u - 200000), wr(IV + 4, 0xFFFFFFFFu);
+        RunState st = runner_slice(&g_run, 50000000);
+        CHECK(rd(N) == 0x1234 && rd(N + 4) == 11 && rd(N + 8) == 22 && rd(N + 0x1C) == 1 && rd(N + 0x20) == 0xC0); /* STATUS_USER_APC */
+        CHECK(rd(N + 0x0C) == 0x5678 && rd(N + 0x18) == ST_SUCCESS);
+        CHECK(st == RUN_CPU_STOP && strstr(g_run.end, "C0000022"));
+    }
+}
+
 /* v0.20.38: un triángulo por software en una superficie de 16 bits, con vértices
  * ya en pantalla y rhw = 0 (v0.20.37): con el color apagado, o sin superficie de
  * color (dirección 0), solo cambia la profundidad. */
@@ -3822,6 +3940,7 @@ int main(int argc, char **argv)
     flat_tests();
     dpc_espera_tests();
     voz_nula_tests();
+    cobertura_tests();
     carga_tests();
     espera_pasada_tests();
     mira_tests();

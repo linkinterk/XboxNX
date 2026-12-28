@@ -362,6 +362,7 @@ struct VkrContext {
     uint32_t pool_allocs, pool_blocks_made;
     int bc7;                        /* BC7 sampling: -1 not asked yet */
     float aniso;                    /* RECOMP_ANISO: max anisotropy, 0 = off */
+    float aniso_max;                /* XboxNX v0.20.56: with vkr_set_aniso(1) */
     int tex_mips;                   /* RECOMP_TEX_MIPS: -1 not read yet */
     /* Lookup by key: open addressing over indices into texs (-1 empty),
      * a power of two at least twice ntexs. The linear search it replaces
@@ -2656,7 +2657,8 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
 
 static VkSampler get_sampler(VkrContext *c, uint32_t au, uint32_t av, uint32_t aw, int linear, uint32_t border)
 {
-    uint32_t key = (aw & 7) << 8 | (au & 7) | (av & 7) << 3 | (uint32_t)(linear != 0) << 6 | (uint32_t)(linear == 2) << 7;
+    uint32_t key = (aw & 7) << 8 | (au & 7) | (av & 7) << 3 | (uint32_t)(linear != 0) << 6 | (uint32_t)(linear == 2) << 7
+                 | (uint32_t)(linear == 1 && c->aniso > 1.0f) << 11;   /* XboxNX: it can change (vkr_set_aniso) */
     VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     VkSamplerCustomBorderColorCreateInfoEXT cb = {VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
     VkSamplerAddressMode m[3];
@@ -2952,7 +2954,7 @@ VkrContext *vkr_create(void)
             /* h2nx: off, as the game has it (SET_TEXTURE_CONTROL0's
              * anisotropy is 1 on its textures), for the console's GPU: at
              * 307 MHz it was what held the frame rate in places (run 54). */
-            float want = e && *e ? (float)atof(e) : 1.0f;
+            float want = e && *e ? (float)atof(e) : 8.0f;   /* XboxNX v0.20.56: on; off by itself if the GPU falls behind (resauto.c) */
 #else
             float want = e && *e ? (float)atof(e) : 16.0f;
 #endif
@@ -2960,6 +2962,7 @@ VkrContext *vkr_create(void)
                 en.samplerAnisotropy = VK_TRUE;
                 c->aniso = want < pp.limits.maxSamplerAnisotropy ? want
                                                                  : pp.limits.maxSamplerAnisotropy;
+                c->aniso_max = c->aniso;
             }
             vk_say("[VKR] anisotropic filtering %s (%.0fx)\n",
                     c->aniso > 1.0f ? "on" : "off", c->aniso > 1.0f ? c->aniso : 1.0f);
@@ -3271,6 +3274,14 @@ static void free_target(VkrContext *c)
         c->sc_in = VK_NULL_HANDLE;
     }
     c->color = c->depth = VK_NULL_HANDLE;
+}
+
+/* XboxNX v0.20.56: anisotropic filtering on or off, between frames; whether it is on */
+int vkr_set_aniso(VkrContext *c, int on)
+{
+    if (c && c->aniso_max > 1.0f)
+        c->aniso = on ? c->aniso_max : 1.0f;
+    return c && c->aniso > 1.0f;
 }
 
 void vkr_info(VkrContext *c, uint32_t *w, uint32_t *h, uint32_t *msaa, uint64_t *tex_bytes)

@@ -37,7 +37,7 @@ int main(void)
 {
     { /* un juego de 30 que casi no usa la gráfica: a lo más alto, y ahí se queda */
         Mundo m = {0};
-        Escena e = {20, 1, 3, 33.3};
+        Escena e = {20, 1, 1.2, 33.3};
         corre(&m, &e, 30, true, RES_MANO);
         CHECK(m.a.paso == RES_MANO && m.a.cambios <= 2);
         corre(&m, &e, 300, true, RES_MANO);
@@ -46,6 +46,36 @@ int main(void)
         CHECK(m.a.paso == RES_BASE);
         corre(&m, &e, 3, true, RES_MANO); /* y fuera de ella, enseguida */
         CHECK(m.a.paso == RES_MANO);
+    }
+    { /* v0.20.56: por encima de la pantalla solo si sobra la mitad del cuadro */
+        Mundo m = {0}, q = {0};
+        Escena e = {20, 1, 2.2, 33.3}, l = {20, 1, 0.8, 33.3};
+        corre(&m, &e, 120, true, RES_MANO); /* 720 líneas: 7.6 ms; 1080: 15.9 (de 33.3) */
+        CHECK(m.a.paso == RES_MANO);
+        e.px = 3; /* 1080: 21.3 ms: no; 900: 15.1 */
+        corre(&q, &e, 120, true, RES_MANO);
+        CHECK(q.a.paso == 4);
+        memset(&q, 0, sizeof(q));
+        corre(&q, &l, 120, true, RES_BASE);
+        CHECK(q.a.paso == RES_BASE);
+    }
+    { /* el filtro de las texturas: primero baja la resolución; si ni así, se apaga, y vuelve cuando sobra */
+        DetAuto d = {0};
+        double t = 1, g = 0;
+        uint32_t n = 0;
+        unsigned fl = 0;
+        bool si = true;
+        const struct { double ms, seg; bool baja, espera_si; } caso[] = {
+            {10, 60, false, true}, {31, 30, true, true}, {31, 30, false, false}, {31, 200, false, false}, {10, 20, false, true}, {31, 8, false, false}, {10, 60, false, false}, {10, 100, false, true},
+        };
+        for (unsigned i = 0; i < sizeof(caso) / sizeof(caso[0]); i++) {
+            for (double fin = t + caso[i].seg * 1000; t < fin; t += 33.3) {
+                g += caso[i].ms * 1e6, n++, fl++;
+                si = det_auto(&d, (uint64_t)t, (uint64_t)g, n, fl, caso[i].baja);
+            }
+            CHECK(si == caso[i].espera_si);
+        }
+        CHECK(d.cambios == 4);
     }
     { /* Halo 2 en la mano a 60: sube lo que cabe sin bajar de 60 */
         Mundo m = {0};
@@ -66,13 +96,13 @@ int main(void)
         Mundo m = {0};
         Escena l = {15, 1, 4, 33.3}, p = {15, 4, 17, 33.3};
         corre(&m, &l, 20, true, RES_MANO);
-        CHECK(m.a.paso == RES_MANO);
+        CHECK(m.a.paso == RES_PANTALLA(RES_MANO));
         corre(&m, &p, 8, true, RES_MANO);
         CHECK(m.a.paso <= 1);
         double f = corre(&m, &p, 60, true, RES_MANO);
         CHECK(f > 28);
         corre(&m, &l, 400, true, RES_MANO);
-        CHECK(m.a.paso == RES_MANO);
+        CHECK(m.a.paso == RES_PANTALLA(RES_MANO));
     }
     { /* justo en el borde: pocos cambios en diez minutos */
         for (double px = 6; px < 14; px += 0.5) {
@@ -105,7 +135,7 @@ int main(void)
             m.t += 500;
             res_auto(&m.a, (uint64_t)m.t, (uint64_t)m.gns, m.n, (unsigned)m.fl, true, RES_MANO);
         }
-        CHECK(m.a.cambios == c && m.a.paso == RES_MANO);
+        CHECK(m.a.cambios == c && m.a.paso == RES_PANTALLA(RES_MANO));
     }
     { /* v0.20.53: a 30 solo cuando el procesador no llega a 60 */
         static const struct { double cpu; int s; } esc[] = {{10, 60}, {20, 120}, {24, 60}, {9, 200}, {15.9, 200}, {40, 30}, {8, 60}};

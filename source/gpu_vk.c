@@ -301,6 +301,9 @@ void gvk_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h)
     s_win_h = win_h;
 }
 
+static volatile bool s_detalle = true;
+void gvk_detalle(bool on) { s_detalle = on; }
+
 /* v0.20.51: lo que lleva trabajando la gráfica, y en cuántos cuadros (para resauto.c) */
 void gvk_trabajo(uint64_t *ns, uint32_t *n)
 {
@@ -1585,6 +1588,7 @@ static void show_main(uint32_t pa)
     }
     /* entre cuadros: la escala y el tamaño de la ventana (rehace el destino) */
     cambia_medida();
+    vkr_set_aniso(V, s_detalle); /* v0.20.56 */
 }
 
 void gvk_flush_surface(uint32_t pa)

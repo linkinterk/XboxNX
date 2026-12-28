@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.56
+
+- **Texturas nítidas a lo lejos, en todos los juegos.** Lo que se ve de lado (la pista, el piso, las paredes de un pasillo) salía borroso a pocos metros, como en el Xbox. Ahora se distinguen las líneas de la calle y los ladrillos hasta el fondo. Encendido de serie; si la gráfica no alcanza, se apaga solo. En el menú: Pantalla → Texturas nítidas a lo lejos.
+- **Bordes suaves.** Con la resolución automática, si a la gráfica le sobra la mitad del tiempo, dibuja por encima de la pantalla (hasta 1080 líneas en la mano y 1440 en la base) y lo reduce: los bordes dejan de verse en escalera. No le quita velocidad al juego.
+- **Los recortes de pantalla que piden los juegos.** Muchos dibujan dentro de un rectángulo y nada fuera de él: listas que se desplazan, mapas, pantallas partidas. XboxNX no hacía caso y se salían.
+- **Repaso completo de lo que un juego le puede pedir al Xbox**, aunque ninguno de los probados lo haya usado. Las instrucciones del procesador: están todas las del Pentium III, con una prueba que las recorre. Las funciones del sistema: 41 más (colas, avisos a un hilo, escribir páginas sueltas, excepciones con un código...). Quedan 41 sin hacer, internas de los controladores.
+
 ## 0.20.55
 
 - **El sonido crujía al abrir un juego, desde la 0.20.53.** El arreglo de los carros de Max Payne anota las funciones que devuelven su resultado en los flags, y por cada una recorría la tabla entera del código traducido: unos 4 milisegundos parado cada vez, unas 1500 veces en un juego grande, casi todas al arrancar. Ahora va directo a lo de esa función. Los juegos también arrancan con menos tirones.

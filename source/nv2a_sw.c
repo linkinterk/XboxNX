@@ -124,6 +124,10 @@ static inline void c_toca(unsigned a, unsigned b)
 
 static void ff_nuevo(void); /* v0.20.49: otro juego u otro estado: la función fija, de nuevo */
 
+/* v0.20.56: SET_WINDOW_CLIP (recorta_ventana) */
+static uint32_t g_vent[17]; /* 0-7: a lo ancho, 8-15: a lo alto (principio, y fin << 16, incluido), 16: el tipo */
+static bool g_vent_hay;
+
 void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
 {
     if (S.pok) {
@@ -133,6 +137,7 @@ void sw_init(uint8_t *ram, uint32_t ram_size, SwDmaFn dma)
     free(S.inl);
     memset(&S, 0, sizeof(S));
     g_c_lo = 0, g_c_hi = 191;
+    memset(g_vent, 0, sizeof(g_vent)), g_vent_hay = false;
     ff_nuevo();
     S.ram = ram;
     S.ram_size = ram_size;
@@ -1894,6 +1899,32 @@ static void raster_rows(void *arg, int part, int n)
 
 /* ------------------------------------------------------------- un dibujo */
 
+/* v0.20.56: los recortes de la ventana (SET_WINDOW_CLIP): hasta 8 rectángulos, y
+ * solo se dibuja dentro de alguno (o, tipo 1, fuera). Es lo que pone
+ * D3DDevice_SetScissors: listas que se desplazan, mapas, pantallas partidas. D3D
+ * deja el primero del tamaño del destino y los demás en cero. Aquí, lo que abarcan
+ * los que tienen algo (con uno, exacto). El de tipo 1, sin hacer. */
+static void recorta_ventana(GpuDraw *d)
+{
+    if (!g_vent_hay || (g_vent[16] & 1u)) {
+        return;
+    }
+    const unsigned aa = (S.surf_format >> 12) & 0xF;
+    const int fx = aa ? 2 : 1, fy = aa == 2 ? 2 : 1;
+    int x0 = 1 << 16, y0 = 1 << 16, x1 = 0, y1 = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        int a = (int)(g_vent[i] & 0xFFF), b = (int)(g_vent[i] >> 16 & 0xFFF), c = (int)(g_vent[i + 8] & 0xFFF), e = (int)(g_vent[i + 8] >> 16 & 0xFFF);
+        if (b > a && e > c) {
+            x0 = a < x0 ? a : x0, y0 = c < y0 ? c : y0, x1 = b + 1 > x1 ? b + 1 : x1, y1 = e + 1 > y1 ? e + 1 : y1;
+        }
+    }
+    if (!x1) {
+        return; /* ninguno dice nada */
+    }
+    d->x0 = d->x0 > x0 * fx ? d->x0 : x0 * fx, d->y0 = d->y0 > y0 * fy ? d->y0 : y0 * fy;
+    d->x1 = d->x1 < x1 * fx ? d->x1 : x1 * fx, d->y1 = d->y1 < y1 * fy ? d->y1 : y1 * fy;
+}
+
 static bool target(Target *t)
 {
     memset(t, 0, sizeof(*t));
@@ -2858,6 +2889,7 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     }
     d.zmax = t->zmax > 0 ? t->zmax : (((S.surf_format >> 4) & 0xF) == 1 ? 65535.0f : 16777215.0f);
     d.x0 = t->x0, d.y0 = t->y0, d.x1 = t->x1, d.y1 = t->y1;
+    recorta_ventana(&d);
     d.blend = S.blend, d.dtest = S.dtest, d.dmask = S.dmask, d.cull = S.cull, d.atest = S.atest;
     d.sfac = S.sfac, d.dfac = S.dfac, d.beq = S.beq, d.bcolor = S.bcolor, d.dfunc = S.dfunc;
     d.cull_face = S.cull_face, d.front_face = S.front_face, d.cmask = S.cmask, d.afunc = S.afunc, d.aref = S.aref;
@@ -3524,6 +3556,16 @@ static void sw_method_(uint32_t m, uint32_t v)
         break;
     }
     if (m >= 0x0260 && m < 0x0280) { S.a_icw[(m - 0x0260) / 4] = v; return; }
+    if (m == 0x02B4) { g_vent[16] = v; return; } /* v0.20.56 */
+    if (m >= 0x02C0 && m < 0x0300) {
+        if (!(m & 0x20)) {
+            g_vent[(m - 0x02C0) / 4 & 7] = v;
+        } else {
+            g_vent[8 + ((m - 0x02E0) / 4 & 7)] = v;
+        }
+        g_vent_hay = true;
+        return;
+    }
     if (m >= 0x0A60 && m < 0x0A80) { S.factor0[(m - 0x0A60) / 4] = v; return; }
     if (m >= 0x0A80 && m < 0x0AA0) { S.factor1[(m - 0x0A80) / 4] = v; return; }
     if (m >= 0x0AA0 && m < 0x0AC0) { S.a_ocw[(m - 0x0AA0) / 4] = v; return; }

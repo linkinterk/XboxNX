@@ -1345,9 +1345,9 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             unsigned ad = RDELTA(kk ? kk->adelantos : 0, p_ade);
             uint64_t an = RDELTA(kk ? kk->adelanto_ns : 0, p_adn);
             p_ade = kk ? kk->adelantos : 0, p_adn = kk ? kk->adelanto_ns : 0;
-            fprintf(f, "Vulkan · se dibuja a %.0fx%.0f · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir) · "
+            fprintf(f, "Vulkan · se dibuja a %.0fx%.0f%s · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir) · "
                        "vblank adelantado a la gráfica: %u veces (%.0f ms del juego)\n",
-                    640 * sx, 480 * sy, a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad, ad, (double)an / 1e6);
+                    640 * sx, 480 * sy, s->detalle ? ", texturas nítidas" : "", a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad, ad, (double)an / 1e6);
         }
         fclose(f);
     }
@@ -1531,7 +1531,7 @@ void ui_direct_tick(const UiState *s, double *fps, double *speed)
 #define MENU_W 1000
 #define MENU_H 600
 #define MENU_TAB_W 220
-#define MENU_ROW_H 45
+#define MENU_ROW_H 41 /* v0.20.56: caben 11 */
 static const char *const k_menu_tabs[UI_MENU_TABS] = {"General", "Controles", "Pantalla", "Audio", "Red", "Sistema"};
 
 bool ui_menu_at(const UiState *s, int x, int y, int *tab, int *row)
@@ -1586,13 +1586,13 @@ static void draw_menu(const UiState *s)
             gfx_rrect(x, y, w, MENU_ROW_H - 4, 12, C_SURF_TOP);
             gfx_rrect_outline(x, y, w, MENU_ROW_H - 4, 12, 2, r->on ? C_GREEN : C_OUTLINE);
         }
-        gfx_text_fit(x + 18, y + 10, 19, r->value[0] ? 300 : w - 36, r->on ? C_ON : C_ON_VAR, r->label);
+        gfx_text_fit(x + 18, y + 8, 19, r->value[0] ? 300 : w - 36, r->on ? C_ON : C_ON_VAR, r->label);
         if (r->value[0]) {
             char v[96];
             bool arrows = sel && r->on && !r->action;
             snprintf(v, sizeof(v), "%s%s%s", arrows ? "<  " : "", r->value, arrows ? "  >" : "");
             int tw = gfx_text_width(18, v), max = w - 350;
-            gfx_text_fit(tw > max ? x + 332 : x + w - 18 - tw, y + 11, 18, max, r->on ? C_GREEN : C_ON_VAR, v);
+            gfx_text_fit(tw > max ? x + 332 : x + w - 18 - tw, y + 9, 18, max, r->on ? C_GREEN : C_ON_VAR, v);
         }
     }
     if (s->menu_note[0]) {

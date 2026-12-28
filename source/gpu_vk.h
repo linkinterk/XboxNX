@@ -41,6 +41,7 @@ bool gvk_direct_live(void);
 void gvk_direct(bool on);
 void gvk_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h);
 void gvk_trabajo(uint64_t *ns, uint32_t *n);
+void gvk_detalle(bool on); /* v0.20.56: las texturas, nítidas de lado (filtro anisotrópico) */
 void gvk_overlay(const uint32_t *rgba);
 #endif
 

@@ -72,7 +72,7 @@ int res_auto(ResAuto *a, uint64_t ahora, uint64_t gpu_ns, uint32_t gpu_n, unsign
     }
     int sube = a->paso;
     for (int s = a->paso + 1; s <= max && s < RES_N; s++) {
-        if (ahora >= a->veto[s] && g * puntos(s, ancha) / puntos(a->paso, ancha) < dura * 0.75) {
+        if (ahora >= a->veto[s] && g * puntos(s, ancha) / puntos(a->paso, ancha) < dura * (s > RES_PANTALLA(max) ? 0.5 : 0.75)) {
             sube = s;
         }
     }
@@ -118,4 +118,39 @@ bool lim_auto(LimAuto *a, uint64_t ahora, uint64_t juego_ns, uint64_t libre_ns, 
         }
     }
     return a->en30;
+}
+
+bool det_auto(DetAuto *a, uint64_t ahora, uint64_t gpu_ns, uint32_t gpu_n, unsigned flips, bool puede_bajar)
+{
+    const uint64_t dt = ahora - a->t;
+    if (a->t && dt < 1000) {
+        return !a->apagado;
+    }
+    const uint32_t n = gpu_n - a->gpu_n;
+    const double g = n ? (double)(gpu_ns - a->gpu_ns) / 1e6 / n : 0, f = dt ? (double)(flips - a->flips) * 1000.0 / (double)dt : 0;
+    const bool vale = a->t && dt < 3000 && n >= 8 && g > 0 && f >= 8;
+    a->t = ahora, a->gpu_ns = gpu_ns, a->gpu_n = gpu_n, a->flips = flips;
+    if (!vale) {
+        a->mal = a->bien = 0;
+        return !a->apagado;
+    }
+    const double dura = 1000.0 / f < 33.4 ? 1000.0 / f : 33.4;
+    if (!a->apagado) {
+        if (ahora - a->desde > 300000) {
+            a->espera = 0;
+        }
+        a->mal = g > dura * 0.9 && !puede_bajar ? a->mal + 1 : 0;
+        if (a->mal >= 3) {
+            a->apagado = true;
+            a->espera = a->espera ? (a->espera < 300000 ? a->espera * 2 : 480000) : 60000;
+            a->desde = ahora, a->mal = a->bien = 0, a->cambios++;
+        }
+    } else {
+        a->bien = g < dura * 0.6 ? a->bien + 1 : 0;
+        if (a->bien >= 4 && ahora - a->desde > a->espera) {
+            a->apagado = false;
+            a->desde = ahora, a->mal = a->bien = 0, a->cambios++;
+        }
+    }
+    return !a->apagado;
 }

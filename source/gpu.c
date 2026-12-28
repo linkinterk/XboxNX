@@ -5239,6 +5239,7 @@ void gpu_direct(bool on)
 }
 void gpu_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h) { gvk_display(paso, fill, win_w, win_h); }
 void gpu_trabajo(uint64_t *ns, uint32_t *n) { gvk_trabajo(ns, n); }
+void gpu_detalle(bool on) { gvk_detalle(on); }
 void gpu_overlay(const uint32_t *rgba) { gvk_overlay(rgba); }
 void gpu_log_save(const char *path)
 {
@@ -5252,6 +5253,7 @@ bool gpu_direct_failed(void) { return false; }
 bool gpu_direct_live(void) { return false; }
 void gpu_direct(bool on) { (void)on; }
 void gpu_trabajo(uint64_t *ns, uint32_t *n) { *ns = 0, *n = 0; }
+void gpu_detalle(bool on) { (void)on; }
 void gpu_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h) { (void)paso, (void)fill, (void)win_w, (void)win_h; }
 void gpu_overlay(const uint32_t *rgba) { (void)rgba; }
 void gpu_log_save(const char *path) { (void)path; }
@@ -5277,6 +5279,7 @@ bool gpu_direct_failed(void) { return false; }
 bool gpu_direct_live(void) { return false; }
 void gpu_direct(bool on) { (void)on; }
 void gpu_trabajo(uint64_t *ns, uint32_t *n) { *ns = 0, *n = 0; }
+void gpu_detalle(bool on) { (void)on; }
 void gpu_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h) { (void)paso, (void)fill, (void)win_w, (void)win_h; }
 void gpu_overlay(const uint32_t *rgba) { (void)rgba; }
 void gpu_log_save(const char *path) { (void)path; }

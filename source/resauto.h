@@ -10,14 +10,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define RES_N 6 /* 640x480, y a lo ancho de la pantalla: 480, 600, 720, 900 y 1080 líneas */
-#define RES_MANO 3
-#define RES_BASE 5
+/* 640x480, y a lo ancho de la pantalla: 480, 600, 720, 900, 1080 y 1440 líneas.
+ * v0.20.56: también por encima de la pantalla (720 líneas en la mano y 1080 en la
+ * base): cada punto que se ve sale de más de uno dibujado, y los bordes dejan de
+ * verse en escalera. Eso, solo si a la gráfica le sobra la mitad del cuadro. */
+#define RES_N 7
+#define RES_MANO 5
+#define RES_BASE 6
+#define RES_PANTALLA(max) ((max) >= RES_BASE ? 5 : 3)
 
 /* La escala de un paso, a lo ancho y a lo alto (ancha: la imagen va a 16:9). */
 static inline void res_escala(int paso, bool ancha, float *sx, float *sy)
 {
-    static const float lineas[RES_N] = {480, 480, 600, 720, 900, 1080};
+    static const float lineas[RES_N] = {480, 480, 600, 720, 900, 1080, 1440};
     paso = paso < 0 ? 0 : paso >= RES_N ? RES_N - 1 : paso;
     *sy = lineas[paso] / 480.0f;
     *sx = paso && ancha ? *sy * 4.0f / 3.0f : *sy;
@@ -62,3 +67,16 @@ typedef struct LimAuto {
 /* Se llama seguido (cuenta sola cada segundo). juego_ns: el reloj del juego;
  * libre_ns: lo que se ha dormido por ir adelantado. true: a 30. */
 bool lim_auto(LimAuto *a, uint64_t ahora_ms, uint64_t juego_ns, uint64_t libre_ns, unsigned flips);
+
+/* v0.20.56: el filtro que deja nítidas las texturas que se ven de lado (el piso, la
+ * pista). Encendido en todos los juegos; si la gráfica no alcanza ni a la resolución
+ * más baja (o a la que se pidió), se apaga solo y se vuelve a probar más tarde. */
+typedef struct DetAuto {
+    bool apagado;
+    uint64_t t, gpu_ns, desde, espera;
+    uint32_t gpu_n;
+    unsigned flips, mal, bien, cambios;
+} DetAuto;
+
+/* puede_bajar: la resolución todavía puede bajar sola (primero eso). */
+bool det_auto(DetAuto *a, uint64_t ahora_ms, uint64_t gpu_ns, uint32_t gpu_n, unsigned flips, bool puede_bajar);
