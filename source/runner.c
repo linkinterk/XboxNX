@@ -539,6 +539,29 @@ static void kernel_call(Runner *r)
     }
 }
 
+/* v0.20.55: el ISR de DirectSound recibe el aviso de una voz parada, la busca en
+ * su tabla y lee cuántas voces tiene su grupo sin mirar si está:
+ *   mov ecx, [ecx + eax*4 + tabla] / movzx edx, byte [ecx + 64h] /
+ *   movzx edx, word [ecx + edx*2 + 0Ah] / cmp eax, edx / jne fin
+ * Con una voz que ya soltó (o que nunca tuvo) lee de NULL y el juego se para. Ahí
+ * no hay nada que soltar: se sigue por donde iría si no fuera la última del
+ * grupo. Los registros cambian de un DirectSound a otro; los campos no. */
+static bool voz_nula(Runner *r)
+{
+    Cpu *c = &r->cpu;
+    uint8_t b[13];
+    if (!r->k->in_isr || c->fault_write || c->fault_addr != 0x64 || c->eip != c->stop_eip || !vm_read(c->vm, c->eip, b, sizeof(b)) ||
+        b[0] != 0x0F || b[1] != 0xB6 || (b[2] & 0xC0) != 0x40 || (b[2] & 7) == 4 || b[3] != 0x64 || c->r[b[2] & 7] || /* movzx r, [v + 64h] */
+        b[4] != 0x0F || b[5] != 0xB7 || (b[6] & 0xC7) != 0x44 || b[7] != (0x40 | (b[2] & 0x38) | (b[2] & 7)) || b[8] != 0x0A ||
+        b[9] != 0x3B || b[11] != 0x75 || b[12] > 0x7F) {
+        return false;
+    }
+    c->eip += sizeof(b) + b[12];
+    c->stop = CPU_RUNNING;
+    r->k->voces_nulas++;
+    return true;
+}
+
 RunState runner_slice(Runner *r, uint64_t max)
 {
     Kernel *k = r->k;
@@ -661,6 +684,9 @@ RunState runner_slice(Runner *r, uint64_t max)
             }
             r->kns_total += dt;
             prof_pop();
+            continue;
+        }
+        if (st == CPU_FAULT && voz_nula(r)) {
             continue;
         }
         r->state = RUN_CPU_STOP;

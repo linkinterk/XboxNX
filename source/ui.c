@@ -1401,6 +1401,14 @@ void ui_resumen_exit(Runner *r)
     if (r->end[0]) {
         fprintf(f, "Al salir · el juego terminó: %s\n", r->end);
     }
+    { /* v0.20.55 */
+        const char *foto;
+        unsigned su = apu_sueltas(&foto);
+        if (su || (r->k && r->k->voces_nulas)) {
+            fprintf(f, "Al salir · sonido: %u veces una voz suelta en una lista (%s) · %u avisos de una voz que el juego no tiene\n", su, foto,
+                    r->k ? r->k->voces_nulas : 0);
+        }
+    }
     if (r->k && r->k->vm && r->k->xbe_base) { /* v0.20.0: qué juego era y hasta dónde llegó */
         uint32_t cert = vm_rd32(r->k->vm, r->k->xbe_base + 0x118);
         const HwStats *h = hw_stats();

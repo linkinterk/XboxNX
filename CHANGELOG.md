@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.55
+
+- **El sonido crujía al abrir un juego, desde la 0.20.53.** El arreglo de los carros de Max Payne anota las funciones que devuelven su resultado en los flags, y por cada una recorría la tabla entera del código traducido: unos 4 milisegundos parado cada vez, unas 1500 veces en un juego grande, casi todas al arrancar. Ahora va directo a lo de esa función. Los juegos también arrancan con menos tirones.
+- **Max Payne se seguía parando después de la intro.** La 0.20.54 arregló un caso, pero no era el suyo. El chip de sonido avisaba de la voz 0, que el juego nunca usa, y el juego la buscaba en su tabla y se paraba. Ahora no se avisa de una voz que no está en ninguna lista. Y si a un juego le llega el aviso de una voz que no tiene, sigue: ahí no hay nada que soltar.
+- El informe de una parada dice cómo estaba el chip de sonido: sus registros, las listas de voces y las últimas órdenes.
+
 ## 0.20.54
 
 - **Max Payne se detenía en la intro.** Cuando un sonido termina, el chip de sonido le avisa al juego para que lo suelte. XboxNX volvía a poner ese aviso solo, justo después de que el juego lo confirmaba, o cuando el juego detenía el chip un momento. Casi siempre no pasaba nada; pero a veces el juego lo atendía otra vez, buscaba un sonido que ya había soltado y se paraba. Ahora cada aviso llega una sola vez, y el que ya no vale se quita. **Le podía pasar a cualquier juego**, en cualquier momento con sonido.

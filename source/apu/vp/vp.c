@@ -520,9 +520,26 @@ static void set_hrir_coeff_tar(MCPXAPUState *d, int channel, int coeff_idx,
     d->vp.hrtf.entries[entry].hrir[channel][coeff_idx] = int8_to_float(value);
 }
 
+/* v0.20.55: las últimas órdenes al procesador de voces, para el informe de una
+ * parada (con fe_spin). */
+#define VP_HIST 96u
+static struct {
+    uint16_t m;
+    uint32_t a, us;
+} g_hist[VP_HIST];
+static unsigned g_nhist;
+static unsigned g_sueltas; /* voces que se encontraron en una lista sin estar en ella */
+static char g_suelta_foto[700]; /* cómo estaban las listas la primera vez */
+
 static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 {
     unsigned int slot;
+
+    if (method <= NV1BA0_PIO_VOICE_PAUSE || method == SE2FE_IDLE_VOICE) { /* encender, apagar, listas y avisos: las demás son cientos */
+        g_hist[g_nhist % VP_HIST].m = (uint16_t)method;
+        g_hist[g_nhist % VP_HIST].a = argument;
+        g_hist[g_nhist++ % VP_HIST].us = (uint32_t)(nc_ke_now_ns() / 1000);
+    }
 
 
     //assert((d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) == 0);
@@ -2626,6 +2643,51 @@ static void idle_report(MCPXAPUState *d, const uint16_t *idle, unsigned n)
     apu_spin_unlock(&d->vp.fe_spin);
 }
 
+/* Las tres listas: el principio y las voces por las que pasan (* la que está
+ * encendida) con el enlace de la última. */
+static unsigned vp_foto(MCPXAPUState *d, uint8_t *c, char *o, unsigned n)
+{
+    unsigned l = 0;
+    if (!c) {
+        return (unsigned)snprintf(o, n, "sin tabla de voces");
+    }
+    for (int k = 0; k < 3 && l + 40 < n; k++) {
+        uint32_t v = d->regs[voice_list_regs[k].top];
+        l += (unsigned)snprintf(o + l, n - l, "%slista %d: %X", k ? " · " : "", k, v);
+        for (unsigned i = 0; i < 24 && v < MCPX_HW_MAX_VOICES && l + 24 < n; i++) {
+            uint32_t s = voice_get_mask_nolock(d, c, (uint16_t)v, NV_PAVS_VOICE_PAR_STATE, NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
+            uint32_t e = voice_get_mask_nolock(d, c, (uint16_t)v, NV_PAVS_VOICE_TAR_PITCH_LINK,
+                                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
+            l += (unsigned)snprintf(o + l, n - l, "%s>%X", s ? "*" : "", e);
+            if (e == v) {
+                break;
+            }
+            v = e;
+        }
+    }
+    return l;
+}
+
+unsigned mcpx_apu_vp_sueltas(const char **foto)
+{
+    *foto = g_suelta_foto;
+    return g_sueltas;
+}
+
+void mcpx_apu_vp_diag(MCPXAPUState *d, char *o, unsigned n)
+{
+    unsigned l = vp_foto(d, apu_ld_acq(&d->vp.voice_cache), o, n);
+    if (g_sueltas && l + 40 < n) {
+        l += (unsigned)snprintf(o + l, n - l, "\nvoces sueltas en una lista: %u; la primera vez: %s", g_sueltas, g_suelta_foto);
+    }
+    if (l + 40 < n) {
+        l += (unsigned)snprintf(o + l, n - l, "\nórdenes a las voces (orden=valor@us):");
+    }
+    for (unsigned i = g_nhist > VP_HIST ? g_nhist - VP_HIST : 0; i < g_nhist && l + 40 < n; i++) {
+        l += (unsigned)snprintf(o + l, n - l, " %X=%X@%u", g_hist[i % VP_HIST].m, g_hist[i % VP_HIST].a, g_hist[i % VP_HIST].us);
+    }
+}
+
 void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 {
     memset(d->vp.sample_buf, 0, sizeof(d->vp.sample_buf));
@@ -2680,6 +2742,18 @@ void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_P
                 voice_work_enqueue(d, v, list);
                 break;
             case VOICE_IDLE:
+                /* v0.20.55: enlazada a sí misma: así deja DirectSound la que no
+                 * está en ninguna lista. Aquí se llegó por un enlace o un
+                 * principio de lista que no vale; avisar de ella hace que el
+                 * juego busque una voz que no tiene (Max Payne se paraba en
+                 * 37EFE6 con la voz 0, que nunca enciende). La lista acaba aquí. */
+                if (d->regs[next] == v) {
+                    if (!g_sueltas++) {
+                        vp_foto(d, c, g_suelta_foto, sizeof(g_suelta_foto));
+                    }
+                    d->regs[next] = 0xFFFF;
+                    break;
+                }
                 if (nidle < ARRAY_SIZE(idle)) {
                     idle[nidle++] = (uint16_t)v;    /* reported below (idle_report) */
                 }

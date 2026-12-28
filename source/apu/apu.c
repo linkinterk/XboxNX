@@ -699,6 +699,23 @@ bool apu_next_frame(uint64_t *ns)
     return true;
 }
 
+void apu_diag(char *o, unsigned n)
+{
+    MCPXAPUState *d = __atomic_load_n(&g_state, __ATOMIC_ACQUIRE);
+    if (!d) {
+        snprintf(o, n, "sin chip de sonido");
+        return;
+    }
+    int l = snprintf(o, n, "ISTS %X IEN %X FECTL %X FEDEC %X(%X) FETFORCE1 %X SECTL %X voces en %X · línea %d · cuadro %.1f ms, juego %.1f ms · en cola %u\n",
+                     d->regs[NV_PAPU_ISTS], d->regs[NV_PAPU_IEN], d->regs[NV_PAPU_FECTL], d->regs[NV_PAPU_FEDECMETH],
+                     d->regs[NV_PAPU_FEDECPARAM], d->regs[NV_PAPU_FETFORCE1], d->regs[NV_PAPU_SECTL], d->regs[NV_PAPU_VPVADDR],
+                     g_irq, g_next_frame_ns / 1e6, nc_ke_now_ns() / 1e6, g_qh - g_qt);
+    if (l > 0 && (unsigned)l < n) {
+        mcpx_apu_vp_diag(d, o + l, n - (unsigned)l);
+    }
+}
+unsigned apu_sueltas(const char **foto) { return mcpx_apu_vp_sueltas(foto); }
+
 bool apu_irq(void) { return __atomic_load_n(&g_irq, __ATOMIC_RELAXED); }
 
 /* v0.18.70: el hilo de los cuadros todavía tiene cuadros por hacer (un bucle

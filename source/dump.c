@@ -2,6 +2,7 @@
  * XboxNX — volcado del estado (botón − en el registro de la ejecución).
  */
 #include "dump.h"
+#include "apu/apu.h"
 #include "gpu.h"
 
 #include <errno.h>
@@ -69,6 +70,14 @@ static void text(FILE *f, const Runner *r)
     }
     fprintf(f, "\nIRQL %u  in_isr %d in_dpc %d  ndpc %u  isr %u dpc %u  cur %d\n", *vm_host(vm, K_KPCR_VA + 0x24),
             k->in_isr, k->in_dpc, k->ndpc, k->isrs_run, k->dpcs_run, k->cur);
+    {
+        static char ap[4096]; /* v0.20.55 */
+        apu_diag(ap, sizeof(ap));
+        fprintf(f, "SONIDO %s\n", ap);
+        if (k->voces_nulas) {
+            fprintf(f, "avisos de una voz que el juego no tiene: %u\n", k->voces_nulas);
+        }
+    }
     fprintf(f, "archivos: %u lecturas %llu bytes, %u escrituras, %u abiertos; fallidas %u, última %s\n", k->reads,
             (unsigned long long)k->bytes_read, k->writes, k->files_open, k->open_fails, k->last_fail);
     fprintf(f, "\nFIRMAS\n%s\n", k->sigs[0] ? k->sigs : "(ninguna)\n");

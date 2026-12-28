@@ -43,6 +43,10 @@ uint64_t apu_espera(uint64_t max); /* espera de verdad a que el hilo del sonido 
  * la mezcla directa de las voces. Vale desde el próximo apu_init. */
 void apu_set_dsp(bool on);
 const ApuStats *apu_stats(void);
+/* v0.20.55: cómo está el chip (registros, listas de voces, últimas órdenes),
+ * para el informe de una parada; y cuántas voces sueltas aparecieron. */
+void apu_diag(char *o, unsigned n);
+unsigned apu_sueltas(const char **foto);
 void apu_set_output(ApuOutFn fn, void *ctx);
 
 #endif

@@ -263,6 +263,7 @@ typedef struct Kernel {
     int isr_thread;              /* hilo del kernel que corre los ISR, -1 sin crear */
     int isr_from;                /* hilo interrumpido a DISPATCH_LEVEL o más (+1; 0 ninguno) */
     bool in_isr;
+    unsigned voces_nulas; /* v0.20.55: avisos de una voz que el juego no tiene (runner.c) */
     unsigned isrs_run;
     uint64_t idle_ns_skipped;    /* tiempo virtual saltado en bucles de espera */
     uint64_t skip_busy_ns, skip_busy_total; /* v0.22.10: de él, con el push buffer en marcha (en este cuadro; en total) */

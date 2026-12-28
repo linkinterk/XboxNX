@@ -3189,7 +3189,7 @@ static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
     if (!fl_peek(c, ret, FL_ALL, 2, &sn)) {
         return;
     }
-    uint32_t todo[32], seen[96], lo = fn, hi = fn;
+    uint32_t todo[32], seen[96];
     unsigned nt = 0, ns = 0;
     bool added = false;
     todo[nt++] = fn;
@@ -3205,8 +3205,6 @@ static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
                 break;
             }
             seen[ns++] = a;
-            lo = a < lo ? a : lo;
-            hi = a > hi ? a : hi;
             if (in.fn == x_ret) {
                 if (!is_flret(a)) {
                     flret_pon(a);
@@ -3226,9 +3224,14 @@ static void flret_call(Cpu *c, uint32_t fn, uint32_t ret)
     if (!added || !c->blocks) {
         return;
     }
-    for (unsigned k = 0; k < BLK_HASH; k++) {
-        for (Block *t = ((BlockSlot *)c->blocks)[k].b; t; t = t->next) {
-            if (t->n && t->jit && t->eip <= hi && t->in[t->n - 1].start >= lo) {
+    /* v0.20.55: los bloques de fn, uno por uno: empiezan en alguna de las
+     * instrucciones vistas. Antes se recorría toda la tabla de bloques (medio
+     * millón de casillas) por cada función anotada: 1500 pausas de varios
+     * milisegundos mientras arranca un juego grande, que cortaban el sonido. */
+    for (unsigned k = 0; k < ns; k++) {
+        const uint32_t a = seen[k];
+        for (Block *t = ((BlockSlot *)c->blocks)[(a ^ (a >> 16)) & (BLK_HASH - 1)].b; t; t = t->next) {
+            if (t->eip == a && t->n && t->jit) {
                 jit_kill(t);
                 c->st_flret++;
             }

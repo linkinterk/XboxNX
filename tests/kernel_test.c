@@ -2124,6 +2124,103 @@ static void dpc_espera_tests(void)
     }
 }
 
+/* v0.20.55: el aviso de una voz que DirectSound no tiene en su tabla. Max Payne
+ * se paraba en la intro: su ISR lee de la voz sin mirar si está. Y una lista de
+ * voces que llega a una suelta (enlazada a sí misma) no avisa de ella. */
+static void voz_nula_tests(void)
+{
+    const uint32_t A = 0xFE800000u, KI = SCRATCH + 0x640, TAB = 0x00F80000u, N1 = SCRATCH + 0x5E0, VOZ = 0x280000u;
+    uint32_t v;
+#define AW(o, val) (v = (val), hw_mmio(&k, A + (o), 4, true, &v))
+    for (int modo = 0; modo < 3; modo++) { /* 0: la voz 64, que no está en la tabla; 1: sí está; 2: listas que llevan a la voz 0, suelta */
+        g_pc = 0;
+        uint32_t f = here();
+        b1(0x8B); b1(0x44); b1(0x24); b1(0x04);                  /* mov eax, [esp + 4] */
+        b1(0x8B); b1(0x8C); b1(0x81); d4(0x2C4);                 /* mov ecx, [ecx + eax*4 + 2C4h] */
+        b1(0x0F); b1(0xB6); b1(0x51); b1(0x64);                  /* movzx edx, byte [ecx + 64h] */
+        b1(0x0F); b1(0xB7); b1(0x54); b1(0x51); b1(0x0A);        /* movzx edx, word [ecx + edx*2 + 0Ah] */
+        b1(0x3B); b1(0xC2);                                      /* cmp eax, edx */
+        b1(0x75); b1(0x06);                                      /* jne fin */
+        b1(0xFF); b1(0x05); d4(N1 + 4);                          /* inc dword [soltadas] */
+        b1(0xC2); b1(0x04); b1(0x00);                            /* fin: ret 4 */
+        uint32_t isr = here();
+        b1(0xA1); d4(A + 0x1000);                                /* mov eax, [ISTS] */
+        store_eax(A + 0x1000);
+        b1(0xA8); b1(0x10);                                      /* test al, 10h */
+        b1(0x74); unsigned j = g_pc; b1(0);                      /* je fuera */
+        b1(0xFF); b1(0x05); d4(N1);                              /* inc dword [avisos] */
+        b1(0xFF); b1(0x35); d4(A + 0x1304);                      /* push dword [FEDECPARAM] */
+        b1(0xB9); d4(TAB);                                       /* mov ecx, TAB */
+        b1(0xE8); d4(f - (here() + 4));
+        b1(0xA1); d4(A + 0x1100);                                /* mov eax, [FECTL] */
+        b1(0x25); d4(0xFFFFFF1Fu);                               /* and eax: sigue */
+        store_eax(A + 0x1100);
+        g_code[j] = (uint8_t)(g_pc - j - 1);
+        b1(0xB8); d4(1);
+        b1(0xC2); b1(0x08); b1(0x00);
+        uint32_t main_va = here();
+        push(0); push(0); push(21); push(0x35); push(0); push(isr); push(KI);
+        kcall("KeInitializeInterrupt");
+        push(KI);
+        kcall("KeConnectInterrupt");
+        uint32_t lazo = here();
+        push(N1 + 0xC); push(0); push(0);
+        kcall("KeDelayExecutionThread");
+        b1(0xFF); b1(0x0D); d4(N1 + 8);                          /* dec dword [vueltas] */
+        b1(0x75); b1((uint8_t)(lazo - (here() + 1)));
+        push(7);
+        kcall("HalReturnToFirmware");
+        boot(main_va);
+        CHECK(vm_alloc_at(&vm, TAB, 0x1000));
+        wr(N1, 0), wr(N1 + 4, 0), wr(N1 + 8, 10), wr(N1 + 0xC, 0u - 10000), wr(N1 + 0x10, 0xFFFFFFFFu); /* 10 ms */
+        for (uint32_t i = 0; i < 0x2C4 + 1024; i += 4) {
+            wr(TAB + i, 0);
+        }
+        if (modo == 1) { /* un objeto con una voz, la 64 */
+            const uint32_t O = TAB + 0x800;
+            wr(O + 0x64, 1), wr(O + 0x0C, 64), wr(TAB + 0x2C4 + 64 * 4, O);
+        }
+        memset(vm.ram + VOZ, 0, 256 * 128);
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t e = i;
+            memcpy(vm.ram + VOZ + i * 128 + 0x7C, &e, 4);
+        }
+        AW(0x1100, 0x88), AW(0x2000, 0);
+        for (int i = 0; i < 3; i++) {
+            AW(0x2054 + i * 0xC, modo == 2 && i == 1 ? 0 : 0xFFFF);
+        }
+        AW(0x202C, VOZ), AW(0x1504, 0x8000), AW(0x1000, 0xFFFFFFFFu), AW(0x1004, 0xAFB);
+        AW(0x1100, 0), AW(0x2000, 0x0F);
+        const char *foto;
+        const unsigned su = apu_sueltas(&foto);
+        if (modo < 2) {
+            AW(0x20120, 0x1FFFF), AW(0x20124, 64), AW(0x20128, 64); /* encendida y apagada */
+        }
+        RunState st = runner_slice(&g_run, 900000000);
+        CHECK(st == RUN_SYSTEM_STOP);
+        if (modo == 0) {
+            CHECK(rd(N1) >= 1 && rd(N1 + 4) == 0 && k.voces_nulas == rd(N1));
+        } else if (modo == 1) {
+            CHECK(rd(N1) >= 1 && rd(N1 + 4) == rd(N1) && k.voces_nulas == 0);
+        } else {
+            CHECK(rd(N1) == 0 && k.voces_nulas == 0 && apu_sueltas(&foto) > su && strstr(foto, "lista 1: 0>0"));
+        }
+        printf("5 avisos de voces paradas (modo %d): %u, soltadas %u, de una voz que no está %u, sueltas en una lista %u\n", modo, rd(N1),
+               rd(N1 + 4), k.voces_nulas, apu_sueltas(&foto) - su);
+        static char ap[4096];
+        apu_diag(ap, sizeof(ap));
+        if (getenv("VER_SONIDO")) {
+            printf("%s\n", ap);
+        }
+        CHECK(strstr(ap, "FECTL") && strstr(ap, "lista 2") && (modo == 2 || strstr(ap, " 124=40@")));
+        for (int i = 0; i < 3; i++) {
+            AW(0x2054 + i * 0xC, 0xFFFF);
+        }
+        AW(0x1004, 0), AW(0x2000, 0), AW(0x1504, 0);
+    }
+#undef AW
+}
+
 /* v0.20.26: un hilo que no para (Conker, pintando la barra de carga) y otro de
  * menos prioridad con trabajo: cargando, la mitad del tiempo es suyo; y cuando
  * el primero solo espera a la GPU, todo. */
@@ -3724,6 +3821,7 @@ int main(int argc, char **argv)
     extra_tests();
     flat_tests();
     dpc_espera_tests();
+    voz_nula_tests();
     carga_tests();
     espera_pasada_tests();
     mira_tests();
