@@ -134,7 +134,7 @@ int main(int argc, char **argv)
         uint32_t v = g_f[g_fix[i].f] - (CODE + g_fix[i].at + 4);
         memcpy(g_code + g_fix[i].at, &v, 4);
     }
-    if (!vm_init(&vm) || !vm_alloc_at(&vm, CODE, (g_pc + 4095) & ~4095u) || !vm_alloc_at(&vm, DATA, 0x1000) ||
+    if (!vm_init(&vm) || !vm_alloc_at(&vm, CODE, (g_pc + 4095) & ~4095u) || !vm_alloc_at(&vm, DATA, 0x2000) ||
         !vm_alloc_at(&vm, PILA, 0x20000) || !vm_alloc_at(&vm, OBJ, (kb * 1024 + 8191) & ~4095u)) {
         printf("sin memoria\n");
         return 1;
@@ -152,7 +152,7 @@ int main(int argc, char **argv)
     c.use_blocks = true;
     c.jit_hot = 2;
     c.fpu_cw = 0x027F;
-    c.r[R_ESP] = PILA + 0x1FF00;
+    c.r[R_ESP] = PILA + 0x1E000; /* la última página no: la que sigue no existe */
     c.eip = main_va;
     double t0 = seg();
     while (seg() - t0 < dura) { /* que se traduzca */
@@ -169,9 +169,9 @@ int main(int argc, char **argv)
     double t2 = seg();
     CpuJitStats s;
     cpu_jit_stats(&s);
-    printf("%u funciones, %u KB del x86, %u KB de objetos: %.0f M instrucciones por segundo (%s; %llu bloques, %.1f MB que corren; %u sin grupos, %u por x87, %u por flags)\n",
+    printf("%u funciones, %u KB del x86, %u KB de objetos: %.0f M instrucciones por segundo (%s; %llu bloques, %.1f MB que corren; %u sin grupos, %u por x87, %u por flags; %.1f búsquedas cada 1000)\n",
            (unsigned)g_nf, (unsigned)(g_pc >> 10), (unsigned)kb, (double)(c.icount - i0) / 1e6 / (t2 - t1), cpu_stop_text(p),
-           (unsigned long long)s.compiled, (double)s.corre / 1048576.0, c.st_nogrp, c.st_x87miss, c.st_flret);
+           (unsigned long long)s.compiled, (double)s.corre / 1048576.0, c.st_nogrp, c.st_x87miss, c.st_flret, 1000.0 * (double)c.st_busca / (double)c.icount);
     if (getenv("VOLCAR")) { /* el código, para mirarlo */
         uintptr_t rx;
         size_t n;

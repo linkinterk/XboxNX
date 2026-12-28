@@ -1699,7 +1699,8 @@ typedef struct Block {
     void *old_chain, *old_fast; /* las entradas de su traducción anterior (jit_kill) */
     uint32_t old_epoch;
     uint8_t x87miss;      /* v0.22.14: veces que el x87 no estaba como al traducir */
-    bool nogrp;           /* v0.22.14: sus accesos, uno a uno (un grupo falló) */
+    uint16_t nogrp;       /* v0.22.14: un grupo falló: los accesos con ese registro, uno a uno (v0.20.50: un bit
+                           * por registro, 8 las direcciones fijas; antes, todos los del bloque) */
     uint32_t jcnt;        /* su contador de veces en el JIT (g_jcnt) */
     bool spin;            /* un bucle sobre sí mismo que solo lee y compara */
     uint32_t jit_epoch;   /* del búfer del JIT en que se tradujo */
@@ -2888,7 +2889,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
     } else if (!old || nb->eip != eip) {
         nb->old_chain = NULL;
     }
-    nb->nogrp = false;
+    nb->nogrp = 0;
     nb->x87miss = 0;
     nb->eip = eip;
     nb->ppage = pp;

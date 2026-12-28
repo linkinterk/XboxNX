@@ -86,6 +86,7 @@ static struct {
     uintptr_t enter_rx, epi_rx; /* el prólogo y el epílogo comunes */
     uintptr_t resolve_rx; /* v0.18.61: busca el bloque de una salida fija y la une */
     uintptr_t same_rx;    /* v0.18.62: lo mismo dentro de la misma página (a la entrada rápida) */
+    uintptr_t ret_rx, retn_rx; /* v0.20.50: el final de todos los ret (w9 = EIP; retn: w12 = dónde estaba en la pila) */
     uintptr_t nada_rx;    /* v0.20.50: una casilla de vuelta sin usar: al despachador con el EIP de w9 */
     uintptr_t ic_rx;      /* v0.18.63: busca un EIP variable (ret, saltos indirectos) y lo guarda en la caché del bloque */
 #ifdef __SWITCH__
@@ -119,10 +120,14 @@ static bool jit_init(void)
     g_jit.rx = jitGetRxAddr(&g_jit.j);
 #else
     g_jit.size = JIT_SIZE_MAX;
-    void *p = mmap(NULL, g_jit.size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    uint8_t *p = mmap(NULL, g_jit.size + (2u << 20), PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) {
         return false;
     }
+    p = (uint8_t *)(((uintptr_t)p + (2u << 20) - 1) & ~(uintptr_t)((2u << 20) - 1));
+#ifdef MADV_HUGEPAGE
+    madvise(p, g_jit.size, MADV_HUGEPAGE); /* v0.20.50: como en la Switch (para medir) */
+#endif
     g_jit.rw = g_jit.rx = p;
 #endif
     g_jit.ok = true;
@@ -1068,6 +1073,9 @@ static bool hp_access(Em *e, bool write)
     const Insn *in = e->cur_in;
     if (!e->grp || !in || in->index != NOREG || in->fs || e->ea_mark != e->p || e->ea_in != in) {
         return false;
+    }
+    if (e->cur_b->nogrp & (1u << (in->base < 8 ? in->base : 8))) {
+        return false; /* v0.20.50: solo los de ese registro */
     }
     bool stk = in->base == R_ESP;
     int32_t d = (int32_t)in->disp;
@@ -3090,6 +3098,8 @@ static void jit_kill(Block *b)
 /* Un grupo de accesos no pudo ir directo (su página, o la que sigue, no es
  * RAM normal): sale antes de la instrucción i y el bloque se traduce otra vez
  * mirando cada acceso. */
+static inline uint16_t grp_bit(uint8_t base) { return (uint16_t)(1u << (base < 8 ? base : 8)); }
+
 static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t iw)
 {
     uint32_t i = iw & 0xFFu;
@@ -3100,7 +3110,7 @@ static uint32_t jit_nogrp(Cpu *c, const Insn *in, uint32_t iw)
             if (iw >> 22 & 1u) { /* el x87 no estaba como al traducir: otra vez con lo de ahora */
                 t->x87miss++;
             } else {
-                t->nogrp = true;
+                t->nogrp |= grp_bit(in->base);
             }
             jit_kill(t);
         }
@@ -3764,6 +3774,41 @@ static bool jit_compile(Cpu *c, Block *b)
             intptr_t d = ((intptr_t)g_jit.epi_rx - (intptr_t)em_rx(&s0)) >> 2;
             E(&s0, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo */
         }
+        /* v0.20.50: el final de un ret, uno para todos (antes, 24 palabras en cada
+         * uno): el "ret" se adivina con la pila del procesador, no por su sitio */
+        g_jit.ret_rx = em_rx(&s0);
+        subwi(&s0, W12, k_rmap[R_ESP], 4);
+        g_jit.retn_rx = em_rx(&s0);
+        {
+            uint32_t *x1 = s0.p;
+            E(&s0, 0xB6F80000u | 23u | 0x01000000u); /* tbnz x23, #63 */
+            E(&s0, 0x39400000u | 24u << 5 | W10);    /* ldrb w10, [x24] */
+            uint32_t *x2 = fwd_cb(&s0, J_CBNZ, W10);
+            pv_slot(&s0, W12);
+            ldrw(&s0, W11, W12, OFF(pv) + 8);
+            ldrx(&s0, W13, W12, OFF(pv));
+            cmpw(&s0, W11, W9);
+            uint32_t *no = fwd_bcond(&s0, COND_NE);
+            E(&s0, 0xD65F0000u | 13u << 5);          /* ret x13 */
+            patch(&s0, no);                          /* otra vuelta: en la tabla */
+            ldrx(&s0, W10, XC, OFF(st_busca));
+            E(&s0, 0x9100054Au);
+            strx(&s0, W10, XC, OFF(st_busca));
+            E(&s0, 0x4A49412Au);                     /* eor w10, w9, w9, lsr #16 */
+            E(&s0, 0x1200454Au);                     /* and w10, w10, #0x3FFFF */
+            movx(&s0, W11, (uint64_t)(uintptr_t)g_jtab);
+            E(&s0, 0x8B0A116Bu);                     /* add x11, x11, x10, lsl #4 */
+            ldrw(&s0, W12, W11, 0);
+            cmpw(&s0, W12, W9);
+            uint32_t *x3 = fwd_bcond(&s0, COND_NE);
+            ldrx(&s0, W13, W11, 8);
+            uint32_t *x4 = fwd_cb(&s0, J_CBZ | 0x80000000u, W13);
+            E(&s0, 0xD61F0000u | 13u << 5);          /* br x13 */
+            patch(&s0, x1);
+            patch(&s0, x2);
+            patch(&s0, x3);
+            patch(&s0, x4);
+        }
         g_jit.nada_rx = em_rx(&s0);
         strw(&s0, W9, XC, OFF(eip));
         movw(&s0, X0, 0);
@@ -3783,7 +3828,7 @@ static bool jit_compile(Cpu *c, Block *b)
         g_jit_lento = l ? atoi(l) : 0;
     }
     if (g_pv_on < 0) {
-        g_pv_on = getenv("CPU_SIN_VUELTAS") == NULL;
+        g_pv_on = getenv("CPU_SIN_VUELTAS") == NULL ? getenv("CPU_RET_LARGO") ? 2 : 1 : 0;
     }
     if (g_jit_no_x87 < 0) {
         g_jit_no_x87 = getenv("CPU_SIN_X87") != NULL;
@@ -3843,7 +3888,7 @@ static bool jit_compile(Cpu *c, Block *b)
         }
         /* v0.18.88: la memoria plana si la hay y no falló ningún tramo (entonces la pila podría no estar) */
         e.flat = g_jit_flat && c->vm->flat && c->vm->fslow && !c->vm->flat_fails;
-        e.grp = e.flat && g_link_on && !b->nogrp && !g_jit_lento && !g_jit_no_grp;
+        e.grp = e.flat && g_link_on && !g_jit_lento && !g_jit_no_grp;
         {
             unsigned nx = 0;
             for (unsigned i = 0; i < b->n; i++) {
@@ -3894,7 +3939,11 @@ static bool jit_compile(Cpu *c, Block *b)
         /* etapa 5: en vez de contar (leer, sumar, escribir), dice qué bloque
          * corre; un hilo aparte (sampler.c) lo muestrea */
         uint32_t cnt = 0;
-        {
+        static int noperf = -1;
+        if (noperf < 0) {
+            noperf = getenv("CPU_SIN_PERFIL") != NULL;
+        }
+        if (!noperf) {
             /* v0.22.14: jit_cur = &hdr.eip (2 instrucciones, no 3) */
             intptr_t d = (intptr_t)((uintptr_t)g_jit.rx + data_off + offsetof(JHdr, eip)) - (intptr_t)em_rx(&e);
             E(&e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | W9); /* adr x9 */
@@ -4065,9 +4114,10 @@ static bool jit_compile(Cpu *c, Block *b)
             }
         }
         /* un EIP variable (ret...): lo busca; w9 = ese EIP */
-        bool look_on = !g_link_on || !(e.fj || fixed);
+        bool look_on = !g_link_on || !(e.fj || fixed), side_mem = false;
         for (unsigned k = 0; k < nside; k++) {
             look_on = look_on || !side_tgt[k];
+            side_mem = side_mem || !side_tgt[k]; /* una salida que también usa este final */
         }
         if (!e.eip_w9) {
             ldrw(&e, W9, XC, OFF(eip));
@@ -4076,6 +4126,13 @@ static bool jit_compile(Cpu *c, Block *b)
         uint32_t *miss1 = NULL, *miss2 = NULL;
         if (!look_on) {
             e.p = look - (e.eip_w9 ? 0 : 1);
+        } else if (g_link_on && g_pv_on == 1 && e.eip_w9 && b->in[b->n - 1].fn == x_ret && b->in[b->n - 1].imm < 4092 && !side_mem) {
+            uint32_t im = b->in[b->n - 1].imm; /* v0.20.50 */
+            if (im) {
+                subwi(&e, W12, k_rmap[R_ESP], 4 + im);
+            }
+            intptr_t d = ((intptr_t)(im ? g_jit.retn_rx : g_jit.ret_rx) - (intptr_t)em_rx(&e)) >> 2;
+            E(&e, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu));
         } else {
         const Insn *vi = &b->in[b->n - 1];
         uint32_t *pv_adr = NULL;
