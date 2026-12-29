@@ -58,12 +58,13 @@ bool vm_init(Vm *vm)
     }
     vm->pt = calloc(VPAGES, sizeof(uint32_t));
     vm->used = calloc(PPAGES, 1);
+    vm->fija = calloc(PPAGES, 1);
     vm->code = calloc(PPAGES, 1);
     vm->gen = calloc(PPAGES, sizeof(uint32_t));
     vm->cbits = calloc(PPAGES, sizeof(uint8_t *));
     vm->vgen = calloc(VPAGES, sizeof(uint32_t));
     vm->rev = calloc(PPAGES, sizeof(uint32_t));
-    if (!vm->vgen || !vm->rev || !vm->ram || !vm->pt || !vm->used || !vm->code || !vm->gen || !vm->cbits) {
+    if (!vm->vgen || !vm->rev || !vm->ram || !vm->pt || !vm->used || !vm->fija || !vm->code || !vm->gen || !vm->cbits) {
         vm_free(vm);
         return false;
     }
@@ -119,6 +120,7 @@ void vm_free(Vm *vm)
     free(vm->rev);
     free(vm->pt);
     free(vm->used);
+    free(vm->fija);
     free(vm->code);
     free(vm->gen);
     free(vm->vgen);
@@ -284,14 +286,19 @@ void vm_free_phys(Vm *vm, uint32_t pa, uint32_t size)
     for (uint32_t i = 0; i < n && first + i < PPAGES; i++) {
         if (vm->used[first + i] && first + i != 0) {
             vm->used[first + i] = 0;
+            vm->fija[first + i] = 0;
             vm->pages_used--;
             vm_touch(vm, first + i);
         }
     }
 }
 
+static uint32_t g_cambios;
+uint32_t vm_cambios(void) { return __atomic_load_n(&g_cambios, __ATOMIC_RELAXED); }
+
 void vm_unmap(Vm *vm, uint32_t va, uint32_t len)
 {
+    __atomic_add_fetch(&g_cambios, 1, __ATOMIC_RELAXED);
     uint64_t end = ((uint64_t)va + len + VM_PAGE - 1) & ~(uint64_t)(VM_PAGE - 1);
     uint32_t v0 = va / VM_PAGE, v1 = (uint32_t)(end / VM_PAGE), lo = 0, hi = 0;
     if (vm->flat && v1 > v0) {
@@ -324,8 +331,106 @@ uint32_t vm_free_pages(const Vm *vm)
     return PPAGES - vm->pages_used;
 }
 
+/* v0.20.56: un bloque de páginas seguidas cuando no hay tantas libres juntas. El
+ * kernel del Xbox corre a otra parte las que estorban: las de la memoria virtual del
+ * juego, que él ve por la tabla de páginas y no se entera. Por eso existen
+ * MmLockUnlockBufferPages y MmLockUnlockPhysicalPage: una página cuya dirección
+ * física la usa un aparato se fija para que no la muevan (vm->fija).
+ * Se elige el lugar donde hay que mover menos. */
+typedef struct {
+    uint32_t v, p;
+} Mueve;
+static int por_v(const void *a, const void *b)
+{
+    uint32_t x = ((const Mueve *)a)->v, y = ((const Mueve *)b)->v;
+    return x < y ? -1 : x > y;
+}
+uint32_t vm_junta(Vm *vm, uint32_t size, uint32_t lo, uint32_t hi, uint32_t align)
+{
+    uint32_t n = (size + VM_PAGE - 1) / VM_PAGE;
+    n = n ? n : 1;
+    if (!vm->rev || vm_free_pages(vm) < n) {
+        return VM_NO_PHYS; /* de verdad no hay */
+    }
+    const uint32_t step = align > VM_PAGE ? align / VM_PAGE : 1;
+    const uint32_t last = (hi && hi < VM_RAM_SIZE ? hi : VM_RAM_SIZE) / VM_PAGE;
+    uint32_t first = (lo + VM_PAGE - 1) / VM_PAGE;
+    first = (first + step - 1) / step * step;
+    uint32_t *sum = malloc((PPAGES + 1) * 2 * sizeof(uint32_t)), *no = sum + PPAGES + 1; /* ocupadas, y las que no se mueven, hasta p */
+    Mueve *m = malloc((n + 1) * sizeof(Mueve));
+    if (!sum || !m) {
+        free(sum), free(m);
+        return VM_NO_PHYS;
+    }
+    sum[0] = no[0] = 0;
+    for (uint32_t p = 0; p < PPAGES; p++) {
+        const uint32_t v = vm->rev[p];
+        const bool mueve = v && vm->pt[v - 1] == p + 1 && !(vm->fija[p] & 127);
+        /* de una que el juego preguntó dónde está, mejor ni acercarse: solo si no hay otra */
+        sum[p + 1] = sum[p] + (vm->used[p] ? vm->fija[p] ? 4096 : 1 : 0);
+        no[p + 1] = no[p] + (vm->used[p] && !mueve);
+    }
+    uint32_t mejor = VM_NO_PHYS, menos = ~0u;
+    for (uint32_t p = first; p + n <= last; p += step) {
+        if (no[p + n] == no[p] && sum[p + n] - sum[p] < menos) {
+            menos = sum[p + n] - sum[p];
+            mejor = p;
+        }
+    }
+    free(sum);
+    if (mejor == VM_NO_PHYS) {
+        free(m);
+        return VM_NO_PHYS;
+    }
+    unsigned k = 0;
+    for (uint32_t p = mejor; p < mejor + n; p++) {
+        if (vm->used[p]) {
+            m[k++] = (Mueve){vm->rev[p] - 1, p};
+        }
+    }
+    /* en el orden en que las ve el juego, a las libres más altas en orden: las
+     * que iban seguidas casi siempre lo siguen (menos tramos en la ventana) */
+    qsort(m, k, sizeof(Mueve), por_v);
+    uint32_t d = PPAGES;
+    for (unsigned falta = k; falta;) {
+        d--;
+        falta -= !vm->used[d] && (d < mejor || d >= mejor + n);
+    }
+    for (unsigned i = 0; i < k;) {
+        unsigned j = i + 1;
+        while (j < k && m[j].v == m[j - 1].v + 1) {
+            j++;
+        }
+        uint32_t a = 0, b = 0;
+        if (vm->flat) {
+            flat_unmap_range(vm, m[i].v, m[j - 1].v + 1, &a, &b);
+        }
+        for (; i < j; i++) {
+            while (vm->used[d] || (d >= mejor && d < mejor + n)) {
+                d++;
+            }
+            const uint32_t v = m[i].v, p = m[i].p;
+            memcpy(vm->ram + (size_t)d * VM_PAGE, vm->ram + (size_t)p * VM_PAGE, VM_PAGE);
+            vm_touch(vm, p); /* lo traducido de esta página ya no vale */
+            vm_touch(vm, d);
+            vm->used[d] = 1, vm->used[p] = 0;
+            vm->rev[p] = 0, vm->rev[d] = v + 1;
+            vm->pt[v] = d + 1;
+            vm->vgen[v]++;
+            vm->movidas++;
+        }
+        if (vm->flat) {
+            flat_map_range(vm, a, b);
+        }
+    }
+    free(m);
+    mark(vm, mejor, n);
+    return mejor * VM_PAGE;
+}
+
 bool vm_alloc_at(Vm *vm, uint32_t va, uint32_t len)
 {
+    __atomic_add_fetch(&g_cambios, 1, __ATOMIC_RELAXED);
     if (!len) {
         return true;
     }

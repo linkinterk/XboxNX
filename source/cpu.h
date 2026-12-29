@@ -154,6 +154,21 @@ void cpu_free(Cpu *c);
 void cpu_jit_exit(void);
 /* Ejecuta hasta max instrucciones o hasta parar; devuelve el motivo. */
 CpuStop cpu_run(Cpu *c, uint64_t max);
+/* v0.20.52: lo mismo, de a una instrucción, anotando las de coma flotante que dan
+ * un número inválido con datos que sí lo eran (una rueda sin posición, un punto de
+ * una curva que falta): cuáles, cuántas veces, y con qué. Lento: un rato y a pedido. */
+#define CPU_INV_MAX 24u
+typedef struct CpuInv {
+    unsigned n;
+    uint64_t total, instr;
+    struct {
+        uint32_t eip, veces, r[8], mem; /* los registros de la primera vez, y lo que había en [memoria] */
+        uint8_t b[8];
+        double st0, st1;
+        uint16_t cw;
+    } q[CPU_INV_MAX];
+} CpuInv;
+CpuStop cpu_run_mira(Cpu *c, uint64_t max, CpuInv *v);
 /* Un paso; para pruebas. */
 CpuStop cpu_step(Cpu *c);
 const char *cpu_stop_text(CpuStop s);

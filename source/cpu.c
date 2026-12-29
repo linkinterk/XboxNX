@@ -922,6 +922,49 @@ static void two_byte(Cpu *c, const Dec *d, int osz)
     case 0x08:
     case 0x06: /* clts */
         return;
+    /* v0.20.56: las que faltaban del Pentium III (tests/cpu_todas.c) */
+    case 0x00: { /* sldt str lldt ltr verr verw */
+        uint8_t m = fetch8(c);
+        Ea e = modrm_ea(c, d, m);
+        unsigned r = (m >> 3) & 7;
+        if (r < 2) {
+            ea_set(c, &e, e.reg ? osz : 2, r ? 0x20 : 0); /* el TSS del kernel del Xbox */
+        } else if (r < 6) {
+            (void)ea_get(c, &e, 2);
+            if (r > 3) {
+                set_flag(c, F_ZF, true);
+            }
+        } else {
+            unimpl(c, d, "0F 00 /6-7");
+        }
+        return;
+    }
+    case 0x01: { /* sgdt sidt lgdt lidt smsw lmsw invlpg */
+        uint8_t m = fetch8(c);
+        Ea e = modrm_ea(c, d, m);
+        unsigned r = (m >> 3) & 7;
+        if (r == 4) {
+            ea_set(c, &e, e.reg ? osz : 2, 0x0033);
+        } else if (r == 6) {
+            (void)ea_get(c, &e, 2);
+        } else if (e.reg || r == 5) {
+            unimpl(c, d, "0F 01");
+        } else if (r < 2) { /* el tamaño y dónde: no hay tablas de verdad que leer */
+            mwr(c, e.addr, 2, r ? 0x7FF : 0x37);
+            mwr(c, e.addr + 2, 4, 0);
+        }
+        return;
+    }
+    case 0x02: case 0x03: { /* lar lsl: los segmentos son planos */
+        uint8_t m = fetch8(c);
+        Ea e = modrm_ea(c, d, m);
+        bool hay = (ea_get(c, &e, 2) & 0xFFF8u) != 0;
+        if (hay && c->stop == CPU_RUNNING) {
+            reg_set(c, (m >> 3) & 7, osz, op == 0x02 ? 0x00CF9300u : 0xFFFFFFFFu);
+        }
+        set_flag(c, F_ZF, hay);
+        return;
+    }
     /* v0.20.47: el resto de las del sistema: lo que un Xbox contesta, y lo que se escribe se ignora */
     case 0x20: case 0x21: { /* mov r, cr / dr */
         uint8_t m = fetch8(c);
@@ -1551,6 +1594,12 @@ static CpuStop step(Cpu *c)
             c->stop = CPU_KCALL;
             break;
         }
+        if (v == 0x2D) { /* v0.20.56: el servicio del depurador (DbgPrint): sin él, sigue tras el int 3 que lleva detrás */
+            if (fetch8(c) != 0xCC) {
+                c->eip--;
+            }
+            break;
+        }
         snprintf(b, sizeof(b), "int 0x%02X", v);
         unimpl(c, &d, b);
         break;
@@ -1676,7 +1725,9 @@ done:
  * (vm_touch), su gen sube y el bloque se vuelve a decodificar. */
 
 #define NOREG 8
-#define BLK_MAX 64
+#define BLK_MAX 96
+#define BLK_PROPIAS 64 /* v0.20.65: las suyas; hasta BLK_MAX, con las de las funciones metidas */
+#define BLK_PAG 3      /* v0.20.65: otras páginas con código de este bloque */
 #define BLK_HASH (1u << 19) /* Halo 2 tiene cientos de miles de bloques: con 65536 se echaban unos a otros y se volvían a traducir */
 
 typedef struct Insn Insn;
@@ -1713,6 +1764,10 @@ typedef struct Block {
     uint32_t execs;       /* veces que corrió (para el perfil) */
     uint64_t slow;        /* JIT: instrucciones que llaman a su función de C (bit i) */
     uint64_t helper;      /* JIT: las que llaman a una función de C directa (sin step) */
+    uint8_t npag;         /* v0.20.65: las páginas de las funciones metidas (si no están en la suya) */
+    struct BlkPag {
+        uint32_t vp, pp, gen;
+    } pag[BLK_PAG];
     uint8_t cap;          /* v0.18.68: lugares para instrucciones (montón propio) */
     Insn in[];
 } Block;
@@ -1884,6 +1939,34 @@ static void x_ret(Cpu *c, const Insn *in)
         c->eip = t;
         c->r[R_ESP] += in->imm;
     }
+}
+
+/* v0.20.65: el ret de una función metida en el bloque de quien la llama: in->next
+ * es a donde se vuelve; si la pila dice otra cosa, sale como cualquier salto */
+static void x_ret_in(Cpu *c, const Insn *in) { x_ret(c, in); }
+
+/* v0.20.65: _ftol2, el (int) de un decimal en C: la biblioteca del compilador del
+ * Xbox lo hace con 35 instrucciones, y está igual, byte por byte, en todos los
+ * juegos que se miraron. Aquí es una: st0 a edx:eax, hacia cero, y se saca. (ecx y
+ * los flags, que esa función deja con basura, quedan como estaban.) Sin su ret. */
+static const uint8_t k_ftol2[] = {
+    0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x20, 0x83, 0xE4, 0xF0, 0xD9, 0xC0, 0xD9, 0x54, 0x24, 0x18, 0xDF,
+    0x7C, 0x24, 0x10, 0xDF, 0x6C, 0x24, 0x10, 0x8B, 0x54, 0x24, 0x18, 0x8B, 0x44, 0x24, 0x10, 0x85,
+    0xC0, 0x74, 0x3C, 0xDE, 0xE9, 0x85, 0xD2, 0x79, 0x1E, 0xD9, 0x1C, 0x24, 0x8B, 0x0C, 0x24, 0x81,
+    0xF1, 0x00, 0x00, 0x00, 0x80, 0x81, 0xC1, 0xFF, 0xFF, 0xFF, 0x7F, 0x83, 0xD0, 0x00, 0x8B, 0x54,
+    0x24, 0x14, 0x83, 0xD2, 0x00, 0xEB, 0x2C, 0xD9, 0x1C, 0x24, 0x8B, 0x0C, 0x24, 0x81, 0xC1, 0xFF,
+    0xFF, 0xFF, 0x7F, 0x83, 0xD8, 0x00, 0x8B, 0x54, 0x24, 0x14, 0x83, 0xDA, 0x00, 0xEB, 0x14, 0x8B,
+    0x54, 0x24, 0x14, 0xF7, 0xC2, 0xFF, 0xFF, 0xFF, 0x7F, 0x75, 0xB8, 0xD9, 0x5C, 0x24, 0x18, 0xD9,
+    0x5C, 0x24, 0x18, 0xC9,
+};
+static void x_ftol(Cpu *c, const Insn *in)
+{
+    (void)in;
+    double v = *st(c, 0);
+    int64_t r = v >= -9223372036854775808.0 && v < 9223372036854775808.0 ? (int64_t)v : INT64_MIN;
+    c->r[R_EAX] = (uint32_t)r;
+    c->r[R_EDX] = (uint32_t)((uint64_t)r >> 32);
+    fpop(c);
 }
 
 static void x_call_e(Cpu *c, const Insn *in)
@@ -2398,7 +2481,11 @@ static bool decode(Rd *r, uint32_t page_va, Insn *in)
     in->fs = fs;
     in->base = in->index = NOREG;
     unsigned pfx = (o16 ? INTERP_P66 : 0) | (rep_ == 0xF3 ? INTERP_PF3 : 0) | (rep_ == 0xF2 ? INTERP_PF2 : 0);
-    if (op == 0xCD && !rep_ && !o16) { /* v0.18.68: int 0x3F, la llamada al kernel */
+    if (op == 0x55 && r->pos - start == 1 && r->pos + sizeof(k_ftol2) <= VM_PAGE && !memcmp(r->p + r->pos, k_ftol2 + 1, sizeof(k_ftol2) - 1)) {
+        r->pos += (uint32_t)sizeof(k_ftol2) - 1;
+        in->fn = x_ftol;
+        in->sz = 4;
+    } else if (op == 0xCD && !rep_ && !o16) { /* v0.18.68: int 0x3F, la llamada al kernel */
         if (rd8(r) != 0x3F) {
             return false;
         }
@@ -2764,7 +2851,103 @@ static bool spin_own(Cpu *c, const Block *b)
 
 #if defined(__aarch64__)
 static void flret_call(Cpu *c, uint32_t fn, uint32_t ret); /* cpu_jit.inc */
+static void flret_partida(Cpu *c, uint32_t eip);
 #endif
+
+/* ---- v0.20.65: funciones metidas en quien las llama ----
+ *
+ * Los juegos en C++ llaman a funciones de una docena de instrucciones (sumar dos
+ * vectores, girar uno) millones de veces por segundo: en Max Payne, seis de ellas
+ * eran la quinta parte del tiempo, y más de la mitad de cada una se iba en llegar y
+ * volver (dejar la casilla de vuelta, comprobar la página y el estado del x87,
+ * guardarlo, buscar a dónde se vuelve). Si la función va derecho hasta su ret (sin
+ * saltos; a lo sumo llama a otra igual), sus instrucciones van dentro del bloque de
+ * quien la llama: el call es un push de la dirección de vuelta y el ret comprueba que
+ * siga siendo esa. Lo que queda en la memoria y en los registros es lo mismo. */
+#define HOJA_MAX 48 /* instrucciones de la función */
+typedef struct {
+    struct BlkPag pg[BLK_PAG];
+    unsigned np, nr;
+    struct {
+        uint32_t pp, a, b;
+    } rg[8]; /* los trozos de código usados */
+    uint32_t vp; /* la página del bloque */
+} Meter;
+static int g_meter = -1; /* CPU_SIN_METER=1 (pruebas) */
+
+static unsigned hoja(Cpu *c, const Insn *call, Insn *out, unsigned max, unsigned hondo, Meter *m)
+{
+    const uint32_t eip = call->imm, vuelta = call->next, vp = eip >> 12, e = c->vm->pt[vp];
+    const unsigned np = m->np, nr = m->nr;
+    unsigned n = 1;
+    if (!e || max < 3 || nr >= sizeof(m->rg) / sizeof(m->rg[0])) {
+        return 0;
+    }
+    if (vp != m->vp) {
+        unsigned k = 0;
+        while (k < m->np && m->pg[k].vp != vp) {
+            k++;
+        }
+        if (k == m->np) {
+            if (k == BLK_PAG) {
+                return 0;
+            }
+            m->pg[m->np++] = (struct BlkPag){vp, e - 1, 0};
+        }
+    }
+    m->nr++; /* el lugar del suyo (los de adentro van después) */
+    Insn p = *call;
+    p.fn = x_push_i;
+    p.sz = 4;
+    p.imm = vuelta;
+    p.next = eip;
+    out[0] = p;
+    Rd r = {c->vm->ram + ((size_t)(e - 1) << 12), eip & 0xFFFu, false};
+    while (n < max && decode(&r, eip & ~0xFFFu, &out[n])) {
+        InsnFn f = out[n].fn;
+        if (f == x_ret) {
+            if (out[n].imm >= 4092) {
+                break;
+            }
+            out[n].fn = x_ret_in;
+            out[n].next = vuelta;
+            m->rg[nr].pp = e - 1, m->rg[nr].a = eip & 0xFFFu, m->rg[nr].b = r.pos;
+            return n + 1;
+        }
+        if (f == x_call && hondo) {
+            Insn q = out[n];
+            unsigned k = hoja(c, &q, out + n, max - n, hondo - 1, m);
+            if (!k) {
+                break;
+            }
+            n += k;
+            continue;
+        }
+        if (ends_block(f)) {
+            break;
+        }
+        n++;
+    }
+    m->np = np;
+    m->nr = nr;
+    return 0;
+}
+
+/* ¿Sigue siendo el código que se decodificó? */
+static inline bool blk_vale(const Cpu *c, const Block *b, uint32_t pp)
+{
+    const Vm *vm = c->vm;
+    if (b->ppage != pp || b->gen != vm->gen[pp] || !vm->code[pp]) {
+        return false;
+    }
+    for (unsigned k = 0; k < b->npag; k++) {
+        const struct BlkPag *g = &b->pag[k];
+        if (vm->pt[g->vp] != g->pp + 1 || g->gen != vm->gen[g->pp] || !vm->code[g->pp]) {
+            return false;
+        }
+    }
+    return true;
+}
 
 /* El bloque que empieza en eip (decodificado ahora si hace falta). */
 static Block *get_block(Cpu *c, uint32_t eip)
@@ -2783,7 +2966,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
     uint32_t pp = e - 1;
     BlockSlot *s = &tab[(eip ^ (eip >> 16)) & (BLK_HASH - 1)];
     Block *b = s->b;
-    if (b && s->eip == eip && b->ppage == pp && b->gen == c->vm->gen[pp] && c->vm->code[pp]) {
+    if (b && s->eip == eip && blk_vale(c, b, pp)) {
         return b;
     }
     /* Etapa 5: los bloques que caen en la misma casilla van en una lista
@@ -2803,7 +2986,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
             x->next = s->b;
             s->b = x;
             s->eip = eip;
-            if (x->ppage == pp && x->gen == c->vm->gen[pp] && c->vm->code[pp]) {
+            if (blk_vale(c, x, pp)) {
                 return x;
             }
             old = x;
@@ -2829,8 +3012,14 @@ static Block *get_block(Cpu *c, uint32_t eip)
         corta = getenv("CPU_SIN_CORTAR") ? 0 : 3; /* pruebas */
     }
     uint32_t meta[BLK_MAX];
-    unsigned nmeta = 0;
-    while (n < BLK_MAX) {
+    unsigned nmeta = 0, metidas = 0;
+    Meter m;
+    m.np = m.nr = 0;
+    m.vp = eip >> 12;
+    if (g_meter < 0) {
+        g_meter = getenv("CPU_SIN_METER") == NULL;
+    }
+    while (n < BLK_MAX && n - metidas < BLK_PROPIAS) {
         Rd save = r;
         if (corta & 1) {
             unsigned k = 0;
@@ -2846,6 +3035,16 @@ static Block *get_block(Cpu *c, uint32_t eip)
             break;
         }
         n++;
+        if (tmp[n - 1].fn == x_call && g_meter && g_superblocks) { /* v0.20.65 */
+            Insn q = tmp[n - 1];
+            unsigned max = BLK_MAX - (n - 1), k = hoja(c, &q, &tmp[n - 1], max < HOJA_MAX + 2 ? max : HOJA_MAX + 2, 2, &m);
+            if (k) {
+                n += k - 1;
+                metidas += k - 1;
+                continue;
+            }
+            tmp[n - 1] = q;
+        }
         if (tmp[n - 1].fn == x_jcc) {
             uint32_t im = tmp[n - 1].imm;
             if (im > tmp[n - 1].start) {
@@ -2911,6 +3110,17 @@ static Block *get_block(Cpu *c, uint32_t eip)
     if (n) {
         vm_mark_code(c->vm, pp, eip & 0xFFFu, nb_end_off(tmp, n));
     }
+    nb->npag = (uint8_t)m.np;
+    for (unsigned k = 0; k < m.np; k++) { /* v0.20.65 */
+        if (!c->vm->code[m.pg[k].pp]) {
+            vm_set_code(c->vm, m.pg[k].pp);
+        }
+        m.pg[k].gen = c->vm->gen[m.pg[k].pp];
+        nb->pag[k] = m.pg[k];
+    }
+    for (unsigned k = 0; k < m.nr; k++) {
+        vm_mark_code(c->vm, m.rg[k].pp, m.rg[k].a, m.rg[k].b);
+    }
     g_decodes++;
     {
         uint64_t dd = cpu_tick_() - dt0;
@@ -2932,6 +3142,8 @@ static Block *get_block(Cpu *c, uint32_t eip)
 #if defined(__aarch64__)
     if (n && c->jit_hot && tmp[n - 1].fn == x_call) {
         flret_call(c, tmp[n - 1].imm, tmp[n - 1].next);
+    } else if (!n && c->jit_hot) {
+        flret_partida(c, eip); /* v0.20.53: un call entre dos páginas (lo corre el intérprete) */
     }
 #endif
     return nb;
@@ -3327,7 +3539,7 @@ static CpuStop run_blocks_(Cpu *c, uint64_t max)
             if (c->eip != in->next) {
                 break; /* salto tomado */
             }
-            if (b->gen != c->vm->gen[b->ppage]) {
+            if (b->gen != c->vm->gen[b->ppage] || (b->npag && !blk_vale(c, b, b->ppage))) {
                 break; /* se escribió en el código de este bloque */
             }
         }
@@ -3376,6 +3588,65 @@ CpuStop cpu_run(Cpu *c, uint64_t max)
     return CPU_LIMIT;
 }
 
+#if defined(__aarch64__)
+static void inv_limpia(void) { uint64_t v; __asm__ volatile("mrs %0, fpsr\nbic %0, %0, #1\nmsr fpsr, %0" : "=r"(v) : : "memory"); }
+static bool inv_hubo(void) { uint64_t v; __asm__ volatile("mrs %0, fpsr" : "=r"(v) : : "memory"); return v & 1; }
+#else
+#include <fenv.h>
+static void inv_limpia(void) { feclearexcept(FE_INVALID); }
+static bool inv_hubo(void) { return fetestexcept(FE_INVALID) != 0; }
+#endif
+
+CpuStop cpu_run_mira(Cpu *c, uint64_t max, CpuInv *v)
+{
+    c->fetch_host = NULL;
+    for (uint64_t i = 0; i < max; i++) {
+        uint32_t eip = c->eip, r[8];
+        const uint8_t *h = (eip & 4095) < 4088 ? vm_host(c->vm, eip) : NULL;
+        bool fp = h && ((h[0] & 0xF8) == 0xD8 || (h[0] == 0x0F && h[1] >= 0x50 && h[1] < 0x60) || (h[0] == 0xF3 && h[1] == 0x0F));
+        double a = 0, b = 0;
+        uint16_t cw = c->fpu_cw;
+        if (fp) {
+            a = c->fp.st[c->fp.top], b = c->fp.st[(c->fp.top + 1) & 7];
+            memcpy(r, c->r, sizeof(r));
+            inv_limpia();
+        }
+        v->instr++;
+        CpuStop st = step(c);
+        if (fp && inv_hubo()) {
+            unsigned j = 0;
+            v->total++;
+            while (j < v->n && v->q[j].eip != eip) {
+                j++;
+            }
+            if (j == v->n && j < CPU_INV_MAX) {
+                v->n++;
+                memset(&v->q[j], 0, sizeof(v->q[j]));
+                v->q[j].eip = eip, v->q[j].st0 = a, v->q[j].st1 = b, v->q[j].cw = cw;
+                memcpy(v->q[j].b, h, 8);
+                memcpy(v->q[j].r, r, sizeof(r));
+                /* [esp + n] y [reg + n] de 8 bits, que son casi todas; las demás, 0 */
+                uint8_t m = h[1];
+                if (h[0] >= 0xD8 && h[0] <= 0xDF && m < 0xC0) {
+                    uint32_t ea = (m & 7) == 4 ? (h[2] == 0x24 ? r[R_ESP] + (m >> 6 == 1 ? (uint32_t)(int8_t)h[3] : 0) : 0)
+                                  : (m & 0xC7) == 5 ? (uint32_t)h[2] | (uint32_t)h[3] << 8 | (uint32_t)h[4] << 16 | (uint32_t)h[5] << 24
+                                                    : r[m & 7] + (m >> 6 == 1 ? (uint32_t)(int8_t)h[2] : 0);
+                    v->q[j].mem = ea && vm_host(c->vm, ea) ? vm_rd32(c->vm, ea) : 0;
+                }
+            }
+            if (j < CPU_INV_MAX) {
+                v->q[j].veces++;
+            }
+        }
+        if (st != CPU_RUNNING) {
+            flags_sync(c);
+            return c->stop;
+        }
+    }
+    flags_sync(c);
+    return CPU_LIMIT;
+}
+
 /* Al salir de la app: soltar la memoria del JIT. Sin esto, al volver al
  * hbmenu el cargador encontraba memoria de código todavía mapeada. */
 void cpu_jit_exit(void)
@@ -3413,7 +3684,7 @@ void cpu_free(Cpu *c)
 void cpu_init(Cpu *c, Vm *vm)
 {
 #ifdef HAVE_JIT
-    g_nflret = 0;
+    flret_vacia();
     jit_table_clear();
     /* v0.20.41: otro juego: lo traducido de los anteriores no vale para nada, y
      * se quedaba ocupando lugar. Tras varios juegos seguidos, el búfer se llenaba
