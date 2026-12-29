@@ -560,6 +560,23 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int
 
 /* ------------------------------------------------------------ texturas */
 
+/* v0.20.59: para saber si una textura cambió se leía entera en cada cuadro: 10 MB
+ * por cuadro en Halo 2, 300 MB por segundo. Eso pasa por la memoria caché de 2 MB
+ * que comparten los cuatro núcleos y la vacía cinco veces por cuadro: el
+ * procesador del juego volvía a pedir a la RAM su código y sus datos. Las
+ * comprimidas y las de paleta (las que un juego no dibuja a mano) que llevan un
+ * segundo sin cambiar se leen de a un pedazo por cuadro (de 16; las de paleta, que
+ * pueden ser letras que se van agregando, de 8), más las muestras de quick_hash: un
+ * cambio entero se ve en el momento, y uno chico, en esos cuadros como mucho. Si
+ * una cambia, vuelve a leerse entera por un buen rato.
+ * Y se vuelven a buscar por su clave aunque haya cambiado gen: con una textura
+ * nueva, o al pasar a dibujar en otra parte, se leían enteras otra vez. */
+#define TEX_PED 16u
+#define TEX_PARTES(fmt) ((fmt) == 0x0B ? 8u : TEX_PED)
+#define TEX_QUIETA 30
+#define TEX_CAMBIA (-90) /* la que ya cambió una vez espera más */
+#define TEX_GRANDE 16384u
+
 typedef struct {
     uint32_t addr, fmt, w, h, bytes, frame, gen, epoch;
     bool cube;
@@ -567,6 +584,9 @@ typedef struct {
     uint32_t depth;
     uint64_t key, quick, pal; /* quick: unas muestras de sus bytes; pal: su paleta */
     VkrTex *vt;
+    int32_t quieta;           /* v0.20.59: cuadros seguidos leída entera y sin cambios (o los que le faltan) */
+    uint32_t turno;           /* el pedazo que toca */
+    uint64_t ped[TEX_PED];    /* el hash de cada pedazo (con quieta en TEX_QUIETA) */
 } TexMemo;
 /* v0.20.23: grupos de 4. Eran 512 casillas elegidas con los bits bajos de
  * dirección x impar, que son cero igual que los de la dirección: las texturas
@@ -594,6 +614,13 @@ static uint64_t quick_hash(const uint8_t *p, uint32_t n)
     }
     return h;
 }
+/* El pedazo i de k. */
+static uint64_t ped_hash(const uint8_t *p, uint32_t n, uint32_t i, uint32_t k)
+{
+    const uint32_t a = n / k * i & ~31u, b = i + 1 == k ? n : n / k * (i + 1) & ~31u;
+    return hash64(p + a, b - a, i);
+}
+
 static uint32_t *s_texbuf;
 static size_t s_texbuf_n;
 
@@ -731,16 +758,17 @@ static VkrTex *texture_for(const GpuTex *t)
     uint64_t pal = t->pal && t->pal_bytes ? hash64(t->pal, t->pal_bytes, 5) : 0;
     uint64_t mix = (pal ^ (uint64_t)t->addr << 24 ^ (uint64_t)t->fmt << 56 ^ (uint64_t)t->w << 12 ^ t->h ^ (uint64_t)t->sgn << 52) * 0x9E3779B97F4A7C15ull;
     TexMemo *set = &s_memo[(mix >> 40) % (TEX_MEMO / TEX_WAYS) * TEX_WAYS], *m = NULL;
-    bool same_id = false;
-    for (int i = 0; i < TEX_WAYS && !same_id; i++) {
+    bool es = false; /* v0.20.59: la misma, aunque su puntero ya no valga (gen: cambia al hacer o soltar cualquier textura) */
+    for (int i = 0; i < TEX_WAYS && !es; i++) {
         TexMemo *e = &set[i];
-        same_id = e->vt && e->addr == t->addr && e->fmt == t->fmt && e->w == t->w && e->h == t->h && e->cube == t->cube &&
-                  e->sgn == t->sgn && e->depth == t->depth && e->bytes == t->bytes && e->pal == pal && e->gen == gen;
+        es = e->vt && e->addr == t->addr && e->fmt == t->fmt && e->w == t->w && e->h == t->h && e->cube == t->cube &&
+             e->sgn == t->sgn && e->depth == t->depth && e->bytes == t->bytes && e->pal == pal;
         /* si no está: la libre, o la que hace más que no se usa */
-        if (same_id || !m || (m->vt && (!e->vt || s_frame - e->frame > s_frame - m->frame))) {
+        if (es || !m || (m->vt && (!e->vt || s_frame - e->frame > s_frame - m->frame))) {
             m = e;
         }
     }
+    const bool same_id = es && m->gen == gen;
     uint64_t quick = 0;
     bool data = t->data && t->bytes;
     if (same_id && m->frame == s_frame) { /* ya se miró en este cuadro */
@@ -755,6 +783,34 @@ static VkrTex *texture_for(const GpuTex *t)
     if (data && !quick) {
         quick = quick_hash(t->data, t->bytes);
     }
+    const bool puede = data && t->bytes >= TEX_GRANDE && (t->fmt == 0x0C || t->fmt == 0x0E || t->fmt == 0x0F || t->fmt == 0x0B);
+    /* v0.20.59 (arriba): ya mirada en este cuadro, o quieta. La quieta, solo si se usó
+     * también en el cuadro anterior: si dejó de usarse, el juego pudo poner otra cosa */
+    if (es && puede && quick == m->quick && (m->frame == s_frame || (m->quieta >= TEX_QUIETA && s_frame - m->frame == 1))) {
+        bool igual = m->frame == s_frame;
+        if (!igual) {
+            const uint32_t k = TEX_PARTES(t->fmt), i = m->turno++ % k;
+            g_st->tex_checks++;
+            g_st->tex_check_bytes += t->bytes / k;
+            igual = ped_hash(t->data, t->bytes, i, k) == m->ped[i];
+        }
+        VkrTex *vt = igual ? vkr_tex_find(V, m->key) : NULL; /* por su clave: ¿sigue en la gráfica? */
+        if (vt) {
+            m->vt = vt;
+            m->gen = gen;
+            m->frame = s_frame;
+            m->epoch = s_epoch;
+            return vt;
+        }
+    }
+    if (es && puede && m->quieta == TEX_QUIETA - 1) {
+        /* antes de leerla entera: si el juego la cambia mientras, sale distinta y
+         * vuelve a empezar (al revés, el cambio quedaría dado por bueno) */
+        for (uint32_t i = 0, k = TEX_PARTES(t->fmt); i < k; i++) {
+            m->ped[i] = ped_hash(t->data, t->bytes, i, k);
+        }
+        m->turno = m->addr >> 12; /* que no toque el mismo a todas */
+    }
     uint64_t key = 0xC0FFEEull ^ (uint64_t)t->fmt << 40 ^ (uint64_t)t->w << 20 ^ t->h ^ (uint64_t)t->cube << 63 ^ (uint64_t)t->sgn << 58 ^ (uint64_t)t->depth << 48;
     if (data) {
         key = hash64(t->data, t->bytes, key);
@@ -764,12 +820,7 @@ static VkrTex *texture_for(const GpuTex *t)
     if (pal) {
         key = hash64((const uint8_t *)&pal, 8, key);
     }
-    VkrTex *vt = NULL;
-    if (same_id && m->key == key) {
-        vt = m->vt;
-    } else {
-        vt = vkr_tex_find(V, key);
-    }
+    VkrTex *vt = vkr_tex_find(V, key); /* (así vkr sabe que se usa: si no, a los minutos la soltaba y se subía otra vez) */
     if (!vt && t->decode) {
         size_t texels = (size_t)t->w * t->h;
         if (t->cube) {
@@ -804,6 +855,13 @@ static VkrTex *texture_for(const GpuTex *t)
         g_st->uploads++;
         g_st->upload_bytes += texels * 4 * (t->cube ? 6 : t->depth ? t->depth : 1);
         gen = vkr_tex_gen(V);
+    }
+    if (!es) {
+        m->quieta = 0;
+    } else if (m->key != key) {
+        m->quieta = TEX_CAMBIA;
+    } else if (m->quieta < TEX_QUIETA && puede && m->frame != s_frame) {
+        m->quieta++;
     }
     m->addr = t->addr;
     m->fmt = t->fmt;
@@ -1054,9 +1112,9 @@ typedef struct {
     uint16_t mask;
     int idx; /* el de vkr; -1: no se pudo */
 } VsProg;
-#define VS_MAX 1024
+#define VS_MAX 8192 /* v0.20.59: eran 1024 entre todos los juegos, y con diez ya van 812: los de más los hacía la CPU */
 #define VS_INS 320 /* v0.20.51: los de la función fija pasan de las 136 del NV2A */
-#define VS_HASH 4096
+#define VS_HASH 32768
 static VsProg s_vs[VS_MAX];
 static unsigned s_nvs;
 static uint16_t s_vsh[VS_HASH]; /* índice + 1 en s_vs */

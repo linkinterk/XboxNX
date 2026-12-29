@@ -2407,6 +2407,16 @@ static void fijo_atras(void)
     }
 }
 
+/* el primero de la cola, afuera */
+static void fijo_suelta(void)
+{
+    uint32_t f = g_fij.qh++ & (FIJ_COLA - 1);
+    Fijo *e = &g_fij.ent[g_fij.q[f].i];
+    if (e->estado == 2 && e->id == g_fij.q[f].id) {
+        e->estado = 1;
+    }
+}
+
 /* lugar para bytes en el anillo; NULL si todo está en uso */
 static uint8_t *fijo_lugar(size_t bytes, size_t *donde)
 {
@@ -2414,8 +2424,24 @@ static uint8_t *fijo_lugar(size_t bytes, size_t *donde)
         return NULL;
     }
     bytes = (bytes + 63) & ~(size_t)63;
-    if (bytes > fijo_mb() / 8 || g_fij.qt - g_fij.qh >= FIJ_COLA - 1) {
+    if (bytes > fijo_mb() / 8) {
         return NULL;
+    }
+    /* v0.20.59: la cola llena de modelos chicos, antes que el anillo: se suelta el
+     * más viejo. Hasta acá, después de guardar 8191 (diez minutos de Halo 2) no se
+     * guardaba ninguno más: todo el escenario se convertía y se subía otra vez en
+     * cada cuadro hasta cerrar el juego. */
+    for (uint32_t van = 64; g_fij.qt - g_fij.qh >= FIJ_COLA - 1; van--) {
+        uint32_t f = g_fij.qh & (FIJ_COLA - 1);
+        if (!van) {
+            return NULL;
+        }
+        if (g_fij.frame - g_fij.q[f].uso <= FIJ_LIBRE) { /* se está usando: después de él */
+            g_fij.at = g_fij.q[f].at + g_fij.q[f].bytes;
+            fijo_atras();
+        } else {
+            fijo_suelta();
+        }
     }
     for (uint32_t van = 2 * (g_fij.qt - g_fij.qh) + 4; van; van--) {
         bool hay = g_fij.qt != g_fij.qh;
@@ -2438,11 +2464,7 @@ static uint8_t *fijo_lugar(size_t bytes, size_t *donde)
             fijo_atras();
             continue;
         }
-        Fijo *e = &g_fij.ent[g_fij.q[f].i];
-        if (e->estado == 2 && e->id == g_fij.q[f].id) {
-            e->estado = 1;
-        }
-        g_fij.qh++;
+        fijo_suelta();
     }
     return NULL;
 }

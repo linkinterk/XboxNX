@@ -141,6 +141,7 @@ void vm_free_phys(Vm *vm, uint32_t pa, uint32_t size);
 /* Quita la memoria de [va, va+len) fuera del espejo: libera sus páginas físicas. */
 void vm_unmap(Vm *vm, uint32_t va, uint32_t len);
 uint32_t vm_free_pages(const Vm *vm);
+uint32_t vm_cambios(void); /* v0.20.59: sube cada vez que se ponen o se quitan páginas */
 
 uint32_t vm_phys(const Vm *vm, uint32_t va);
 /* Puntero a la memoria de va, válido hasta el final de su página; NULL si no

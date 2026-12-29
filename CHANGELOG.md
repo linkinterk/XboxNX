@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.59
+
+- **Los juegos se ponían más lentos después de unos diez minutos, y no se recuperaban hasta cerrar XboxNX.** Lo que no cambia de un cuadro al siguiente (el escenario, los objetos quietos) se prepara una sola vez y queda guardado. La lista de lo guardado tiene 8191 lugares, y al llenarse no se soltaba lo viejo: desde ahí no se guardaba nada más, y todo se preparaba y se mandaba a la gráfica de nuevo en cada cuadro. En Halo 2 pasaba a los doce minutos de jugar: de 400 objetos guardados a ninguno, y los combates de 28 a 25 cuadros. **Le pasaba a todos los juegos desde la 0.20.26**, y si cambiabas de juego sin cerrar, el siguiente ya empezaba así. Ahora se suelta lo más viejo.
+- **Menos trabajo en balde con las texturas.** Para saber si el juego había cambiado una, se leían todas enteras en cada cuadro, y otra vez cada vez que aparecía una nueva: 10 MB por cuadro en Halo 2, 13 en Need for Speed. Eso vaciaba la memoria rápida que comparten los núcleos de la Switch, y el juego tenía que volver a buscar lo suyo en la lenta. Ahora las que llevan un rato quietas se revisan por partes, más unas muestras de toda la textura: menos de 1 MB en Halo 2 y 2.6 en Need for Speed.
+- La cola de dibujos entre los dos hilos vuelve a usar el mismo lugar cuando la gráfica va al día, por lo mismo.
+- **Lugar para muchos más juegos.** Los efectos de todos los juegos comparten una lista de 1024, y con diez juegos ya iban 812. Al llenarse, los de un juego nuevo los habría hecho el procesador, lentísimo. Ahora caben 8192.
+- Max Payne pregunta cuánta memoria queda libre unas 2000 veces seguidas: 140 milésimas parado. Ahora la cuenta se guarda.
+
 ## 0.20.58
 
 - **Halo 2 ya no se traba al guardar un punto de control.** Era un cambio mío de la 0.20.53: para que las partidas valgan con Insignia encendido o apagado, cada firma se calculaba cuatro veces, y se buscaba en un megabyte de datos, siempre. Halo 2 firma unas 35 veces por cuadro al guardar: cada cuadro pasaba de 65 a 260 milésimas durante varios segundos. Ahora solo se hace justo después de leer una partida, que es cuando hace falta. Tus partidas siguen valiendo en los dos modos.

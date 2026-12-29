@@ -30,7 +30,7 @@ extern uint32_t nwindowGetDimensions(struct NWindow *nw, uint32_t *width, uint32
  * programas del juego se registran mientras corre (vkr_vsh_register), cada uno
  * con su SPIR-V (vsh_spv.c). El índice no cambia; s_dyn_n se publica después
  * de llenar la entrada, porque los hilos que compilan la leen. */
-#define VSH_DYN_MAX 1024
+#define VSH_DYN_MAX 8192                /* v0.20.59: VS_MAX (gpu_vk.c); 1024 were nearly full with ten games */
 static struct { uint32_t hash, consts; } s_dyn[VSH_DYN_MAX];
 static int s_dyn_n;
 static int dyn_n(void) { return __atomic_load_n(&s_dyn_n, __ATOMIC_ACQUIRE); }
@@ -161,7 +161,7 @@ static void pace_report(void)
  * object, drawn once and read for many frames: over 26 in its bar. */
 #define VKR_OFF_MAX 128
 #define VKR_SPEC_WORDS 39               /* xbox.frag SPEC + S0..S37 */
-#define VKR_PIPE_INDEX 8192
+#define VKR_PIPE_INDEX 32768            /* XboxNX v0.20.59: 8192 -> 32768 (several games in one run) */
 
 struct VkrTex {
     uint64_t key;

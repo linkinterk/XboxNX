@@ -293,8 +293,12 @@ void vm_free_phys(Vm *vm, uint32_t pa, uint32_t size)
     }
 }
 
+static uint32_t g_cambios;
+uint32_t vm_cambios(void) { return __atomic_load_n(&g_cambios, __ATOMIC_RELAXED); }
+
 void vm_unmap(Vm *vm, uint32_t va, uint32_t len)
 {
+    __atomic_add_fetch(&g_cambios, 1, __ATOMIC_RELAXED);
     uint64_t end = ((uint64_t)va + len + VM_PAGE - 1) & ~(uint64_t)(VM_PAGE - 1);
     uint32_t v0 = va / VM_PAGE, v1 = (uint32_t)(end / VM_PAGE), lo = 0, hi = 0;
     if (vm->flat && v1 > v0) {
@@ -426,6 +430,7 @@ uint32_t vm_junta(Vm *vm, uint32_t size, uint32_t lo, uint32_t hi, uint32_t alig
 
 bool vm_alloc_at(Vm *vm, uint32_t va, uint32_t len)
 {
+    __atomic_add_fetch(&g_cambios, 1, __ATOMIC_RELAXED);
     if (!len) {
         return true;
     }

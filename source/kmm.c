@@ -660,10 +660,27 @@ static uint64_t MmQueryStatistics(KCall *c)
     if (vm_rd32(c->vm, c->a[0]) != 0x24) {
         return ST_INVALID_PARAMETER;
     }
+    /* v0.20.59: contar las páginas eran 77 us, y Max Payne lo pide 2000 veces
+     * seguidas (140 ms parado): mientras no cambien, vale la cuenta anterior */
+    static struct {
+        const Kernel *k;
+        uint64_t reg;
+        uint32_t cambios, committed, image;
+    } g;
     uint32_t committed = 0, reserved = 0, image = 0;
+    uint64_t reg = k->nregions;
     for (unsigned i = 0; i < k->nregions; i++) {
         const KRegion *r = &k->regions[i];
         reserved += r->size;
+        reg = (reg ^ ((uint64_t)r->base << 32 | r->size) ^ (r->image != 0)) * 0x9E3779B97F4A7C15ull;
+        reg ^= reg >> 31;
+    }
+    const bool vale = g.k == k && g.reg == reg && g.cambios == vm_cambios();
+    if (vale) {
+        committed = g.committed, image = g.image;
+    }
+    for (unsigned i = 0; !vale && i < k->nregions; i++) {
+        const KRegion *r = &k->regions[i];
         for (uint32_t p = r->base; p < r->base + r->size; p += VM_PAGE) {
             if (vm_phys(c->vm, p) != VM_NO_PHYS) {
                 if (r->image) {
@@ -674,6 +691,7 @@ static uint64_t MmQueryStatistics(KCall *c)
             }
         }
     }
+    g.k = k, g.reg = reg, g.cambios = vm_cambios(), g.committed = committed, g.image = image;
     uint32_t s[9] = {0x24, VM_RAM_SIZE / VM_PAGE, vm_free_pages(c->vm), committed, reserved, 0,
                      k->pool_len / VM_PAGE, (k->stack_next - STACK_AREA) / VM_PAGE, image};
     for (int i = 0; i < 9; i++) {

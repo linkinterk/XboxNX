@@ -4146,6 +4146,28 @@ int main(int argc, char **argv)
     wr(SCRATCH + 0x200, 0x24);
     CHECK(call("MmQueryStatistics", SCRATCH + 0x200, 0, 0, 0, 0) == ST_SUCCESS);
     CHECK(rd(SCRATCH + 0x204) == 16384 && rd(SCRATCH + 0x208) == vm_free_pages(&vm));
+    { /* v0.20.59: la cuenta guardada, al pedir y soltar memoria */
+        const uint32_t P = SCRATCH + 0x240, c0 = rd(SCRATCH + 0x20C), r0 = rd(SCRATCH + 0x210);
+#define ESTAD(c, r) (call("MmQueryStatistics", SCRATCH + 0x200, 0, 0, 0, 0) == ST_SUCCESS && rd(SCRATCH + 0x20C) == c0 + (c) && \
+                     rd(SCRATCH + 0x210) == r0 + (r) && rd(SCRATCH + 0x208) == vm_free_pages(&vm))
+        CHECK(ESTAD(0, 0));
+        wr(P, 0), wr(P + 4, 0x40000);
+        CHECK(call("NtAllocateVirtualMemory", P, 0, P + 4, 0x2000, 4) == ST_SUCCESS); /* solo reservar */
+        const uint32_t b = rd(P);
+        CHECK(ESTAD(0, 0x40000));
+        for (int i = 0; i < 3; i++) {
+            wr(P, b + 0x3000), wr(P + 4, 0x5000);
+            CHECK(call("NtAllocateVirtualMemory", P, 0, P + 4, 0x1000, 4) == ST_SUCCESS);
+            CHECK(ESTAD(0x5000, 0x40000) && ESTAD(0x5000, 0x40000));
+            wr(P, b + 0x3000), wr(P + 4, 0x5000);
+            CHECK(call("NtFreeVirtualMemory", P, P + 4, 0x4000, 0, 0) == ST_SUCCESS);
+            CHECK(ESTAD(0, 0x40000));
+        }
+        wr(P, b), wr(P + 4, 0);
+        CHECK(call("NtFreeVirtualMemory", P, P + 4, 0x8000, 0, 0) == ST_SUCCESS);
+        CHECK(ESTAD(0, 0));
+#undef ESTAD
+    }
     wr(SCRATCH + 0x200, 0);
     CHECK(call("MmQueryStatistics", SCRATCH + 0x200, 0, 0, 0, 0) == ST_INVALID_PARAMETER);
 

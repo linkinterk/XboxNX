@@ -4229,12 +4229,31 @@ void gpu_ram_lee(uint32_t pa, uint32_t len)
 }
 unsigned gpu_ram_esperas(void) { return rt_esperas; }
 
+/* v0.20.59: la cola son 32 MB para cuando el hilo de la GPU se atrasa, pero casi
+ * siempre va pegado a este: entonces se vuelve al principio después de Q_CORTA, y
+ * lo que se escribe ya está en la caché. Dando la vuelta entera, cada dibujo
+ * echaba de la caché (2 MB para los cuatro núcleos) algo del juego: 4 MB por
+ * cuadro en Halo 2. */
+#ifndef Q_CORTA
+#define Q_CORTA (768u << 10)
+#endif
+static bool q_vuelve(uint32_t off, uint32_t len, uint64_t t)
+{
+    static unsigned van;
+    if (off < Q_CORTA || ++van & 7u) { /* mirar head le quita la línea al otro núcleo: no siempre */
+        return false;
+    }
+    Q.visto = __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE);
+    return t - Q.visto < 65536 && len <= off - (uint32_t)(t - Q.visto);
+}
+
 /* Espacio para una orden de len bytes (contiguos). */
 static uint8_t *q_reserve(uint32_t len)
 {
     uint64_t t = Q.tail;
     uint32_t off = (uint32_t)(t & (Q_SIZE - 1)), room = Q_SIZE - off;
-    uint64_t need = len + (room < len ? room : 0);
+    const bool relleno = room < len || q_vuelve(off, len, t);
+    uint64_t need = len + (relleno ? room : 0);
     if (t + need - Q.visto > Q_SIZE) {
         Q.visto = __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE);
     }
@@ -4251,7 +4270,7 @@ static uint8_t *q_reserve(uint32_t len)
         G.st.ns_qwait += now_ns() - t0;
         Q.visto = __atomic_load_n(&Q.head, __ATOMIC_ACQUIRE);
     }
-    if (room < len) { /* no cabe hasta el final: relleno y desde el principio */
+    if (relleno) { /* no cabe hasta el final (o q_vuelve): relleno y desde el principio */
         QHdr *p = (QHdr *)(void *)(Q.buf + off);
         p->type = C_PAD;
         p->len = room;
@@ -4282,7 +4301,7 @@ static void q_commit(uint32_t len, bool draw)
         return;
     }
     uint64_t used = nt - __atomic_load_n(&Q.head, __ATOMIC_RELAXED);
-    if (used > G.st.q_max) {
+    if (used > G.st.q_max && used < Q_SIZE - Q_CORTA) { /* sin contar el relleno de q_vuelve */
         G.st.q_max = used;
     }
     g_batch_n = 0;

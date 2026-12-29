@@ -306,6 +306,36 @@ static void fijos(void)
     sw_method(0x1720, VB), sw_method(0x172C, VB + 16);
     unsigned p2, c2, h2 = sw_fijos(&p2, &c2);
     printf("48 modelos: %u veces sin convertir de 1260, %u guardados, %u cambiados; suma %016llX\n", h2 - h1, p2 - p1, c2 - c1, (unsigned long long)suma);
+    /* v0.20.59: una partida larga: 20000 modelos chicos en total, 200 por vez. Cuando
+     * la cola se llenaba (8191) no se guardaba ninguno más hasta cerrar el juego. */
+    if (!getenv("XBOXNX_FIJOS")) {
+        static uint32_t con[W * H];
+        unsigned mal2 = 0, malos = 0;
+        sw_method(0x1720, 0x00400000u), sw_method(0x172C, 0x00400000u + 16);
+        for (unsigned g = 0; g < 100; g++) {
+            unsigned pa, ca, ha = 0;
+            for (int f = 0; f < 5; f++) {
+                if (f == 3) ha = sw_fijos(&pa, &ca);
+                gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
+                for (unsigned j = 0; j < 200; j++) {
+                    unsigned v0 = (g % 40 * 200 + j) * 6;
+                    if (!f && !j) for (unsigned i = 0; i < 1200; i++) for (int k = 4; k < 7; k++) m[(v0 + i) * 8 + (unsigned)k] = (float)(rand() % 100) / 100;
+                    sw_method(0x17FC, 5);
+                    for (unsigned i = 0; i < 6; i += 2) sw_method(0x1800, (v0 + i) | (v0 + i + 1) << 16);
+                    sw_method(0x17FC, 0);
+                }
+                gpu_flush_surface(FA);
+                gpu_end_frame(), sw_frame_end();
+                if (f == 1) memcpy(con, ram + FA, sizeof con); /* recién convertidos */
+                if (f == 4) malos += memcmp(con, ram + FA, sizeof con) != 0;
+            }
+            unsigned pb, cb, hb = sw_fijos(&pb, &cb);
+            mal2 += hb - ha < 380;
+        }
+        sw_method(0x1720, VB), sw_method(0x172C, VB + 16);
+        printf("20000 modelos en una partida: %u grupos sin guardar de 100, %u cuadros distintos\n", mal2, malos);
+        CHECK(!mal2 && !malos);
+    }
 }
 
 /* v0.20.14: relieve y reflejos: etapas que leen a otra. Los mismos métodos
@@ -511,6 +541,46 @@ static void repetidas(void)
     memcpy(ram + T0, copia, sizeof copia);
     printf("texturas que cambian en medio del cuadro: %u mal\n", mal);
     CHECK(!mal);
+}
+
+/* v0.20.59: las comprimidas que llevan un rato sin cambiar se leen de a un pedazo;
+ * si cambian enteras se ve en el momento, y si cambia un poquito, en 16 cuadros (8 con paleta) */
+static void quietas(void)
+{
+    const uint32_t T = 0x03900000u;
+    uint32_t *t = (uint32_t *)(void *)(ram + T), *pant = (uint32_t *)(void *)(ram + FA);
+    unsigned mal = 0, peor = 0;
+    uint64_t leido = 0;
+#define CUADRO() do { quad(FA, T, 0, 0, W, H, 0, false); gpu_flush_surface(FA); gpu_end_frame(); } while (0)
+    g_fmt = 0x0C;
+    for (int i = 0; i < W * H; i++) t[i] = 0xFF102030u;
+    for (int c = 0; c < 60; c++) {
+        leido = gpu_stats()->tex_check_bytes;
+        CUADRO();
+        leido = gpu_stats()->tex_check_bytes - leido;
+        mal += (pant[H / 2 * W + W / 2] & 0xFFFFFF) != 0x102030;
+    }
+    mal += leido != W * H * 4 / 16;
+    for (int i = 0; i < W * H; i++) t[i] = 0xFF908070u; /* otra */
+    CUADRO();
+    mal += (pant[H / 2 * W + W / 2] & 0xFFFFFF) != 0x908070;
+    const uint64_t b0 = gpu_stats()->tex_check_bytes;
+    CUADRO();
+    mal += gpu_stats()->tex_check_bytes - b0 != W * H * 4; /* entera otra vez */
+    for (int donde = 0; donde < 24; donde++) { /* un punto, en cualquier parte */
+        for (int c = 0; c < 125; c++) CUADRO();
+        const int k = (W * H - 1) * donde / 23 ^ 5;
+        const uint32_t v = 0xFF000000u | (uint32_t)(donde * 7 + 1) * 0x010101u;
+        t[k] = v;
+        unsigned n = 0;
+        do CUADRO(); while (++n < 40 && (pant[k] & 0xFFFFFF) != (v & 0xFFFFFF));
+        peor = n > peor ? n : peor;
+        mal += (pant[k] & 0xFFFFFF) != (v & 0xFFFFFF);
+    }
+#undef CUADRO
+    g_fmt = 0;
+    printf("texturas quietas: se lee 1 de cada 16 partes; un punto distinto se ve en %u cuadros como mucho, %u mal\n", peor, mal);
+    CHECK(!mal && peor <= 16);
 }
 
 /* v0.20.18: si la gráfica se cae, se abre otra vez y sigue dibujando igual */
@@ -998,6 +1068,7 @@ int main(int argc, char **argv)
     mapas();
     en_uso();
     repetidas();
+    quietas();
     { /* v0.20.22: la línea de resumen.txt */
         char t[512];
         gpu_perf_text(t, sizeof(t));
