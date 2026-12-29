@@ -70,7 +70,7 @@ typedef pthread_cond_t ACond;
 static AMutex g_fdm;
 
 typedef struct AioReq {
-    FILE *fp;
+    FILE *fp;         /* v0.20.65: con buf NULL, cerrarlo */
     uint32_t id;      /* el archivo del host (host_id), para esperar solo por él */
     uint64_t off;
     uint8_t *buf;
@@ -107,10 +107,15 @@ static void aio_loop(void)
         AioReq r = g_aio.q[g_aio.head];
         g_aio.busy = true;
         am_unlock(&g_aio.m);
-        am_lock(&g_fdm);
-        bool ok = fseeko(r.fp, (off_t)r.off, SEEK_SET) == 0 && fwrite(r.buf, 1, r.len, r.fp) == r.len;
-        fflush(r.fp); /* en este hilo no estorba: así otro handle del mismo archivo lo ve */
-        am_unlock(&g_fdm);
+        bool ok;
+        if (!r.buf) { /* ya nadie más lo tiene */
+            ok = fclose(r.fp) == 0;
+        } else {
+            am_lock(&g_fdm);
+            ok = fseeko(r.fp, (off_t)r.off, SEEK_SET) == 0 && fwrite(r.buf, 1, r.len, r.fp) == r.len;
+            fflush(r.fp); /* en este hilo no estorba: así otro handle del mismo archivo lo ve */
+            am_unlock(&g_fdm);
+        }
         am_lock(&g_aio.m);
         g_aio.head = (g_aio.head + 1) % AIO_MAX;
         g_aio.n--;
@@ -222,6 +227,12 @@ static bool aio_write(FILE *fp, uint32_t id, uint64_t off, uint8_t *buf, uint32_
     am_unlock(&g_aio.m);
     return true;
 }
+
+/* v0.20.65: cerrar un archivo es escribir en la SD lo que falta y su entrada en la
+ * carpeta, unos 40 ms cada uno: al guardar, el juego se quedaba quieto un cuarto de
+ * segundo. Lo cierra el hilo que escribe, después de lo suyo; quien vuelva a usar
+ * ese archivo por su nombre lo espera (host_path). */
+static bool aio_cierra(FILE *fp, uint32_t id) { return aio_write(fp, id, 0, NULL, 0); }
 
 #define ST_PENDING                   0x00000103u
 #define ST_NO_MORE_FILES             0x80000006u
@@ -565,6 +576,19 @@ static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap
         g_cache_part = part >= 3 ? part : g_cache_part;
     }
     char tmp[300];
+    { /* v0.20.65: solo lo que falta escribir (o cerrar) de ese archivo, no de todos */
+        char todo[640];
+        size_t n = (size_t)snprintf(todo, sizeof(todo), "%s", out);
+        for (const char *p = rel; *p && n + 2 < sizeof(todo);) {
+            p += strspn(p, "\\");
+            size_t t = strcspn(p, "\\");
+            if (t) {
+                n += (size_t)snprintf(todo + n, sizeof(todo) - n, "/%.*s", (int)t, p);
+            }
+            p += t;
+        }
+        aio_drain_id(host_id(todo));
+    }
     snprintf(tmp, sizeof(tmp), "%s", rel);
     char *save = NULL;
     for (char *tok = strtok_r(tmp, "\\", &save); tok; tok = strtok_r(NULL, "\\", &save)) {
@@ -879,7 +903,7 @@ static void size_set(const FILE *fp, uint64_t size, bool grow)
 
 static void ard_settle(void);
 
-static void fp_release(KFile *f)
+static void fp_release(KFile *f, bool luego)
 {
     bool other = false;
     for (int i = 0; i < MAX_FILES; i++) {
@@ -887,7 +911,9 @@ static void fp_release(KFile *f)
     }
     if (!other) {
         ard_settle(); /* nadie lo está leyendo */
-        fclose(f->fp);
+        if (!luego || !aio_cierra(f->fp, host_id(f->host))) {
+            fclose(f->fp);
+        }
     }
     f->fp = NULL;
     f->size_ok = false;
@@ -922,7 +948,7 @@ static uint32_t rename_open(KFile *f, int dev, const char *host, const char *pat
     }
     for (int i = 0; i < MAX_FILES; i++) {
         if (shut[i] && g_files[i].fp) {
-            fp_release(&g_files[i]);
+            fp_release(&g_files[i], false);
         }
     }
     if (exists && strcasecmp(from, host)) {
@@ -967,8 +993,10 @@ static void file_drop(Kernel *k, KFile *f)
     const bool sabido = f->size_ok;
     const uint64_t tam = f->size;
     if (f->fp) {
-        aio_drain();
-        fp_release(f);
+        if (f->del) {
+            aio_drain();
+        }
+        fp_release(f, !f->del);
     }
     if (f->del && f->kind == F_HOST) {
         rc_drop_path(f->host);
@@ -1980,6 +2008,10 @@ uint64_t kio_async_wait(Kernel *k, uint64_t max_ns)
 }
 
 uint64_t kio_async_count(void) { return g_ard.count; }
+
+#ifdef XBOXNX_NO_GL
+void kio_cierre_lento(unsigned us) { sfs_tarda_us = us; } /* pruebas */
+#endif
 
 /* ¿Hace falta la SD para [abs, abs + n) de la fuente? (algún bloque falta) */
 static bool rc_missing(uint32_t file, uint64_t abs, uint32_t n)
@@ -3322,24 +3354,20 @@ static uint64_t IoNothing(KCall *c)
 /* v0.18.69: lo que cambia archivos del disco duro sin escribirlos (crear
  * truncando, borrar, formatear) tira sus bloques de la caché de lecturas */
 #define AIO_SYNC_RC(fn) static uint64_t fn##_aio(KCall *c) { aio_drain(); rc_drop_host(); return fn(c); }
+/* v0.20.65: abrir y preguntar por un archivo esperan solo por ese (host_path) */
 static uint64_t NtCreateFile_aio(KCall *c)
 {
-    aio_drain();
     if (c->a[7] != FILE_OPEN && c->a[7] != FILE_OPEN_IF) { /* crear, reemplazar o truncar */
         rc_drop_host();
     }
     return NtCreateFile(c);
 }
-AIO_SYNC(NtOpenFile)
-AIO_SYNC(NtQueryInformationFile)
 /* Mover la posición (clase 14, antes de cada escritura de Halo 2) no
  * necesita esperar a las escrituras pendientes; las demás sí. */
 static uint64_t NtSetInformationFile_aio(KCall *c)
 {
-    if (c->a[4] != 14 && c->a[4] != 19 && c->a[4] != 4) { /* posición, reserva y tiempos: sin tocar el archivo */
-        aio_drain();
-    }
     if (c->a[4] == 10) { /* renombrar: el nombre nuevo también */
+        aio_drain(); /* v0.20.65: los demás, solo lo de su archivo */
         rc_drop_host();
     } else if (c->a[4] == 13 || c->a[4] == 19 || c->a[4] == 20) { /* borrar, reserva, fin de archivo */
         KFile *f = file_of(c->k, c->a[0]);
@@ -3354,7 +3382,6 @@ static uint64_t NtSetInformationFile_aio(KCall *c)
 AIO_SYNC(NtQueryVolumeInformationFile)
 AIO_SYNC(IoQueryVolumeInformation)
 AIO_SYNC(NtQueryDirectoryFile)
-AIO_SYNC(NtQueryFullAttributesFile)
 AIO_SYNC_RC(NtDeleteFile)
 AIO_SYNC(NtFlushBuffersFile)
 AIO_SYNC_RC(NtControlFile)
@@ -3457,7 +3484,7 @@ void kio_cierra(void)
         if (g_files[i].used) {
             if (g_files[i].fp) {
                 aio_drain();
-                fp_release(&g_files[i]); /* v0.20.10: el FILE compartido se cierra una vez */
+                fp_release(&g_files[i], false); /* v0.20.10: el FILE compartido se cierra una vez */
             }
             free(g_files[i].listing);
         }
@@ -3478,16 +3505,16 @@ void kio_register(Kernel *k)
         snprintf(k->hdd_root, sizeof(k->hdd_root), "hdd");
     }
     kernel_impl(k, "NtCreateFile", NtCreateFile_aio);
-    kernel_impl(k, "NtOpenFile", NtOpenFile_aio);
+    kernel_impl(k, "NtOpenFile", NtOpenFile);
     kernel_impl(k, "NtReadFile", NtReadFile);
     kernel_impl(k, "NtReadFileScatter", NtReadFileScatter);
     kernel_impl(k, "NtWriteFile", NtWriteFile);
-    kernel_impl(k, "NtQueryInformationFile", NtQueryInformationFile_aio);
+    kernel_impl(k, "NtQueryInformationFile", NtQueryInformationFile);
     kernel_impl(k, "NtSetInformationFile", NtSetInformationFile_aio);
     kernel_impl(k, "NtQueryVolumeInformationFile", NtQueryVolumeInformationFile_aio);
     kernel_impl(k, "IoQueryVolumeInformation", IoQueryVolumeInformation_aio);
     kernel_impl(k, "NtQueryDirectoryFile", NtQueryDirectoryFile_aio);
-    kernel_impl(k, "NtQueryFullAttributesFile", NtQueryFullAttributesFile_aio);
+    kernel_impl(k, "NtQueryFullAttributesFile", NtQueryFullAttributesFile);
     kernel_impl(k, "NtDeleteFile", NtDeleteFile_aio);
     kernel_impl(k, "NtFlushBuffersFile", NtFlushBuffersFile_aio);
     kernel_impl(k, "NtFsControlFile", NtControlFile_aio);

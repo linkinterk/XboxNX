@@ -440,6 +440,59 @@ static void report(FILE *f, unsigned secs)
     }
 }
 
+/* v0.20.65: lo mismo, pero solo de los segundos lentos (de 8 a 26 cuadros): en un
+ * promedio de 30 s se pierden entre los que van bien, y son los que hay que mirar */
+static Slot g_lh[HSIZE];
+static uint32_t g_ln, g_lesp, g_lseg, g_lflips;
+
+static void lento_mira(uint32_t ms, unsigned cuadros)
+{
+    if (cuadros < 8 || cuadros >= 27) {
+        return;
+    }
+    uint32_t rn = g_rn, van = rn < RN ? rn : RN, fin = van ? g_rt[(rn - 1) & (RN - 1)] : 0;
+    g_lseg++, g_lflips += cuadros;
+    for (uint32_t k = 0; k < van; k++) {
+        uint32_t i = (rn - 1 - k) & (RN - 1), q = g_r[i];
+        if (fin - g_rt[i] > ms) {
+            break;
+        }
+        g_ln++;
+        if (q <= PROF_N) {
+            g_lesp++;
+            continue;
+        }
+        for (uint32_t j = (q * 2654435761u) >> 19, m = 0; m < 64; m++, j = (j + 1) & (HSIZE - 1)) {
+            if (!g_lh[j].n || g_lh[j].eip == q) {
+                g_lh[j].eip = q, g_lh[j].n++;
+                break;
+            }
+        }
+    }
+}
+
+static void lento_report(FILE *f)
+{
+    if (g_ln) {
+        fprintf(f, "Los %u segundos lentos de estos 30 (%.1f cuadros cada uno): %.1f%% fuera del código del juego; bloques:\n", (unsigned)g_lseg,
+                (double)g_lflips / g_lseg, 100.0 * g_lesp / g_ln);
+        for (int t = 0; t < 60; t++) {
+            unsigned b = 0;
+            for (unsigned i = 1; i < HSIZE; i++) {
+                b = g_lh[i].n > g_lh[b].n ? i : b;
+            }
+            if (!g_lh[b].n) {
+                break;
+            }
+            fprintf(f, " %06X %.2f%%%s", (unsigned)g_lh[b].eip, 100.0 * g_lh[b].n / g_ln, t % 10 == 9 ? "\n" : "");
+            g_lh[b].n = 0;
+        }
+        fprintf(f, "\n");
+    }
+    memset(g_lh, 0, sizeof(g_lh));
+    g_ln = g_lesp = g_lseg = g_lflips = 0;
+}
+
 static void thr(void *arg)
 {
     (void)arg;
@@ -499,6 +552,10 @@ static void thr(void *arg)
         }
         uint64_t now = armGetSystemTick();
         if (armTicksToNs(now - t_cn) >= 1000000000ull) {
+            static uint64_t fl;
+            uint64_t ahora = hw_stats()->flips;
+            lento_mira((uint32_t)(armTicksToNs(now - t_cn) / 1000000u), ahora > fl ? (unsigned)(ahora - fl) : 0);
+            fl = ahora;
             t_cn = now;
             cn_tick();
         }
@@ -508,6 +565,7 @@ static void thr(void *arg)
             f = fopen(PERFIL_FILE, "a");
             if (f) {
                 report(f, secs);
+                lento_report(f);
                 fclose(f);
             }
             if (pilas) {

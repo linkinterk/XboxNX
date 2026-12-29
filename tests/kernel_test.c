@@ -729,6 +729,7 @@ static uint32_t create(const char *name, uint32_t access, uint32_t disposition, 
 
 /* v0.20.43: lo ocupado de una partición se lleva contado (recorrerla entera en la
  * SD en cada pregunta eran cientos de ms): que dé siempre lo mismo que recorrerla. */
+static void cierre_tests(void);
 static void ocupa_tests(void)
 {
     static const char *const base = "\\Device\\Harddisk0\\Partition1\\tdata\\ocupa";
@@ -1325,6 +1326,7 @@ static void io_tests(const char *iso)
            k.writes);
     xdisc_close(&disc);
     ocupa_tests();
+    cierre_tests();
     cache_tests();
 }
 
@@ -3895,6 +3897,98 @@ static void hw_tests(void)
             free(s0), free(sa), free(sb);
         }
     }
+}
+
+/* v0.20.65: cerrar no espera a la SD, y nadie nota la diferencia: lo escrito está
+ * al volver a abrir, preguntar, borrar o cambiar el nombre enseguida. Con cierres de
+ * 20 ms y las reglas de la SD de la Switch, contra lo que tendría que haber. */
+void kio_cierre_lento(unsigned us);
+static double ahora_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+static void cierre_tests(void)
+{
+    static const char *const base = "\\Device\\Harddisk0\\Partition1\\TDATA\\Cierre";
+    static uint8_t m[5][40000], b[40000];
+    static int32_t largo[5]; /* -1: no está */
+    unsigned s = 777, hechas[6] = {0};
+    double en_cerrar = 0;
+    CHECK(!system("mkdir -p build-test/hdd/Partition1/TDATA && rm -f build-test/hdd/Partition1/TDATA/[Cc]ierre*"));
+    memset(largo, 0xFF, sizeof(largo));
+    const int64_t antes = kio_ocupa_error(&k, 1);
+    kio_cierre_lento(20000);
+    for (int it = 0; it < 260; it++) {
+        s = s * 1103515245u + 12345u;
+        unsigned x = s >> 8, op = x % 6, i = (x >> 3) % 5;
+        char nm[120];
+        uint32_t st = 0, h;
+        snprintf(nm, sizeof(nm), "%s%u.bin", base, i);
+        nm[(x >> 9) % 2 ? strlen(base) - 6 : 0] ^= (x >> 9) % 2 ? 0x20 : 0; /* con mayúscula o sin ella */
+        if (op <= 2) { /* escribir y cerrar */
+            const bool nuevo = largo[i] < 0 || (x >> 10) % 3 == 0;
+            h = create(nm, 0xC0110000u, nuevo ? 5 : 1, 0x60, &st);
+            CHECK(h);
+            uint32_t n = 1 + (x >> 5) % 30000, off = nuevo ? 0 : (uint32_t)((x >> 7) % (unsigned)(largo[i] + 1)) % 9000;
+            for (uint32_t k2 = 0; k2 < n; k2++) {
+                m[i][off + k2] = (uint8_t)(s >> 9 ^ k2 * 7);
+            }
+            vm_write(&vm, 0x02000000u, m[i] + off, n);
+            wr(SCRATCH + 0x3C0, off), wr(SCRATCH + 0x3C4, 0);
+            uint32_t w[8] = {h, 0, 0, 0, IOSB, 0x02000000u, n, SCRATCH + 0x3C0};
+            CHECK(calln("NtWriteFile", 8, w) == ST_SUCCESS);
+            largo[i] = nuevo ? (int32_t)n : largo[i] > (int32_t)(off + n) ? largo[i] : (int32_t)(off + n);
+            double t = ahora_ms();
+            call("NtClose", h, 0, 0, 0, 0);
+            en_cerrar += ahora_ms() - t;
+            hechas[0]++;
+        } else if (op == 3) { /* abrir, tamaño y leer */
+            h = create(nm, 0x80100000u, 1, 0x60, &st);
+            CHECK((h != 0) == (largo[i] >= 0));
+            if (h) {
+                uint32_t q[5] = {h, IOSB, SCRATCH + 0x3D0, 24, 5};
+                CHECK(calln("NtQueryInformationFile", 5, q) == ST_SUCCESS && (int32_t)rd(SCRATCH + 0x3D8) == largo[i]);
+                wr(SCRATCH + 0x3C0, 0), wr(SCRATCH + 0x3C4, 0);
+                uint32_t r[8] = {h, 0, 0, 0, IOSB, 0x02000000u, 40000, SCRATCH + 0x3C0};
+                uint32_t rs = (uint32_t)calln("NtReadFile", 8, r);
+                CHECK(rs == ST_SUCCESS || rs == 0x103);
+                vm_read(&vm, 0x02000000u, b, sizeof(b));
+                CHECK((int32_t)rd(IOSB + 4) == largo[i] && !memcmp(b, m[i], (size_t)largo[i]));
+                call("NtClose", h, 0, 0, 0, 0);
+                hechas[1]++;
+            }
+        } else if (op == 4) { /* borrar por el nombre, o abierto y al cerrar */
+            if (largo[i] >= 0 && (x >> 11) % 2) {
+                h = create(nm, 0x00110000u, 1, 0x60, &st);
+                wr(SCRATCH + 0x3D0, 1);
+                uint32_t d[5] = {h, IOSB, SCRATCH + 0x3D0, 1, 13};
+                CHECK(h && calln("NtSetInformationFile", 5, d) == ST_SUCCESS);
+                call("NtClose", h, 0, 0, 0, 0);
+            } else {
+                uint32_t d[1] = {oa(nm, 0)};
+                CHECK((calln("NtDeleteFile", 1, d) == ST_SUCCESS) == (largo[i] >= 0));
+            }
+            hechas[2] += largo[i] >= 0;
+            largo[i] = -1;
+        } else { /* preguntar sin abrir */
+            uint32_t q[2] = {oa(nm, 0), SCRATCH + 0x3D0};
+            uint32_t r = (uint32_t)calln("NtQueryFullAttributesFile", 2, q);
+            CHECK((r == ST_SUCCESS) == (largo[i] >= 0) && (r != ST_SUCCESS || (int32_t)rd(SCRATCH + 0x3D0 + 0x28) == largo[i]));
+            hechas[3]++;
+        }
+        if (it % 16 == 15) { /* lo contado (el rm de arriba no pasó por aquí) */
+            kio_sync();
+            CHECK(kio_ocupa_error(&k, 1) == antes);
+        }
+    }
+    kio_cierre_lento(0);
+    kio_sync();
+    printf("3m cerrar sin esperar: %u escritos (%.1f ms en cerrarlos, no %u), %u leídos, %u borrados, %u preguntas\n", hechas[0], en_cerrar,
+           hechas[0] * 20, hechas[1], hechas[2], hechas[3]);
+    CHECK(hechas[0] > 60 && hechas[1] > 10 && hechas[2] > 10 && hechas[3] > 10 && en_cerrar < hechas[0] * 5);
+    CHECK(!system("rm -f build-test/hdd/Partition1/TDATA/[Cc]ierre*"));
 }
 
 int main(int argc, char **argv)

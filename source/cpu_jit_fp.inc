@@ -1655,6 +1655,23 @@ static void mem_addr4(Em *e, const Insn *in, bool write, uint32_t **s1, uint32_t
     E(e, 0x8B0B014Du); /* add x13, x10, x11 */
 }
 
+/* v0.20.65: el ret de una función metida (cpu.c, hoja) */
+static void emit_ret_in(Em *e, const Block *b, unsigned i, const Vm *vm)
+{
+    const Insn *in = &b->in[i];
+    uint32_t *s[4];
+    ldrw(e, W9, XC, ROFF(R_ESP));
+    e->pc_stack = true;
+    emit_page(e, false, &s[0], &s[1], &s[2]);
+    acc1(e); ldrw_r(e, W12, W10, W11);
+    movw(e, W13, in->next);
+    rrr(e, EORW, W13, W13, W12);
+    s[3] = fwd_cb(e, J_CBNZ, W13); /* a otro sitio: por C, que sale del bloque */
+    addwi(e, W9, W9, 4 + in->imm);
+    strw(e, W9, XC, ROFF(R_ESP));
+    slow_cold(e, b, i, vm, s, 4);
+}
+
 /* Las enteras nuevas; *ret: lo que devuelve emit_insn (false: puso el EIP). */
 static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned prev, bool *ret)
 {
@@ -1897,6 +1914,10 @@ static bool emit_int(Em *e, const Block *b, unsigned i, const Vm *vm, unsigned p
             strw(e, W12, XC, OFF(eip));
         }
         *ret = false;
+        return true;
+    }
+    if (f == x_ret_in) {
+        emit_ret_in(e, b, i, vm);
         return true;
     }
     if (f == x_call || (f == x_ret && in->imm < 4092)) {

@@ -34,7 +34,8 @@ static void fmovd(Em *e, int d, int n) { E(e, 0x1E604000u | (uint32_t)n << 5 | (
 
 static bool fk_x87(const Insn *in)
 {
-    return in->fn == x_interp && (in->sz & (INTERP_MARK | INTERP_0F)) == INTERP_MARK && in->aop >= 0xD8 && in->aop <= 0xDF;
+    return (in->fn == x_interp && (in->sz & (INTERP_MARK | INTERP_0F)) == INTERP_MARK && in->aop >= 0xD8 && in->aop <= 0xDF) ||
+           in->fn == x_ftol; /* v0.20.65 */
 }
 
 /* A memoria lo que diga k (top, empty y los st cambiados); no toca NZCV. */
@@ -253,10 +254,9 @@ static void fk_cmp(Em *e, unsigned pa, int b, bool bs)
 }
 
 /* st0 (o v ya en double) a entero: x12; fuera de rango o NaN, al lento */
-static void fk_fist(Em *e, unsigned bits, unsigned p, Slow *s)
+static void fk_fist(Em *e, unsigned bits, unsigned p, unsigned rc, Slow *s)
 {
     static const uint32_t cv[4] = {0x9E200000u, 0x9E300000u, 0x9E280000u, 0x9E380000u}; /* ns ms ps zs: x, s */
-    unsigned rc = e->fk_cw >> 10 & 3;
     bool iss = fk_iss(e, p);
     int v = FV(&e->k, p);
     if (iss) {
@@ -348,6 +348,20 @@ static void fk_cwchk(Em *e, Slow *s)
 static bool emit_x87k(Em *e, const Block *b, unsigned i, const Vm *vm)
 {
     const Insn *in = &b->in[i];
+    if (in->fn == x_ftol) { /* v0.20.65: st0 a edx:eax, hacia cero */
+        if (!fk_begin(e, in)) {
+            return false;
+        }
+        Slow t = {{0}, 0};
+        unsigned p = fk_need(e, 0);
+        fk_fist(e, 64, p, 3, &t);
+        strw(e, W12, XC, ROFF(R_EAX));
+        E(e, 0xD360FC00u | (uint32_t)W12 << 5 | W12); /* lsr x12, x12, #32 */
+        strw(e, W12, XC, ROFF(R_EDX));
+        fk_pop(e);
+        slow_tail(e, b, i, vm, &t);
+        return true;
+    }
     if (!fk_x87(in) || (in->sz & 7u) || !fk_begin(e, in)) {
         return false;
     }
@@ -450,7 +464,7 @@ static bool emit_x87k(Em *e, const Block *b, unsigned i, const Vm *vm)
                 ldrh_i(e, W15, XC, OFF(fpu_cw));
                 fist_n(e, bits);
             } else {
-                fk_fist(e, bits, p, &s);
+                fk_fist(e, bits, p, e->fk_cw >> 10 & 3, &s);
             }
             mem_at(e, in, bits / 8, true, &s);
             if (bits == 64) {

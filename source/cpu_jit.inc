@@ -236,9 +236,9 @@ typedef struct Em {
         bool x87;    /* es del x87: tras C, recargar los st de k1 */
         FkSt k0, k1; /* los st: a guardar antes de C; los que el rápido espera */
         bool w9;     /* al volver, w9 = c->eip (ret, jmp y call indirectos) */
-    } cold[96];
+    } cold[128];
     unsigned ncold, npool;
-    uint32_t *pool[320];
+    uint32_t *pool[400];
     /* v0.18.61: los flags de ARM (NZCV) dicen lo mismo que los del x86 de la
      * instrucción anterior (LF_SUB o LF_LOGIC; 0: no) */
     unsigned nzcv, nzcv_prev;
@@ -775,8 +775,11 @@ static bool pc_writes(const Insn *in, unsigned r)
         (in->aop == 0x2E || in->aop == 0x2F)) {
         return false; /* comiss: solo flags */
     }
-    if (f == x_push_r || f == x_push_i) {
+    if (f == x_push_r || f == x_push_i || f == x_ret_in) {
         return r == R_ESP;
+    }
+    if (f == x_ftol) {
+        return r == R_EAX || r == R_EDX;
     }
     if (fp_flag_neutral(in)) {
         unsigned op = in->aop;
@@ -806,7 +809,7 @@ static bool pc_stack_op(const Insn *in)
 {
     InsnFn f = in->fn;
     return (f == x_push_r && in->sz == 4 && in->reg != R_ESP) || (f == x_push_i && in->sz == 4) ||
-           (f == x_pop_r && in->sz == 4 && in->reg != R_ESP) || f == x_call || (f == x_ret && in->imm < 4092);
+           (f == x_pop_r && in->sz == 4 && in->reg != R_ESP) || f == x_call || (f == x_ret && in->imm < 4092) || f == x_ret_in;
 }
 
 static bool pc_ref(const Insn *in, PcRef *r)
@@ -817,7 +820,7 @@ static bool pc_ref(const Insn *in, PcRef *r)
     }
     if (pc_stack_op(in)) {
         InsnFn f = in->fn;
-        *r = (PcRef){R_ESP, NOREG, 0, (f == x_pop_r || f == x_ret) ? 0 : -4};
+        *r = (PcRef){R_ESP, NOREG, 0, (f == x_pop_r || f == x_ret || f == x_ret_in) ? 0 : -4};
         return true;
     }
     return false;
@@ -833,6 +836,10 @@ static bool esp_adjust(const Insn *x, int32_t *delta)
     }
     if (f == x_pop_r && x->sz == 4 && x->reg != R_ESP) {
         *delta = 4;
+        return true;
+    }
+    if (f == x_ret_in) {
+        *delta = 4 + (int32_t)x->imm;
         return true;
     }
     if (f == x_alu_ei && x->is_reg && x->rm == R_ESP && x->sz == 4 && (x->aop == OP_ADD || x->aop == OP_SUB) &&
@@ -1324,6 +1331,7 @@ static void emit_page(Em *e, bool write, uint32_t **slow1, uint32_t **slow2, uin
 /* La cabecera antes de las copias de las Insn de un bloque (para la rutina común). */
 typedef struct JHdr {
     uint32_t ppage, gen, eip, n; /* v0.22.14: jit_cur apunta a eip */
+    uint32_t np, pp[BLK_PAG], pg[BLK_PAG], nada; /* v0.20.65: las de las funciones metidas */
 } JHdr;
 
 /* Lo que hace la rutina común (en C): la función de la instrucción i con
@@ -1420,11 +1428,16 @@ static uint32_t jit_slow_i(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23)
         c->jit_stop_eip = in->start;
         return h->n - i + 1;
     }
-    if ((ends_block(in->fn) || in->fn == x_interp) && c->eip != in->next) {
+    if ((ends_block(in->fn) || in->fn == x_interp || in->fn == x_ret_in) && c->eip != in->next) {
         return h->n - i; /* saltó: sale tras ella */
     }
     if (c->vm->gen[h->ppage] != h->gen) {
         return h->n - i; /* escribió en el código de este bloque */
+    }
+    for (uint32_t k = 0; k < h->np; k++) {
+        if (c->vm->gen[h->pp[k]] != h->pg[k]) {
+            return h->n - i;
+        }
     }
     return 0;
 }
@@ -1468,7 +1481,7 @@ static void emit_call(Em *e, const Block *b, unsigned i, const Vm *vm)
     } else {
         xc_flush(e);
         InsnFn cf = b->in[i].fn;
-        if (cf == x_interp || cf == x_kcall) { /* puede ser cualquier cosa del x87 (o cambiar de hilo) */
+        if (cf == x_interp || cf == x_kcall || cf == x_ftol) { /* puede ser cualquier cosa del x87 (o cambiar de hilo) */
             fk_lose(e);
         } else {
             fk_flush(e);
@@ -2765,7 +2778,7 @@ static void fl_info(const Insn *in, unsigned *rd, unsigned *wr)
     InsnFn f = in->fn;
     *rd = 0;
     *wr = 0;
-    if (lf_writer_all(in)) {
+    if (lf_writer_all(in) || f == x_ftol) { /* x_ftol: la de verdad los deja con basura */
         *wr = FL_ALL;
     } else if (f == x_alu_eg || f == x_alu_ge || f == x_alu_ei) { /* adc / sbb */
         *rd = FL_C;
@@ -2781,7 +2794,7 @@ static void fl_info(const Insn *in, unsigned *rd, unsigned *wr)
             *rd = FL_C;
         }
     } else if (lf_neutral(in) || f == x_jmp || f == x_call || f == x_ret || f == x_call_e || f == x_jmp_e ||
-               f == x_kcall || f == x_push_e) {
+               f == x_kcall || f == x_push_e || f == x_ret_in) {
         /* no los tocan */
     } else {
         *rd = FL_ALL;
@@ -3765,7 +3778,7 @@ static bool entra_de_lejos(Cpu *c, uint32_t eip)
 /* La entrada de lejos: vgen[] de su página dice las dos cosas (página física y
  * código, v0.22.14) y qué bloque corre, para el perfil (etapa 5: lo muestrea
  * sampler.c). Los de la misma página que siguen cuentan en este (v0.20.50). */
-static void emit_entrada(Em *e, Slow *bx, uint32_t vp, uint32_t vg, size_t data_off)
+static void emit_vgen(Em *e, Slow *bx, uint32_t vp, uint32_t vg)
 {
     if (vp < 4096) {
         E(e, 0xB9400000u | vp << 10 | 26u << 5 | W10); /* ldr w10, [x26, #vp*4] */
@@ -3784,6 +3797,10 @@ static void emit_entrada(Em *e, Slow *bx, uint32_t vp, uint32_t vg, size_t data_
         }
         slow_bcond(e, bx, COND_NE);
     }
+}
+static void emit_entrada(Em *e, Slow *bx, uint32_t vp, uint32_t vg, size_t data_off)
+{
+    emit_vgen(e, bx, vp, vg);
     /* v0.22.14: jit_cur = &hdr.eip (2 instrucciones, no 3) */
     intptr_t d = (intptr_t)((uintptr_t)g_jit.rx + data_off + offsetof(JHdr, eip)) - (intptr_t)em_rx(e);
     E(e, 0x10000000u | ((uint32_t)d & 3u) << 29 | (((uint32_t)(d >> 2)) & 0x7FFFFu) << 5 | W9); /* adr x9 */
@@ -3970,7 +3987,10 @@ static bool jit_compile(Cpu *c, Block *b)
         }
         const bool nuevo = g_jit.hot + JIT_CORRE == g_jit.hot_end; /* el trozo, sin nada todavía */
         size_t data_off = g_jit.cold;
-        JHdr hdr = {b->ppage, b->gen, b->eip, b->n};
+        JHdr hdr = {.ppage = b->ppage, .gen = b->gen, .eip = b->eip, .n = b->n, .np = b->npag};
+        for (unsigned k = 0; k < b->npag; k++) {
+            hdr.pp[k] = b->pag[k].pp, hdr.pg[k] = b->pag[k].gen;
+        }
         memcpy(g_jit.rw + data_off, &hdr, sizeof(hdr));
         memcpy(g_jit.rw + data_off + sizeof(JHdr), b->in, (size_t)b->n * sizeof(Insn));
         e.insn_rx = (const Insn *)(g_jit.rx + data_off + sizeof(JHdr));
@@ -4022,7 +4042,7 @@ static bool jit_compile(Cpu *c, Block *b)
         /* entrada desde otro bloque */
         uint32_t *chain = e.p;
         e.page = b->eip >> 12;
-        e.blk_last = b->in[b->n - 1].start;
+        e.blk_last = b->in[b->n - 1].fn == x_ret_in ? b->in[b->n - 1].next - 1 : b->in[b->n - 1].start;
         e.nxfail = 0;
         /* v0.22.14: vgen[] de su página dice las dos cosas (página física y
          * código): 2 instrucciones en vez de 7 */
@@ -4036,6 +4056,9 @@ static bool jit_compile(Cpu *c, Block *b)
             emit_entrada(&e, &bx, vp, vg, data_off);
         }
         uint32_t *fast = e.p; /* v0.18.62: desde la misma página se entra aquí */
+        for (unsigned k = 0; k < b->npag; k++) { /* v0.20.65: las otras se miran siempre */
+            emit_vgen(&e, &bx, b->pag[k].vp, c->vm->vgen[b->pag[k].vp]);
+        }
         /* v0.18.86: solo se resta; si no alcanza o hay una interrupción, lo
          * ven las salidas hacia atrás (exit_check) */
         E(&e, 0xD1000000u | b->n << 10 | 23u << 5 | 23u); /* sub x23, x23, #n */

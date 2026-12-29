@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.65
+
+- **Max Payne se ponía lento al moverse.** La gráfica estaba descansada: el que no llegaba era el procesador. El juego llama millones de veces por segundo a funciones muy chicas (sumar dos vectores, girar uno), y más de la mitad de cada una se iba en llegar y volver. Ahora van metidas dentro de quien las llama. **Vale para todos los juegos**, sobre todo los hechos en C++. En un procesador ARM de escritorio, un programa lleno de esas funciones corre un 22 % más rápido.
+- **Pasar un número con decimales a entero** es ahora una sola operación. Es una función de la biblioteca del compilador del Xbox, y está igual en los diez juegos que se miraron: en Max Payne era casi la mitad de unos parones de un cuarto de segundo.
+- **Guardar ya no detiene el juego:** cerrar cada archivo esperaba a la tarjeta SD unos 40 ms. Lo cierra otro hilo, y quien lo vuelva a abrir enseguida espera solo por ese.
+- `perfil.txt` dice qué corre en los segundos lentos, aparte.
+
 ## 0.20.64
 
 - Arriba ya no dice "Etapa 5": solo la versión. La lista de etapas (Menú → General → Pruebas de la consola, y **−**) está al día, con lo que falta.
