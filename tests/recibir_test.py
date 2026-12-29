@@ -33,10 +33,25 @@ def fnv(b):
     return h
 
 
+
+def puerto(a, b):
+    """uno libre, y por debajo de los que el sistema reparte (32768 en adelante): si uno
+    de esos estaba ocupado, la prueba fallaba sin motivo"""
+    while True:
+        p = random.randint(a, b)
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("0.0.0.0", p))
+                return p
+            except OSError:
+                pass
+
+
 class Consola:
     def __init__(self, tope=0xFF000000, fat32=0, insignia=False, sigue=None, **env):
         self.dir = sigue.parent if sigue else pathlib.Path(tempfile.mkdtemp(prefix="recibir"))
-        self.web, self.ftp = random.randint(20000, 40000), random.randint(40001, 60000)
+        self.web, self.ftp = puerto(20000, 26000), puerto(26001, 32000)
         self.p = subprocess.Popen([sys.argv[1], str(self.dir / "xbox"), str(self.web), str(self.ftp), str(tope), str(fat32)] +
                                   ([str(self.dir)] if insignia else []),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, **env))
@@ -306,7 +321,7 @@ c.fin()
 c = Consola()
 
 # --- v0.20.38: de una Switch a otra: se encuentran solas...
-VOZ = str(random.randint(20000, 40000))
+VOZ = str(random.randint(20000, 32000))
 c.fin()
 c1, c2 = Consola(VOZ=VOZ, NOMBRE="Switch de Ana"), Consola(VOZ=VOZ, LENTA="40", NOMBRE="La ñ de\tmi hermano\xff con un nombre larguísimo de verdad")
 
