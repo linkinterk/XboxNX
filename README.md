@@ -86,7 +86,7 @@ pantallas, los botones de la barra de abajo también se tocan.
 
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
-- **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
+- **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, actualizar, datos del juego elegido, pruebas de la consola e invitar un cafecito; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
 - **Controles:** qué control tiene cada jugador, qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, texturas nítidas a lo lejos, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
@@ -234,6 +234,20 @@ intérprete con qemu, el kernel, la red y los gráficos (`tests/`,
 - Confirmar Insignia y System Link en consolas.
 - La causa real de que el tranvía de Cairo Station se borre (hoy hay un parche).
 - Cambiar botones y chat de voz.
+
+## Invitar un cafecito
+
+XboxNX es gratis y así se queda. Si te sirve y quieres ayudar a que siga mejorando:
+
+| | Red | Dirección |
+|---|---|---|
+| Bitcoin | Bitcoin | `1JaV1n6UZYsdRowqVLY2mrVENBzve69izt` |
+| USDT | Solana | `7rEtGdDffHimQ8BM6ZGbniDWTenNDZJ347sqebpXGaZs` |
+| USDC | Solana | `7rEtGdDffHimQ8BM6ZGbniDWTenNDZJ347sqebpXGaZs` |
+
+Manda cada moneda solo por su red: por otra se pierde. En la consola están los códigos
+para escanear, en Menú → General → Invitar un cafecito. XboxNX lo recuerda una sola vez,
+y nunca mientras juegas.
 
 ## Créditos y licencia
 

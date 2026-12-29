@@ -19,6 +19,7 @@
 #include "gfx.h"
 #include "kernel.h"
 #include "net.h"
+#include "cafe.h"
 #include "loader.h"
 #include "resauto.h"
 #include "runner.h"
@@ -45,7 +46,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.62"
+#define APP_VER   "0.20.63"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -208,6 +209,7 @@ static void limite_poner(unsigned titulo, unsigned v)
 
 static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
+static bool g_cafe_visto;    /* v0.20.63: el aviso del cafecito ya salió (sale una sola vez) */
 static bool g_l3r3;          /* v0.20.62: y L3 + R3 también (y − y L3 captura): si no, son del juego */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
 static int g_brillo, g_contraste = 100, g_saturacion = 100, g_gamma = 100;
@@ -236,6 +238,7 @@ static void ajustes_guardar(void)
         fprintf(f, "agacharse_caminando=%d\n", g_agacha ? 1 : 0); /* v0.20.28 */
         fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
         fprintf(f, "l3r3_datos=%d\n", g_l3r3 ? 1 : 0); /* v0.20.62 */
+        fprintf(f, "cafe_visto=%d\n", g_cafe_visto ? 1 : 0); /* v0.20.63 */
         for (unsigned i = 0; i < g_nlimites; i++) { /* v0.20.43 */
             if (g_limites[i].v) {
                 fprintf(f, "limite=%08X:%u\n", g_limites[i].titulo, g_limites[i].v);
@@ -318,6 +321,8 @@ static void ajustes_leer(void)
             g_ui.touch = g_toque = v != 0;
         } else if (sscanf(line, "l3r3_datos=%u", &v) == 1) {
             g_l3r3 = v != 0;
+        } else if (sscanf(line, "cafe_visto=%u", &v) == 1) {
+            g_cafe_visto = v != 0;
         } else if (!strncmp(line, "limite=", 7)) { /* v0.20.43: el de antes, para todos los juegos, ya no vale */
             unsigned t;
             if (sscanf(line, "limite=%x:%u", &t, &v) == 2 && v <= 2) {
@@ -1527,6 +1532,30 @@ static void preparar_insignia(void)
     g_ui.screen = UI_INSIGNIA;
 }
 
+/* v0.20.63: invitar un cafecito (cafe.h) */
+static u64 g_cafe_t;
+
+static void ver_cafe(void)
+{
+    g_ui.cafe_sel = 0;
+    g_ui.cafe_ms = 0;
+    g_cafe_t = armGetSystemTick();
+    g_ui.screen = UI_CAFE;
+}
+
+/* El aviso, una sola vez en la vida, con juegos en la biblioteca y nada más urgente que decir */
+static bool cafe_toca(void)
+{
+    if (g_cafe_visto || g_ui.screen != UI_LIBRARY || g_ui.menu || !g_ncards || g_ui.album || g_ui.last_crash[0] || !cafe_vias()) {
+        return false;
+    }
+    g_cafe_visto = true;
+    ajustes_guardar();
+    g_ui.cafe_ms = 0;
+    g_cafe_t = armGetSystemTick();
+    return g_ui.cafe_aviso = true;
+}
+
 static int menu_step(int v, int d, int step, int lo, int hi)
 {
     v += d * step;
@@ -1666,6 +1695,14 @@ static void menu_build(int act)
                         g_probe_done = true;
                     }
                     g_ui.screen = UI_PROBE;
+                }
+            }
+            if (g_ui.screen == UI_LIBRARY && cafe_vias()) { /* v0.20.63 */
+                r = menu_add("Invitar un cafecito", true, true);
+                MENU_VAL(r, "pulsa A");
+                if (HIT && act == 2) {
+                    menu_close();
+                    ver_cafe();
                 }
             }
             break;
@@ -2204,7 +2241,10 @@ int main(int argc, char **argv)
                     k |= hint_button(b, right);
                     tx = ty = -1; /* ya se usó */
                 }
-                if ((k & pm) == pm && (g_ui.screen == UI_RECIBIR || g_ui.screen == UI_INSIGNIA || g_ui.screen == UI_MANDAR || g_ui.screen == UI_PARTIDAS)) {
+                if (g_ui.cafe_aviso && (k & pm)) { /* v0.20.63: cualquiera de los dos solo lo cierra */
+                    k = HidNpadButton_B;
+                }
+                if ((k & pm) == pm && (g_ui.screen == UI_CAFE || g_ui.screen == UI_RECIBIR || g_ui.screen == UI_INSIGNIA || g_ui.screen == UI_MANDAR || g_ui.screen == UI_PARTIDAS)) {
                     k = 0; /* v0.20.30: mientras se pasan juegos, no */
                 } else if ((k & pm) == pm) {
                     g_ui.menu = true;
@@ -2241,6 +2281,30 @@ int main(int argc, char **argv)
         if (env_seen != env_cambios() && g_ui.screen == UI_LIBRARY) {
             env_seen = env_cambios();
             dirty = true;
+        }
+
+        dirty |= cafe_toca(); /* v0.20.63 */
+        if (g_ui.cafe_aviso || g_ui.screen == UI_CAFE) { /* el humito, a unos 20 cuadros por segundo */
+            unsigned ms = (unsigned)(armTicksToNs(armGetSystemTick() - g_cafe_t) / 1000000u);
+            if (ms - g_ui.cafe_ms >= 50) {
+                g_ui.cafe_ms = ms;
+                dirty = true;
+            }
+        }
+        if (g_ui.cafe_aviso) {
+            if (k & (HidNpadButton_A | HidNpadButton_B)) {
+                g_ui.cafe_aviso = false;
+                if (k & HidNpadButton_A) {
+                    ver_cafe();
+                }
+                dirty = true;
+            }
+            if (dirty) {
+                present();
+                dirty = false;
+            }
+            svcSleepThread(5000000ull);
+            continue;
         }
 
         if (g_ui.menu && g_ui.screen != UI_RUN) { /* v0.20.22: configuración, sin un juego */
@@ -2565,6 +2629,17 @@ int main(int argc, char **argv)
         case UI_MANDAR:
             mandar_paso(k, tx, ty, &dirty);
             break;
+        case UI_CAFE: { /* v0.20.63 */
+            const int n = cafe_vias(), t = tx >= 0 ? ui_cafe_at(tx, ty) : -1;
+            if (k & HidNpadButton_B) {
+                g_ui.screen = UI_LIBRARY;
+                dirty = true;
+            } else if (t >= 0 || (k & (HidNpadButton_A | HidNpadButton_AnyRight | HidNpadButton_AnyLeft))) {
+                g_ui.cafe_sel = t >= 0 ? t : (g_ui.cafe_sel + (k & HidNpadButton_AnyLeft ? n - 1 : 1)) % n;
+                dirty = true;
+            }
+            break;
+        }
         case UI_PARTIDAS: { /* v0.20.53 */
             int hit = tx >= 0 ? ui_partida_at(tx, ty) : -1;
             int sel = k & HidNpadButton_AnyLeft ? 0 : k & HidNpadButton_AnyRight ? 1 : hit >= 0 ? hit : g_ui.part_sel;

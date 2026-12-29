@@ -2,6 +2,10 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.63
+
+- **Invitar un cafecito.** En Menú → General, con códigos para escanear desde el teléfono. Un aviso lo cuenta **una sola vez**, en la biblioteca, nunca al jugar: se cierra con B y no vuelve a salir. XboxNX sigue siendo gratis y completo para todos.
+
 ## 0.20.62
 
 - **Apretar los dos sticks a la vez ya no saca del juego.** L3 y R3 juntos abrían la pantalla de datos, y en Halo 2 (agacharse y acercar la mira) pasaba sin querer. Ahora son del juego. Quien los quiera los activa en **Menú → General → Datos al apretar L3 y R3**; vienen apagados. Lo mismo con − y L3.

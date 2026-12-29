@@ -31,7 +31,7 @@ typedef struct UiCard {
     char error[128];
 } UiCard;
 
-typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA, UI_MANDAR, UI_PARTIDAS } UiScreen;
+typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA, UI_MANDAR, UI_PARTIDAS, UI_CAFE } UiScreen;
 
 /* v0.20.0: el menú encima del juego (main.c llena las filas). */
 #define UI_MENU_TABS 6
@@ -97,6 +97,9 @@ typedef struct UiState {
     bool insignia_on;        /* la red ya está en Insignia */
     Partidas part;           /* v0.20.53: dos partidas distintas, y la elegida (0 sin Insignia, 1 con) */
     int part_sel;
+    bool cafe_aviso;         /* v0.20.63: "¿me invitas un cafecito?", encima de la biblioteca (una sola vez) */
+    int cafe_sel;            /* la vía elegida (cafe.h) */
+    unsigned cafe_ms;        /* desde que se abrió: el humito */
     bool album;              /* abierto desde el Álbum: poca memoria */
     char last_crash[240];    /* el cierre de la vez anterior (cierre.txt) */
     /* pruebas */
@@ -144,6 +147,7 @@ int ui_stage_rows(void);
 int ui_card_at(const UiState *s, int x, int y);
 /* v0.20.53: cuál de las dos partidas hay en (x, y), o -1. */
 int ui_partida_at(int x, int y);
+int ui_cafe_at(int x, int y); /* v0.20.63: la vía que hay en (x, y), o -1 */
 void ui_fecha(int64_t t, char *o, size_t n); /* "27 dic, 4:37 p. m." */
 
 /* Llena una tarjeta a partir de un juego ya abierto (copia la imagen). */

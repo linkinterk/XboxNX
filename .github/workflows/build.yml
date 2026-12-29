@@ -57,7 +57,7 @@ jobs:
           gcc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-variable -Wno-unused-parameter -fsanitize=address,undefined -g -Isource -o build-test/usb_test tests/usb_test.c source/usb/*.c && ASAN_OPTIONS=detect_leaks=0 ./build-test/usb_test # v0.20.60
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/parches_test tests/parches_test.c source/parches.c source/vm.c && ASAN_OPTIONS=detect_leaks=0 ./build-test/parches_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/agacha_test tests/agacha_test.c source/agacha.c -lm && ./build-test/agacha_test
-          gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/qr_test tests/qr_test.c source/qr.c && ./build-test/qr_test
+          gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/qr_test tests/qr_test.c source/qr.c source/cafe.c && ./build-test/qr_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/resauto_test tests/resauto_test.c source/resauto.c -lm
           ./build-test/resauto_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/sound_test tests/sound_test.c source/sound.c source/estira.c source/apu/vp/resample.c -lm && ASAN_OPTIONS=detect_leaks=0 ./build-test/sound_test

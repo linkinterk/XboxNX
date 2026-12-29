@@ -12,6 +12,7 @@
 #include "../source/hw.h"
 #include "../source/actualizar.h"
 #include "../source/enviar.h"
+#include "../source/cafe.h"
 #include <unistd.h>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -176,6 +177,39 @@ int main(int argc, char **argv)
         s.hay = (LiveHay){1, 1, 1, true};
         ui_draw(&s);
         save(argv[3], "27_insignia");
+        { /* v0.20.63: el cafecito, con direcciones que no son de nadie */
+            static const CafeVia ej[] = {{"PayPal", "", "paypal.me/ejemplo", "https://"},
+                                         {"Bitcoin", "red Bitcoin", "bc1qejemploejemploejemploejemploejemplo00", "bitcoin:"},
+                                         {"USDT", "red TRC20 (Tron)", "TEjemploEjemploEjemploEjemplo00000", ""},
+                                         {"USDC", "red Polygon", "0x0000000000000000000000000000000000000000", ""}};
+            cafe_pon(ej, 4);
+            s.screen = UI_LIBRARY, s.ncards = 5, s.cafe_aviso = true;
+            for (int i = 0; i < 60; i++) {
+                char nom[32];
+                snprintf(nom, sizeof(nom), "40_cafe_%02d", i);
+                s.cafe_ms = (unsigned)i * 66;
+                ui_draw(&s);
+                if (i == 30 || getenv("CAFE_VIDEO")) {
+                    save(argv[3], nom);
+                }
+            }
+            s.cafe_aviso = false, s.screen = UI_CAFE;
+            for (s.cafe_sel = 0; s.cafe_sel < 4; s.cafe_sel++) {
+                char nom[32];
+                snprintf(nom, sizeof(nom), "41_cafe_via%d", s.cafe_sel);
+                ui_draw(&s);
+                save(argv[3], nom);
+            }
+            s.cafe_sel = 0;
+            cafe_pon(NULL, 0); /* y con las de verdad */
+            for (; s.cafe_sel < cafe_vias(); s.cafe_sel++) {
+                char nom[32];
+                snprintf(nom, sizeof(nom), "42_cafe_%s", cafe_via(s.cafe_sel)->nombre);
+                ui_draw(&s);
+                save(argv[3], nom);
+            }
+            s.cafe_sel = 0;
+        }
         s.screen = UI_LIBRARY;
         s.ncards = 0;
         ui_draw(&s);

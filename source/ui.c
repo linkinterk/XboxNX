@@ -7,11 +7,13 @@
 #include "resauto.h"
 #include "net.h"
 #include "qr.h"
+#include "cafe.h"
 #include "ui.h"
 #include "actualizar.h"
 #include "enviar.h"
 #include "crash.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2344,28 +2346,31 @@ static void draw_versions(const UiState *s)
 
 /* ---- v0.20.30: pasar juegos ---- */
 
-/* v0.20.48: la dirección de la página como código QR; devuelve cuánto mide de lado */
-static int dibuja_qr(const char *ip, int x, int y)
+/* v0.20.48: una dirección como código QR, en un cuadro de hasta max de lado (y en
+ * el medio de él); devuelve cuánto midió */
+static int dibuja_qr(const char *u, int x, int y, int max)
 {
     static bool q[QR_N][QR_N];
-    static char hecho[40];
-    static bool sirve;
-    char u[64];
-    const int m = 6, borde = 3 * m, lado = QR_N * m + 2 * borde + 2 * m;
-    snprintf(u, sizeof(u), "http://%s:%d/", ip, REC_WEB);
+    static char hecho[QR_MAX + 2];
+    static int N;
     if (strcmp(u, hecho)) {
         snprintf(hecho, sizeof(hecho), "%s", u);
-        sirve = qr_hacer(u, q);
+        N = qr_hacer(u, q);
     }
-    gfx_rrect(x, y, lado, lado, 12, HEX(0xFFFFFF)); /* blanco alrededor: 4 módulos */
-    for (int f = 0; sirve && f < QR_N; f++) {
-        for (int c = 0; c < QR_N; c++) {
+    if (!N) {
+        return 0;
+    }
+    const int m = max / (N + 8), lado = (N + 8) * m; /* blanco alrededor: 4 módulos */
+    x += (max - lado) / 2, y += (max - lado) / 2;
+    gfx_rrect(x, y, lado, lado, 12, HEX(0xFFFFFF));
+    for (int f = 0; f < N; f++) {
+        for (int c = 0; c < N; c++) {
             int n = 0;
-            while (c + n < QR_N && q[f][c + n]) {
+            while (c + n < N && q[f][c + n]) {
                 n++;
             }
             if (n) {
-                gfx_rect(x + borde + m + c * m, y + borde + m + f * m, n * m, m, HEX(0x000000));
+                gfx_rect(x + (4 + c) * m, y + (4 + f) * m, n * m, m, HEX(0x000000));
                 c += n;
             }
         }
@@ -2396,7 +2401,8 @@ static void draw_recibir(const UiState *s)
             gfx_text_center(x + 27, 34, py[i] + 3, 20, C_GREEN, n);
             gfx_text_fit(x + 76, py[i] + 3, 19, w - 100, C_ON, paso[i]);
         }
-        const int lado = dibuja_qr(r->ip, x + 28, y + 108), x2 = x + 28 + lado + 24, w2 = x + w - 24 - x2;
+        snprintf(t, sizeof(t), "http://%s:%d/", r->ip, REC_WEB);
+        const int lado = dibuja_qr(t, x + 28, y + 108, 198), x2 = x + 28 + lado + 24, w2 = x + w - 24 - x2;
         gfx_text_fit(x2, y + 116, 18, w2, C_ON_VAR, "Computadora: escribe");
         gfx_text_fit(x2, y + 140, 18, w2, C_ON_VAR, "esto en el navegador");
         gfx_rrect(x2, y + 176, w2, 76, 18, C_GREEN_BG);
@@ -2836,6 +2842,138 @@ static void draw_stages(const UiState *s)
     bottom_bar(h, 1);
 }
 
+/* ---- v0.20.63: invitar un cafecito ---- */
+
+/* El humito: tres hilos que suben ondeando desde (cx, y) y se deshacen arriba */
+static void humito(int cx, int y, int w, int h, unsigned ms)
+{
+    const float t = (float)(ms % 600000u) / 1000.0f, dospi = 6.2831853f;
+    for (int f = 0; f < h; f++) {
+        const float v = ((float)f + 0.5f) / (float)h; /* 0 en la taza, 1 arriba */
+        const float a = (v < 0.15f ? v / 0.15f : 1.0f) * (1.0f - v) * (v < 0.6f ? 1.0f : (1.0f - v) / 0.4f);
+        float eje[3], gordo = (float)w * (0.035f + 0.075f * v), al[3];
+        for (int i = 0; i < 3; i++) {
+            const float fi = (float)i * 2.1f;
+            eje[i] = (float)w * (0.5f + 0.24f * (float)(i - 1) + (0.015f + 0.085f * v) * sinf(dospi * (v * 1.15f - t * 0.38f) + fi));
+            al[i] = a * (0.62f + 0.38f * sinf(dospi * (v * 0.9f - t * 0.27f) + fi * 1.7f)) * (i == 1 ? 190.0f : 150.0f);
+        }
+        for (int c = 0; c < w; c++) {
+            float s = 0;
+            for (int i = 0; i < 3; i++) {
+                const float d = ((float)c + 0.5f - eje[i]) / gordo, k = 1.0f - d * d;
+                s += k > 0 ? al[i] * k * k : 0;
+            }
+            if (s >= 1.0f) {
+                gfx_rect(cx - w / 2 + c, y - f, 1, 1, WITH_ALPHA(HEX(0xF2F4F5), (uint32_t)(s > 215.0f ? 215.0f : s)));
+            }
+        }
+    }
+}
+
+/* La taza, de s de ancho, parada en (cx, y); con el humito mide unas 1,7 s de alto */
+static void taza(int cx, int y, int s, unsigned ms)
+{
+    const uint32_t loza = HEX(0xECEFF1), sombra = HEX(0xC3CBD0), cafe = HEX(0x5D3A24), clarito = HEX(0x8A5A3A);
+    const int alto = s * 74 / 100, top = y - s * 5 / 100 - alto, x = cx - s / 2;
+    gfx_rrect(cx - s * 78 / 100, y - s * 7 / 100, s * 156 / 100, s * 9 / 100, s * 9 / 200, sombra); /* el plato */
+    gfx_rrect(cx - s * 78 / 100, y - s * 9 / 100, s * 156 / 100, s * 8 / 100, s * 8 / 200, loza);
+    gfx_rrect_outline(cx + s * 34 / 100, top + s * 13 / 100, s * 40 / 100, s * 38 / 100, s * 19 / 100, s * 8 / 100, sombra); /* el asa */
+    gfx_rrect(x, top, s, alto, s * 36 / 100, loza);
+    gfx_rect(x, top, s, alto / 2, loza);
+    gfx_rrect(x, top - s * 8 / 100, s, s * 16 / 100, s * 8 / 100, sombra); /* el borde y el café */
+    gfx_rrect(x + s * 3 / 100, top - s * 6 / 100, s * 94 / 100, s * 12 / 100, s * 6 / 100, cafe);
+    gfx_rrect(x + s * 14 / 100, top - s * 3 / 100, s * 40 / 100, s * 4 / 100, s * 2 / 100, clarito);
+    app_logo(cx - s * 16 / 100, top + s * 21 / 100, s * 32 / 100);
+    humito(cx, top - s * 2 / 100, s * 84 / 100, s * 86 / 100, ms);
+}
+
+/* El aviso, una sola vez y encima de la biblioteca: sube desde abajo */
+static void draw_cafe_aviso(const UiState *s)
+{
+    const int w = 760, h = 330, x = (UI_W - w) / 2;
+    float p = s->cafe_ms >= 420 ? 1.0f : (float)s->cafe_ms / 420.0f;
+    p = 1.0f - (1.0f - p) * (1.0f - p) * (1.0f - p);
+    const int y = 180 + (int)((1.0f - p) * 120.0f);
+    gfx_rect(0, 0, UI_W, UI_H, WITH_ALPHA(HEX(0x000000), (uint32_t)(p * 170.0f)));
+    gfx_rrect(x, y, w, h, 24, C_SURF_HI);
+    gfx_rrect_outline(x, y, w, h, 24, 2, C_GREEN_MID);
+    taza(x + 160, y + 276, 150, s->cafe_ms);
+    const int tx = x + 320, tw = w - 320 - 36;
+    gfx_text_fit(tx, y + 48, 32, tw, C_ON, "¿Me invitas un cafecito?");
+    gfx_text_fit(tx, y + 112, 20, tw, C_ON_VAR, "XboxNX es gratis y así se queda.");
+    gfx_text_fit(tx, y + 142, 20, tw, C_ON_VAR, "Si te gusta y quieres ayudar a que");
+    gfx_text_fit(tx, y + 172, 20, tw, C_ON_VAR, "siga mejorando, puedes invitarme uno.");
+    gfx_text_fit(tx, y + 226, 17, tw, C_GREEN, "Este aviso sale una sola vez.");
+    gfx_text_fit(tx, y + 252, 17, tw, C_ON_VAR, "Después queda en el menú, en General.");
+    gfx_rect(0, BOTBAR_Y, UI_W, UI_H - BOTBAR_Y, C_BG);
+    Hint b[] = {{"A", "Ver cómo"}, {"B", "Ahora no"}};
+    bottom_bar_hot(b, 2, 0);
+}
+
+#define CAFE_X 560
+#define CAFE_Y 104
+
+static void cafe_ficha(int i, int *x, int *w)
+{
+    const int n = cafe_vias(), ancho = UI_W - 40 - CAFE_X - 48;
+    *w = (ancho - 12 * (n - 1)) / (n > 0 ? n : 1);
+    *x = CAFE_X + 24 + i * (*w + 12);
+}
+
+int ui_cafe_at(int px, int py)
+{
+    for (int i = 0; i < cafe_vias(); i++) {
+        int x, w;
+        cafe_ficha(i, &x, &w);
+        if (px >= x && px < x + w && py >= CAFE_Y + 12 && py < CAFE_Y + 76) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void draw_cafe(const UiState *s)
+{
+    const CafeVia *v = cafe_via(s->cafe_sel);
+    const int h = BOTBAR_Y - 20 - CAFE_Y;
+    top_bar(s, "Invitar un cafecito");
+    int x = 40, w = CAFE_X - 20 - x;
+    gfx_rrect(x, CAFE_Y, w, h, 20, C_SURF);
+    taza(x + w / 2 - 8, CAFE_Y + 312, 180, s->cafe_ms);
+    gfx_text_center(x, w, CAFE_Y + 344, 28, C_ON, "¡Gracias!");
+    gfx_text_center(x, w, CAFE_Y + 392, 19, C_ON_VAR, "XboxNX es gratis y así se queda.");
+    gfx_text_center(x, w, CAFE_Y + 420, 19, C_ON_VAR, "Esto es solo si quieres ayudar.");
+    gfx_text_center(x, w, CAFE_Y + 474, 17, C_ON_VAR, "Se manda desde tu teléfono, no desde aquí.");
+
+    x = CAFE_X, w = UI_W - 40 - x;
+    gfx_rrect(x, CAFE_Y, w, h, 20, C_SURF);
+    for (int i = 0; i < cafe_vias(); i++) {
+        int fx, fw;
+        cafe_ficha(i, &fx, &fw);
+        const bool es = i == s->cafe_sel;
+        gfx_rrect(fx, CAFE_Y + 20, fw, 48, 24, es ? C_GREEN : C_VARIANT);
+        gfx_text_center(fx, fw, CAFE_Y + 32, 21, es ? C_ON_GREEN : C_ON, cafe_via(i)->nombre);
+    }
+    if (v) {
+        char t[192];
+        snprintf(t, sizeof(t), "%s%s", v->antes, v->dir);
+        gfx_text_center(x, w, CAFE_Y + 86, 19, C_ON_VAR, v->red[0] ? "Escanea esto con la app de tu billetera" : "Escanea esto con la cámara de tu teléfono");
+        dibuja_qr(t, x + (w - 316) / 2, CAFE_Y + 116, 316);
+        int tam = 24;
+        while (tam > 15 && gfx_text_width(tam, v->dir) > w - 48) {
+            tam--;
+        }
+        gfx_text_center(x, w, CAFE_Y + 456 - tam / 2, tam, C_GREEN, v->dir);
+        if (v->red[0]) {
+            snprintf(t, sizeof(t), "Solo %s por la %s: por otra red se pierde.", v->nombre, v->red);
+            gfx_text_center(x, w, CAFE_Y + 488, 18, C_WARN, t);
+        }
+    }
+    Hint b[] = {{"A", "Cambiar"}, {"B", "Volver"}};
+    const bool una = cafe_vias() < 2;
+    bottom_bar(b + una, 2 - una);
+}
+
 void ui_draw(const UiState *s)
 {
     g_nhit = 0;
@@ -2874,6 +3012,10 @@ void ui_draw(const UiState *s)
     case UI_INSIGNIA: draw_insignia(s); break;
     case UI_PARTIDAS: draw_partidas(s); break;
     case UI_MANDAR: draw_mandar(s); break;
+    case UI_CAFE: draw_cafe(s); break;
+    }
+    if (s->cafe_aviso && s->screen == UI_LIBRARY) {
+        draw_cafe_aviso(s);
     }
     if (s->menu && !(s->screen == UI_RUN && s->run_screen)) {
         draw_menu(s); /* v0.20.22: el mismo menú, de configuración (en el juego lo dibuja draw_run) */
