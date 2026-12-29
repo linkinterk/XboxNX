@@ -101,7 +101,7 @@ int main(int argc, char **argv)
     }
 
     UiState s = {0};
-    s.version = "0.20.22";
+    s.version = "0.20.64";
     snprintf(s.console, sizeof(s.console), "Idioma: Español · Región: la del juego · 16:9");
     s.cards = cards;
 
@@ -257,6 +257,7 @@ int main(int argc, char **argv)
     s.ncards = 0;
     ui_draw(&s);
     save(argv[3], "3_vacia");
+    s.stage_scroll = ui_stage_count() - ui_stage_rows();
     s.screen = UI_STAGES;
     ui_draw(&s);
     save(argv[3], "3b_etapas");

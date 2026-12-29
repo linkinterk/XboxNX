@@ -2,6 +2,10 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.64
+
+- Arriba ya no dice "Etapa 5": solo la versión. La lista de etapas (Menú → General → Pruebas de la consola, y **−**) está al día, con lo que falta.
+
 ## 0.20.63
 
 - **Invitar un cafecito.** En Menú → General, con códigos para escanear desde el teléfono. Un aviso lo cuenta **una sola vez**, en la biblioteca, nunca al jugar: se cierra con B y no vuelve a salir. XboxNX sigue siendo gratis y completo para todos.

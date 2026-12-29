@@ -136,7 +136,7 @@ static void top_bar(const UiState *s, const char *subtitle)
     app_logo(40, 18, 48);
     gfx_text(104, 16, 30, C_ON, "XboxNX");
     char chip[48];
-    snprintf(chip, sizeof(chip), "Etapa 5  ·  v%s", s->version);
+    snprintf(chip, sizeof(chip), "v%s", s->version);
     int w = gfx_text_width(18, chip) + 32;
     if (subtitle) {
         gfx_text_fit(104, 52, 18, UI_W - 40 - w - 24 - 104, C_ON_VAR, subtitle);
@@ -2767,7 +2767,7 @@ static void draw_partidas(const UiState *s)
 
 typedef struct Stage {
     const char *id, *name, *what;
-    int state; /* 0 lista, 1 ahora, 2 pendiente */
+    int state; /* 0 lista, 1 en curso, 2 pendiente */
 } Stage;
 
 static const Stage k_stages[] = {
@@ -2780,19 +2780,28 @@ static const Stage k_stages[] = {
     {"3c", "Kernel: archivos", "D: desde la ISO, disco duro del Xbox en la SD", 0},
     {"3d", "Kernel: sistema", "Configuración (EEPROM), cadenas, criptografía, AV, HAL", 0},
     {"3e", "Hardware simulado", "Registros del GPU, vblank, interrupciones, USB, red", 0},
-    {"3f", "Audio", "El chip de audio completo (todavía sin sonido en la Switch)", 0},
-    {"4a", "Pantalla", "La imagen del Xbox (botón X), cuadros, borrado de pantalla", 0},
+    {"3f", "Audio", "El chip de audio completo, con sus voces y efectos", 0},
+    {"4a", "Pantalla", "La imagen del Xbox, cuadros, borrado de pantalla", 0},
     {"4b", "Dibujo por software", "Vertex shaders, texturas, combiners y mezcla en la CPU", 0},
     {"3g", "Controles", "El control de la Switch como control del Xbox (USB y XID)", 0},
     {"5a", "Optimización 1", "Intérprete ~40% más rápido, dibujo en 3 núcleos, reloj ajustable", 0},
     {"5b", "Optimización 2", "Flags perezosos: el intérprete ~70% más rápido que al principio", 0},
     {"5c", "Optimización 3", "El audio (DSP) en su propio núcleo, junto al intérprete", 0},
-    {"3h", "Sonido", "El audio del Xbox por la bocina de la Switch (A lo apaga)", 1},
+    {"3h", "Sonido", "El audio del Xbox por la bocina de la Switch", 0},
     {"2d.1", "Bloques decodificados", "Código entendido una vez y guardado: ~1,8x; MMX del video 2,4x", 0},
     {"2d.2", "JIT a ARM64", "Bloques traducidos a código de la Switch (mov, alu, pila, memoria)", 0},
-    {"2d.3", "JIT ampliado", "x87, SSE, MMX, inc/dec, desplazamientos, call/ret en el JIT", 1},
-    {"4c", "Gráficos por GPU", "Primera versión: triángulos, texturas y combiners en el GPU (L3)", 1},
-    {"5", "Optimizar", "Velocidad general hasta que Halo 2 se pueda jugar", 2},
+    {"2d.3", "JIT ampliado", "x87, SSE, MMX, inc/dec, desplazamientos, call/ret en el JIT", 0},
+    {"4c", "Gráficos por GPU", "Triángulos, texturas y combiners en la gráfica de la Switch", 0},
+    {"5", "Halo 2 jugable", "La velocidad general, hasta jugarlo casi todo a 30 FPS", 0},
+    /* v0.20.64: lo que vino después, y lo que falta */
+    {"6", "Vulkan", "La gráfica con NVK, resolución automática y texturas nítidas", 0},
+    {"7", "Pasar juegos por Wi-Fi", "Desde el teléfono, la computadora u otra Switch", 0},
+    {"8", "Hasta cuatro controles", "Cada uno es un jugador, con su vibración", 0},
+    {"9", "Red", "System Link por Wi-Fi e Insignia (Xbox Live): funciona a prueba", 1},
+    {"10", "Más juegos", "Cada juego nuevo pide sus arreglos", 1},
+    {"11", "30 FPS en todos", "Los juegos que todavía bajan en las escenas cargadas", 1},
+    {"12", "Sombras proyectadas", "Las de un foco sobre el escenario, como en Shaolin Monks", 2},
+    {"13", "Cambiar botones y chat de voz", "", 2},
 };
 #define NSTAGES ((int)(sizeof(k_stages) / sizeof(k_stages[0])))
 #define STAGE_ROW 22
@@ -2802,16 +2811,12 @@ int ui_stage_rows(void) { return (BOTBAR_Y - 20 - 160) / STAGE_ROW; }
 
 static void draw_stages(const UiState *s)
 {
-    int done = 0, now = -1;
+    int n[3] = {0};
     for (int i = 0; i < NSTAGES; i++) {
-        done += k_stages[i].state == 0;
-        if (k_stages[i].state == 1 && now < 0) {
-            now = i;
-        }
+        n[k_stages[i].state]++;
     }
     char sub[96];
-    snprintf(sub, sizeof(sub), "Etapas: %d de %d listas · ahora: %s %s", done, NSTAGES, now >= 0 ? k_stages[now].id : "-",
-             now >= 0 ? k_stages[now].name : "");
+    snprintf(sub, sizeof(sub), "Etapas: %d de %d listas · %d en curso · %d pendientes", n[0], NSTAGES, n[1], n[2]);
     top_bar(s, sub);
     int x = 40, w = UI_W - 80, y = 104;
     gfx_rrect(x, y, w, BOTBAR_Y - 20 - y, 20, C_SURF);
@@ -2835,7 +2840,7 @@ static void draw_stages(const UiState *s)
         gfx_text(x + 40, ry, 17, C_ON, st->id);
         gfx_text_fit(x + 110, ry, 17, 290, st->state == 2 ? C_ON_VAR : C_ON, st->name);
         gfx_text_fit(x + 420, ry + 1, 15, w - 420 - 170, C_ON_VAR, st->what);
-        gfx_text(x + w - 150, ry, 17, col, st->state == 0 ? "Lista" : st->state == 1 ? "Ahora" : "Pendiente");
+        gfx_text(x + w - 150, ry, 17, col, st->state == 0 ? "Lista" : st->state == 1 ? "En curso" : "Pendiente");
         ry += STAGE_ROW;
     }
     Hint h[] = {{"B", "Volver"}};

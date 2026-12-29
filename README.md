@@ -4,8 +4,9 @@ Emulador de **Xbox original** (la primera, de 2001) para **Nintendo Switch**. Es
 nativo: un homebrew `.nro`, sin Android. Está escrito en C y es software libre
 (GPL-3.0-or-later).
 
-Está en desarrollo. **Halo 2** es el juego con el que se prueba y el único que se ha
-jugado a fondo; los demás pueden no arrancar, verse mal o cerrarse. No incluye
+Está en desarrollo. **Halo 2** es el juego con el que más se prueba. También se han
+jugado Max Payne, Conker, Shaolin Monks, Need for Speed: Underground, Burnout Revenge y
+otros, que todavía pueden tener fallos; el resto puede no arrancar, verse mal o cerrarse. No incluye
 juegos ni nada de Microsoft: necesitas tus propias imágenes de disco.
 
 **[Descargar la última versión](../../releases/latest)** · [Cambios](CHANGELOG.md) · [Historial técnico](docs/HISTORIAL.md)
@@ -229,8 +230,9 @@ intérprete con qemu, el kernel, la red y los gráficos (`tests/`,
 
 ## Pendiente
 
-- 30 FPS fijos en combate con Halo 2.
-- Otros juegos.
+- 30 FPS fijos en todos los juegos.
+- Más juegos: cada uno nuevo pide sus arreglos.
+- Las sombras de un foco sobre el escenario (Shaolin Monks).
 - Confirmar Insignia y System Link en consolas.
 - La causa real de que el tranvía de Cairo Station se borre (hoy hay un parche).
 - Cambiar botones y chat de voz.

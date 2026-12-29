@@ -46,7 +46,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.63"
+#define APP_VER   "0.20.64"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -2684,6 +2684,7 @@ int main(int argc, char **argv)
         case UI_PROBE:
             if (k & HidNpadButton_Minus) {
                 g_ui.stage_back = UI_PROBE;
+                g_ui.stage_scroll = ui_stage_count() - ui_stage_rows(); /* v0.20.64: por lo que falta */
                 g_ui.screen = UI_STAGES;
                 dirty = true;
                 break;
