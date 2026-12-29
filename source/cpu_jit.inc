@@ -83,6 +83,7 @@ static struct {
     bool tried, ok;
     size_t base;      /* etapa 5: [0, base) son las rutinas comunes (no se vacían) */
     uintptr_t slow_rx; /* la rutina común que llama a la función de C de una instrucción */
+    uintptr_t rut_rx;  /* v0.20.66: las de cpu_rut.inc */
     uintptr_t enter_rx, epi_rx; /* el prólogo y el epílogo comunes */
     uintptr_t resolve_rx; /* v0.18.61: busca el bloque de una salida fija y la une */
     uintptr_t same_rx;    /* v0.18.62: lo mismo dentro de la misma página (a la entrada rápida) */
@@ -637,6 +638,7 @@ static void fk_flush(Em *e);
 static void fk_reload(Em *e, const FkSt *k);
 static void fk_lose(Em *e);
 static void emit_zeros(Em *e);
+static bool emit_vec(Em *e, const Block *b, unsigned i, const Vm *vm);
 static bool fk_x87(const Insn *in);
 static inline void exit_k(Em *e, unsigned k)
 {
@@ -781,6 +783,10 @@ static bool pc_writes(const Insn *in, unsigned r)
     if (f == x_ftol) {
         return r == R_EAX || r == R_EDX;
     }
+    if (f == x_vec) { /* v0.20.66 */
+        unsigned fl = k_vec[in->aop].fl;
+        return (r == R_EAX && (fl & (VF_EAX | VF_EAXR))) || (r == R_ESP && (in->rm || (fl & VF_COLA))) || (r == R_ESI && (fl & VF_COLA));
+    }
     if (fp_flag_neutral(in)) {
         unsigned op = in->aop;
         if (in->sz & INTERP_0F) {
@@ -840,6 +846,10 @@ static bool esp_adjust(const Insn *x, int32_t *delta)
     }
     if (f == x_ret_in) {
         *delta = 4 + (int32_t)x->imm;
+        return true;
+    }
+    if (f == x_vec) {
+        *delta = k_vec[x->aop].fl & VF_COLA ? 0x30 : 4 * x->rm;
         return true;
     }
     if (f == x_alu_ei && x->is_reg && x->rm == R_ESP && x->sz == 4 && (x->aop == OP_ADD || x->aop == OP_SUB) &&
@@ -1428,7 +1438,7 @@ static uint32_t jit_slow_i(Cpu *c, const Insn *in, uint32_t iw, uint64_t x23)
         c->jit_stop_eip = in->start;
         return h->n - i + 1;
     }
-    if ((ends_block(in->fn) || in->fn == x_interp || in->fn == x_ret_in) && c->eip != in->next) {
+    if ((ends_block(in->fn) || in->fn == x_interp || in->fn == x_ret_in || in->fn == x_vec) && c->eip != in->next) {
         return h->n - i; /* saltó: sale tras ella */
     }
     if (c->vm->gen[h->ppage] != h->gen) {
@@ -1481,7 +1491,7 @@ static void emit_call(Em *e, const Block *b, unsigned i, const Vm *vm)
     } else {
         xc_flush(e);
         InsnFn cf = b->in[i].fn;
-        if (cf == x_interp || cf == x_kcall || cf == x_ftol) { /* puede ser cualquier cosa del x87 (o cambiar de hilo) */
+        if (cf == x_interp || cf == x_kcall || cf == x_ftol || cf == x_vec) { /* puede ser cualquier cosa del x87 (o cambiar de hilo) */
             fk_lose(e);
         } else {
             fk_flush(e);
@@ -2778,7 +2788,7 @@ static void fl_info(const Insn *in, unsigned *rd, unsigned *wr)
     InsnFn f = in->fn;
     *rd = 0;
     *wr = 0;
-    if (lf_writer_all(in) || f == x_ftol) { /* x_ftol: la de verdad los deja con basura */
+    if (lf_writer_all(in) || f == x_ftol || f == x_vec) { /* x_ftol: la de verdad los deja con basura */
         *wr = FL_ALL;
     } else if (f == x_alu_eg || f == x_alu_ge || f == x_alu_ei) { /* adc / sbb */
         *rd = FL_C;
@@ -3300,6 +3310,9 @@ static bool emit_insn(Em *e, const Block *b, unsigned i, const Vm *vm)
     }
     if (emit_more(e, b, i, vm, jk)) {
         return f != x_jcc; /* el jcc pone el EIP él mismo */
+    }
+    if (f == x_vec && emit_vec(e, b, i, vm)) { /* v0.20.66 */
+        return true;
     }
     if (e->fk_can || e->k.on) {
         if (emit_x87k(e, b, i, vm)) {
@@ -3945,6 +3958,13 @@ static bool jit_compile(Cpu *c, Block *b)
             intptr_t d = ((intptr_t)g_jit.epi_rx - (intptr_t)em_rx(&s0)) >> 2;
             E(&s0, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo */
         }
+        /* v0.20.66: las rutinas de cpu_rut.inc, tal cual (no dependen de dónde estén) */
+        while ((uintptr_t)s0.p & 63u) {
+            s0.p++;
+        }
+        g_jit.rut_rx = em_rx(&s0);
+        memcpy(s0.p, k_rut, sizeof(k_rut));
+        s0.p += sizeof(k_rut) / 4;
         size_t len = (size_t)((uint8_t *)s0.p - g_jit.rw);
         jit_publish(0, len);
         jit_begin_write();
@@ -4024,7 +4044,7 @@ static bool jit_compile(Cpu *c, Block *b)
         {
             unsigned nx = 0;
             for (unsigned i = 0; i < b->n; i++) {
-                nx += fk_x87(&b->in[i]);
+                nx += fk_x87(&b->in[i]) ? b->in[i].fn == x_vec ? 2 : 1 : 0;
             }
             e.fk_can = nx >= 2 && g_link_on && b->x87miss < 3 && !g_jit_no_x87;
             e.fk_top = c->fp.top;

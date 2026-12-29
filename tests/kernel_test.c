@@ -736,6 +736,7 @@ static void ocupa_tests(void)
     struct { uint32_t h; int n; } ab[4] = {{0, 0}};
     unsigned s = 12345, mal = 0, hechas[8] = {0};
     CHECK(!system("mkdir -p build-test/hdd/Partition1/TDATA && rm -f build-test/hdd/Partition1/TDATA/ocupa*"));
+    kio_olvida();
     CHECK(vm_alloc_at(&vm, 0x02000000u, 0x20000));
     for (int it = 0; it < 1500; it++) {
         s = s * 1103515245u + 12345u;
@@ -782,6 +783,10 @@ static void ocupa_tests(void)
             CHECK(raiz && calln("NtQueryVolumeInformationFile", 5, v) == ST_SUCCESS);
             call("NtClose", raiz, 0, 0, 0, 0);
         }
+        const int nom = kio_nombres_error(); /* v0.20.66: lo guardado de las carpetas, igual que ellas */
+        if (nom && mal++ < 5) {
+            printf("  nombres: paso %d, operación %u: %d\n", it, op, nom);
+        }
         int64_t dif = kio_ocupa_error(&k, 1);
         if (dif && mal++ < 5) {
             printf("  ocupa: paso %d, operación %u: %lld\n", it, op, (long long)dif);
@@ -793,10 +798,54 @@ static void ocupa_tests(void)
         }
     }
     CHECK(!mal && !kio_ocupa_error(&k, 1));
+    {
+        /* carpetas: hacer, meter algo, cambiarla de nombre con mayúsculas, borrar */
+        static const char *const d0 = "\\Device\\Harddisk0\\Partition1\\tdata\\ocupaD", *const d1 = "\\Device\\Harddisk0\\Partition1\\TDATA\\OcupaE";
+        char nm[160];
+        uint32_t st = 0, h;
+        for (int v = 0; v < 6; v++) {
+            h = create(d0, 0xC0110000u, 2, 0x21, &st);
+            CHECK(h && st == ST_SUCCESS);
+            for (int f = 0; f < 5; f++) {
+                snprintf(nm, sizeof(nm), "%s\\F%d.bin", d0, f);
+                uint32_t a = create(nm, 0xC0110000u, 2, 0x60, &st);
+                CHECK(a && st == ST_SUCCESS);
+                call("NtClose", a, 0, 0, 0, 0);
+                snprintf(nm, sizeof(nm), "%s\\f%d.BIN", d0, f);
+                a = create(nm, 0xC0110000u, 1, 0x60, &st);
+                CHECK(a && st == ST_SUCCESS);
+                call("NtClose", a, 0, 0, 0, 0);
+                CHECK(!create(nm, 0xC0110000u, 2, 0x60, &st) && st == 0xC0000035u);
+            }
+            uint32_t in = SCRATCH + 0x1000, str = SCRATCH + 0x1100;
+            size_t l = strlen(d1);
+            vm_write(&vm, str, d1, l + 1);
+            wr(in, 1), wr(in + 4, 0), wr(in + 8, (uint32_t)(l | (l + 1) << 16)), wr(in + 12, str);
+            uint32_t r[5] = {h, IOSB, in, 16, 10};
+            CHECK(calln("NtSetInformationFile", 5, r) == ST_SUCCESS);
+            call("NtClose", h, 0, 0, 0, 0);
+            CHECK(!kio_nombres_error());
+            for (int f = 0; f < 5; f++) {
+                snprintf(nm, sizeof(nm), "%s\\F%d.bin", d0, f);
+                CHECK(!create(nm, 0xC0110000u, 1, 0x60, &st) && st == 0xC000003Au);
+                snprintf(nm, sizeof(nm), "%s\\F%d.bin", d1, f);
+                uint32_t d[1] = {oa(nm, 0)};
+                CHECK(calln("NtDeleteFile", 1, d) == ST_SUCCESS);
+                CHECK(!create(nm, 0xC0110000u, 1, 0x60, &st) && st == 0xC0000034u);
+            }
+            uint32_t d[1] = {oa(d1, 0)};
+            CHECK(calln("NtDeleteFile", 1, d) == ST_SUCCESS && !kio_nombres_error());
+        }
+        uint64_t leidas, dadas;
+        kio_nombres(&leidas, &dadas);
+        printf("3m nombres de las carpetas: %llu leídas, %llu veces sin leerlas\n", (unsigned long long)leidas, (unsigned long long)dadas);
+        CHECK(dadas > leidas * 5);
+    }
     printf("3m lo ocupado de una partición: %u abiertos, %u escrituras, %u fines, %u y %u borrados, %u nombres: %u distintos\n",
            hechas[0], hechas[1], hechas[2], hechas[3], hechas[4], hechas[5], mal);
     CHECK(hechas[0] > 50 && hechas[1] > 50 && hechas[2] > 20 && hechas[3] > 10 && hechas[4] > 20 && hechas[5] > 20);
     CHECK(!system("rm -f build-test/hdd/Partition1/TDATA/ocupa*"));
+    kio_olvida();
 }
 
 /* v0.20.44: una caché del disco para cada uno de siete juegos (en la consola, 3) */
@@ -1093,6 +1142,7 @@ static void io_tests(const char *iso)
         if (hf) {
             fclose(hf);
         }
+        kio_olvida();
         CHECK(call("NtCreateEvent", SCRATCH + 0x20, 0, 0, 0, 0) == ST_SUCCESS); /* de notificación */
         uint32_t he = rd(SCRATCH + 0x20);
         uint32_t ha = create("\\Device\\Harddisk0\\Partition1\\tdata\\async.bin", 0xC0000000u, 1, 0x40, &st);

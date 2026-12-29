@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.66
+
+- **Max Payne, los tirones en las partes cargadas.** El registro mostró en qué se iba el tiempo cuando bajaba de 30: el juego mueve los huesos y la piel de los personajes con el procesador, y casi la mitad eran unas veinte funciones de cuentas (vector por matriz, matriz por matriz, copiar una matriz tres veces seguidas...). Ahora cada una es una rutina hecha a mano para la Switch, y da **el mismo resultado, bit por bit**. El código que mueve los huesos quedó en menos de la mitad.
+- **Dos de esas sirven a cualquier juego que traiga la misma biblioteca de C++:** preguntar de qué clase es un objeto (de unas 220 instrucciones a 11) y redondear hacia abajo.
+- **Cuentas con decimales, en todos los juegos:** una suma o un producto que solo se va a guardar ya no pasa por tres conversiones de más.
+- **Guardar y cargar partida para menos el juego:** cada archivo que se abría volvía a leer de tres a cinco carpetas de la tarjeta SD, y Max Payne abre unos 250 de golpe. Los nombres de las carpetas quedan guardados. Ponerle a un archivo el tamaño que ya tiene tampoco espera.
+
 ## 0.20.65
 
 - **Max Payne se ponía lento al moverse.** La gráfica estaba descansada: el que no llegaba era el procesador. El juego llama millones de veces por segundo a funciones muy chicas (sumar dos vectores, girar uno), y más de la mitad de cada una se iba en llegar y volver. Ahora van metidas dentro de quien las llama. **Vale para todos los juegos**, sobre todo los hechos en C++. En un procesador ARM de escritorio, un programa lleno de esas funciones corre un 22 % más rápido.

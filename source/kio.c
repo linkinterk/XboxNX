@@ -33,6 +33,7 @@
 
 #include "disc.h"
 #include "kernel.h"
+#include "prof.h"
 #ifdef XBOXNX_NO_GL
 #include "../tests/switch_fs.h" /* las reglas de la SD de la Switch, en las pruebas */
 #endif
@@ -542,6 +543,177 @@ static void mkdirs(const char *path)
     mkdir(tmp, 0775);
 }
 
+/* ---- v0.20.66: los nombres de las carpetas, guardados un rato ----
+ *
+ * El Xbox no distingue mayúsculas: para abrir un archivo se busca cada parte de su
+ * ruta en su carpeta, y en la SD eso era abrir y leer de tres a cinco carpetas cada
+ * vez. Max Payne abre unos 250 archivos al guardar o cargar: casi un segundo parado.
+ * Ahora una carpeta se lee entera una vez y sus nombres quedan aquí. Todo lo que crea,
+ * borra o cambia de nombre un archivo del juego pasa por este archivo y lo apunta
+ * (dc_mas, dc_menos); por si acaso, a los 10 segundos se vuelve a leer. */
+#define DC_MAX 24
+#define DC_VIDA 10
+typedef struct {
+    char dir[320];
+    char *nom;      /* "x" + nombre + 0, uno tras otro; x: 0 no se sabe, 1 archivo, 2 carpeta */
+    size_t n, cap;
+    time_t cuando;
+    uint32_t uso;
+} DirC;
+static DirC g_dc[DC_MAX];
+static uint32_t g_dc_uso;
+static uint64_t g_dc_leidas, g_dc_dadas; /* carpetas leídas de la SD, y las veces que no hizo falta */
+static uint64_t g_abre_n, g_abre_ns;
+static int g_dc_no = -1; /* XNX_SIN_NOMBRES=1 (pruebas) */
+
+static void dc_suelta(DirC *d)
+{
+    d->dir[0] = 0;
+    d->n = 0;
+}
+static void dc_todo(void)
+{
+    for (int i = 0; i < DC_MAX; i++) {
+        dc_suelta(&g_dc[i]);
+    }
+}
+static bool dc_pon(DirC *d, const char *nom, char tipo)
+{
+    size_t l = strlen(nom) + 2;
+    if (d->n + l > d->cap) {
+        size_t cap = d->cap ? d->cap * 2 : 2048;
+        while (cap < d->n + l) {
+            cap *= 2;
+        }
+        char *p = realloc(d->nom, cap);
+        if (!p) {
+            return false;
+        }
+        d->nom = p;
+        d->cap = cap;
+    }
+    d->nom[d->n] = tipo;
+    memcpy(d->nom + d->n + 1, nom, l - 1);
+    d->n += l;
+    return true;
+}
+static DirC *dc_de(const char *dir, bool leer)
+{
+    DirC *v = &g_dc[0];
+    time_t ya = time(NULL);
+    for (int i = 0; i < DC_MAX; i++) {
+        DirC *d = &g_dc[i];
+        if (d->dir[0] && !strcmp(d->dir, dir)) {
+            if (ya - d->cuando < DC_VIDA && ya >= d->cuando) {
+                d->uso = ++g_dc_uso;
+                g_dc_dadas += leer;
+                return d;
+            }
+            dc_suelta(d);
+        }
+        if (!d->dir[0]) {
+            d->uso = 0; /* vacía: la primera que se toma */
+        }
+        if (d->uso < v->uso) {
+            v = d; /* la que lleva más sin usarse */
+        }
+    }
+    DIR *h = leer && strlen(dir) < sizeof(v->dir) ? opendir(dir) : NULL;
+    if (!h) {
+        return NULL;
+    }
+    dc_suelta(v);
+    struct dirent *de;
+    bool ok = true;
+    while (ok && (de = readdir(h))) {
+        ok = dc_pon(v, de->d_name, 0);
+    }
+    closedir(h);
+    g_dc_leidas++;
+    if (!ok) {
+        dc_suelta(v);
+        return NULL;
+    }
+    snprintf(v->dir, sizeof(v->dir), "%s", dir);
+    v->cuando = ya;
+    v->uso = ++g_dc_uso;
+    return v;
+}
+static char *dc_nombre(const DirC *d, const char *nom)
+{
+    for (size_t i = 0; i < d->n; i += strlen(d->nom + i + 1) + 2) {
+        if (!strcasecmp(d->nom + i + 1, nom)) {
+            return d->nom + i;
+        }
+    }
+    return NULL;
+}
+/* El nombre de verdad de tok en la carpeta dir (y qué es, si ya se miró). */
+static bool dc_busca(const char *dir, const char *tok, char *match, size_t cap)
+{
+    if (g_dc_no < 0) {
+        g_dc_no = getenv("XNX_SIN_NOMBRES") != NULL;
+    }
+    if (g_dc_no) {
+        dc_todo();
+    }
+    const DirC *d = dc_de(dir, true);
+    const char *q = d ? dc_nombre(d, tok) : NULL;
+    if (!q) {
+        return false;
+    }
+    snprintf(match, cap, "%s", q + 1);
+    return true;
+}
+static DirC *dc_padre(const char *host, const char **nom)
+{
+    char dir[640];
+    const char *b = strrchr(host, '/');
+    if (!b) {
+        return NULL;
+    }
+    snprintf(dir, sizeof(dir), "%.*s", (int)(b - host), host);
+    *nom = b + 1;
+    return dc_de(dir, false);
+}
+/* ¿1 archivo, 2 carpeta, 0 no se sabe? */
+static int dc_tipo(const char *host)
+{
+    const char *nom, *q;
+    const DirC *d = dc_padre(host, &nom);
+    return d && (q = dc_nombre(d, nom)) ? *q : 0;
+}
+/* host existe (recién hecho, o recién mirado) */
+static void dc_mas(const char *host, char tipo)
+{
+    const char *nom;
+    DirC *d = dc_padre(host, &nom);
+    char *q = d ? dc_nombre(d, nom) : NULL;
+    if (q) {
+        *q = tipo;
+    } else if (d && !dc_pon(d, nom, tipo)) {
+        dc_suelta(d);
+    }
+}
+/* host ya no está (ni lo que tuviera adentro) */
+static void dc_menos(const char *host)
+{
+    const char *nom;
+    DirC *d = dc_padre(host, &nom);
+    char *q = d ? dc_nombre(d, nom) : NULL;
+    if (q) {
+        size_t l = strlen(q + 1) + 2, at = (size_t)(q - d->nom);
+        memmove(q, q + l, d->n - at - l);
+        d->n -= l;
+    }
+    size_t n = strlen(host);
+    for (int i = 0; i < DC_MAX; i++) {
+        if (!strncasecmp(g_dc[i].dir, host, n) && (!g_dc[i].dir[n] || g_dc[i].dir[n] == '/')) {
+            dc_suelta(&g_dc[i]);
+        }
+    }
+}
+
 static bool g_part_hecha[PARTES];
 
 /* v0.20.53: con Insignia el disco es otro (la cuenta, las actualizaciones y lo
@@ -570,6 +742,7 @@ static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap
     size_t len = (size_t)snprintf(out, cap, "%s/Partition%d", raiz, part);
     if (part < 0 || part >= PARTES || !g_part_hecha[part]) { /* v0.20.43: una vez; eran cinco idas a la SD por cada archivo abierto */
         mkdirs(out);
+        dc_todo();
         if (part >= 0 && part < PARTES) {
             g_part_hecha[part] = true;
         }
@@ -593,22 +766,13 @@ static int host_path(Kernel *k, int part, const char *rel, char *out, size_t cap
     char *save = NULL;
     for (char *tok = strtok_r(tmp, "\\", &save); tok; tok = strtok_r(NULL, "\\", &save)) {
         bool last = !save || !*save;
-        DIR *d = opendir(out);
         char match[256] = "";
-        struct dirent *de;
-        while (d && (de = readdir(d))) {
-            if (!strcasecmp(de->d_name, tok)) {
-                snprintf(match, sizeof(match), "%s", de->d_name);
-                break;
-            }
-        }
-        if (d) {
-            closedir(d);
-        }
+        dc_busca(out, tok, match, sizeof(match));
         len += (size_t)snprintf(out + len, cap > len ? cap - len : 0, "/%s", match[0] ? match : tok);
         if (!match[0]) {
             if (aparte && !last && tok[0] != '$') {
                 mkdir(out, 0775); /* TDATA y la del juego están en el disco de siempre */
+                dc_todo();
                 continue;
             }
             return last ? 0 : -1;
@@ -682,6 +846,7 @@ static bool xtf_write(const char *host)
             remove(host);
         }
     }
+    dc_todo();
     free(f);
     return ok;
 }
@@ -732,6 +897,7 @@ static void font_scan(void *ctx, const char *name, uint32_t size, bool dir)
                 if (o) {
                     s->n += fwrite(b, 1, n, o) == n;
                     fclose(o);
+                    dc_todo();
                 }
             }
             free(b);
@@ -814,6 +980,7 @@ static void remove_tree(const char *dir, bool self)
     if (self) {
         rmdir(dir);
     }
+    dc_todo();
 }
 
 /* ------------------------------------------------------------- archivos */
@@ -959,12 +1126,19 @@ static uint32_t rename_open(KFile *f, int dev, const char *host, const char *pat
             ocupa_olvidar(dev);
         }
         remove(host);
+        dc_menos(host);
     }
     if (dev != f->partition) { /* a otra partición */
         ocupa_olvidar(dev);
         ocupa_olvidar(f->partition);
     }
     bool ok = rename(from, host) == 0;
+    if (ok) {
+        dc_menos(from);
+        dc_mas(host, f->is_dir ? 2 : 1);
+    } else {
+        dc_todo();
+    }
     for (int i = 0; i < MAX_FILES; i++) {
         KFile *g = &g_files[i];
         if (ok && g->used && g->kind == F_HOST && !strncasecmp(g->host, from, n) && (!g->host[n] || g->host[n] == '/')) {
@@ -1009,6 +1183,7 @@ static void file_drop(Kernel *k, KFile *f)
         if (!other) {
             if (f->is_dir) {
                 rmdir(f->host);
+                dc_todo(); /* pudo no estar vacía */
             } else {
                 if (sabido) {
                     ocupa_cambio(f->partition, tam, 0);
@@ -1016,6 +1191,7 @@ static void file_drop(Kernel *k, KFile *f)
                     ocupa_olvidar(f->partition);
                 }
                 remove(f->host);
+                dc_menos(f->host);
             }
         }
     }
@@ -1225,8 +1401,15 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
             return ST_OBJECT_PATH_NOT_FOUND;
         }
         struct stat st;
-        const bool hay_st = exists && stat(host, &st) == 0;
+        /* v0.20.66: si ya se sabe que es un archivo, su tamaño sale de abrirlo; hace
+         * falta mirarlo antes solo si se va a vaciar (cuánto deja de ocupar) */
+        const bool sabido = exists && *rel && dc_tipo(host) == 1 &&
+                            (disposition == FILE_OPEN || disposition == FILE_OPEN_IF || disposition == FILE_CREATE);
+        const bool hay_st = exists && !sabido && stat(host, &st) == 0;
         bool is_dir = hay_st && S_ISDIR(st.st_mode);
+        if (hay_st && *rel) {
+            dc_mas(host, is_dir ? 2 : 1);
+        }
         const KFile *otro = host_opened(host);
         if (!*rel) {
             is_dir = true;
@@ -1256,8 +1439,10 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
         FILE *fp = NULL;
         if (!exists && (options & FILE_DIRECTORY_FILE)) {
             if (mkdir(host, 0775) != 0) {
+                dc_todo();
                 return ST_ACCESS_DENIED;
             }
+            dc_mas(host, 2);
             is_dir = true;
             *info = 2; /* FILE_CREATED */
         } else if (!is_dir) {
@@ -1286,7 +1471,15 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
                     rc_drop_path(host);
                 }
             } else {
+                const uint64_t t0 = prof_now_ns();
                 fp = fopen(host, mode);
+                g_abre_ns += prof_now_ns() - t0;
+                g_abre_n++;
+                if (!fp) {
+                    dc_todo();
+                } else if (!exists) {
+                    dc_mas(host, 1);
+                }
                 if (fp && exists && mode[0] == 'w') {
                     if (hay_st) {
                         ocupa_cambio(dev, (uint64_t)st.st_size, 0);
@@ -1319,6 +1512,11 @@ static uint32_t do_open_(KCall *c, uint32_t access, uint32_t attrs, uint32_t dis
             } else {
                 f->size = *info == 1 && hay_st ? (uint64_t)st.st_size : 0;
                 f->size_ok = *info != 1 || hay_st;
+                if (!f->size_ok && fseeko(fp, 0, SEEK_END) == 0) { /* v0.20.66: recién abierto, nadie más lo usa */
+                    const off_t fin = ftello(fp);
+                    f->size_ok = fin >= 0 && fseeko(fp, 0, SEEK_SET) == 0;
+                    f->size = f->size_ok ? (uint64_t)fin : 0;
+                }
             }
         }
     }
@@ -2586,6 +2784,10 @@ static uint64_t NtSetInformationFile(KCall *c)
     case 4:  /* FileBasicInformation (tiempos: no se guardan) */
         break;
     case 20: /* FileEndOfFileInformation */
+        if (f->kind == F_HOST && f->fp && f->can_write && f->size_ok && f->size == v) {
+            f->wrote = true; /* v0.20.66: ya mide eso (con lo que falta escribir): nada que esperar */
+            break;
+        }
         if (f->kind == F_HOST && f->fp) { /* v0.20.9: después de lo que falta escribir, y sin bloques viejos */
             aio_drain_id(host_id(f->host));
             ard_settle();
@@ -2980,7 +3182,12 @@ static uint64_t NtDeleteFile(KCall *c)
     if (!dir) { /* no está abierto: su tamaño es el de stat */
         ocupa_cambio(dev, (uint64_t)st.st_size, 0);
     }
-    return (dir ? rmdir(host) : remove(host)) == 0 ? ST_SUCCESS : ST_ACCESS_DENIED;
+    if ((dir ? rmdir(host) : remove(host)) != 0) {
+        dc_todo();
+        return ST_ACCESS_DENIED;
+    }
+    dc_menos(host);
+    return ST_SUCCESS;
 }
 
 /* NtFlushBuffersFile(FileHandle, IoStatusBlock) */
@@ -3427,6 +3634,7 @@ void kio_set_media(Kernel *k, const XDisc *disc, const char *hdd_root)
     k->disc = disc;
     snprintf(k->hdd_root, sizeof(k->hdd_root), "%s", hdd_root);
     memset(g_part_hecha, 0, sizeof(g_part_hecha));
+    dc_todo();
     memset(g_ocupa, 0, sizeof(g_ocupa));
     g_cache_part = 0;
     g_cache_vacia = false;
@@ -3441,6 +3649,7 @@ void kio_set_partidas(Kernel *k, const char *root)
         return;
     }
     snprintf(k->hdd_partidas, sizeof(k->hdd_partidas), "%s", root);
+    dc_todo();
     snprintf(p, sizeof(p), "%s/Partition1", root);
     mkdirs(p);
     snprintf(p, sizeof(p), "%s/Partition1", k->hdd_root);
@@ -3473,6 +3682,33 @@ bool kio_launch_path(Kernel *k, const char *path, char *dir, size_t dcap, bool *
     return dev >= 1 && *rel && host_path(k, dev, rel, out, cap) == 1;
 }
 
+void kio_olvida(void) { dc_todo(); }
+void kio_abrir_stats(uint64_t *n, uint64_t *ns) { *n = g_abre_n, *ns = g_abre_ns; }
+int kio_nombres_error(void)
+{
+    int mal = 0;
+    for (int i = 0; i < DC_MAX; i++) {
+        const DirC *d = &g_dc[i];
+        unsigned hay = 0, n = 0;
+        DIR *h = d->dir[0] ? opendir(d->dir) : NULL;
+        struct dirent *de;
+        while (h && (de = readdir(h))) {
+            const char *q = dc_nombre(d, de->d_name);
+            hay++;
+            mal += !q || strcmp(q + 1, de->d_name) != 0;
+        }
+        if (h) {
+            closedir(h);
+        }
+        for (size_t j = 0; j < d->n; j += strlen(d->nom + j + 1) + 2) {
+            n++;
+        }
+        mal += d->dir[0] && (!h || hay != n);
+    }
+    return mal;
+}
+void kio_nombres(uint64_t *leidas, uint64_t *dadas) { *leidas = g_dc_leidas, *dadas = g_dc_dadas; }
+
 void kio_set_d(const char *dir) { link_set("\\??\\D:", dir); }
 
 /* Los archivos que dejó abiertos el juego anterior (v0.20.53: también antes de
@@ -3480,6 +3716,7 @@ void kio_set_d(const char *dir) { link_set("\\??\\D:", dir); }
 void kio_cierra(void)
 {
     ard_discard();
+    dc_todo();
     for (int i = 0; i < MAX_FILES; i++) {
         if (g_files[i].used) {
             if (g_files[i].fp) {

@@ -352,6 +352,9 @@ int kio_cache(bool *vacia);
 void kio_set_media(Kernel *k, const struct XDisc *disc, const char *hdd_root);
 void kio_set_partidas(Kernel *k, const char *root); /* después de kio_set_media */
 void kio_cierra(void);
+void kio_olvida(void); /* v0.20.66: alguien más cambió archivos del disco: volver a leer sus carpetas */
+void kio_nombres(uint64_t *leidas, uint64_t *dadas); /* carpetas leídas, y las veces que no hizo falta */
+void kio_abrir_stats(uint64_t *n, uint64_t *ns); /* fopen de archivos del juego */
 /* Se cerró el último handle de un objeto archivo. */
 void kio_close(Kernel *k, uint32_t object);
 /* Esperar a que las escrituras en segundo plano estén en la SD. */
@@ -369,6 +372,7 @@ uint64_t kio_async_wait(Kernel *k, uint64_t max_ns);
 uint64_t kio_async_waited(void); /* v0.20.49: en total, en tiempo real */
 uint64_t kio_async_count(void);
 int64_t kio_ocupa_error(Kernel *k, int part); /* pruebas */
+int kio_nombres_error(void); /* pruebas: nombres guardados que no son los de la carpeta */
 void kio_async_frenar(bool si); /* pruebas: las lecturas no terminan hasta soltarlas */
 void rc_test_forget_disc(void);
 void kio_dump(struct Kernel *k, void *file); /* los archivos abiertos (FILE *) */

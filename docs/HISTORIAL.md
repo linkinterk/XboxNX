@@ -243,3 +243,18 @@ consigue los 4 KB de los primeros 16 MB donde se anotan.
 v0.22.3: vigía de Halo 2 (`source/halo2_vigia.inc`). El tranvía de Cairo Station
 se borraba al arrancar; todavía no se sabe quién lo pide. Se anota en
 `borrados.txt` y, mientras, el tranvía en marcha no se borra (parche).
+
+v0.20.66: rutinas hechas a mano (`source/cpu.c`, `k_vec`; `tools/rutinas.c`). En los
+segundos lentos de Max Payne el perfil es plano, pero la mitad de lo que sale arriba
+son funciones chicas de cuentas a las que se llama millones de veces. Al decodificar
+se reconocen por la huella de sus bytes (sin las direcciones que cambian de un juego
+a otro) y quedan como una sola instrucción; el JIT llama con `bl` a la rutina, que
+está al principio del búfer. Las rutinas se escriben en C y se compilan aparte con
+los registros del JIT prohibidos (`tools/rutinas.sh` deja el código máquina en
+`source/cpu_rut.inc`), así que llamarlas no guarda nada. Dan lo mismo que el x87 a 53
+bits, bit por bit: el producto de dos `float` cabe exacto en un `double`, y entonces
+multiplicar y sumar de una vez (fma) redondea igual que por separado. Si una página no
+tiene acceso directo o las zonas se enciman, devuelven "no" sin tocar nada y siguen
+las instrucciones del juego. Para otro juego: buscar en su `perfil.txt` las funciones
+que pesan, y una entrada más en la tabla. En el repo no hay código de ningún juego,
+solo las huellas. `tests/rutinas_test.c` las compara con las mismas cuentas en C.

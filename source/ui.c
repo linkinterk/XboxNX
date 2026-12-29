@@ -1139,6 +1139,12 @@ static void resumen_tick(const UiState *s, double fps, double spd)
     kio_cache_stats(&rc_ram, &rc_hit, &rc_miss);
     uint64_t rch = RDELTA(rc_hit, p_rch), rcm = RDELTA(rc_miss, p_rcm);
     p_rch = rc_hit, p_rcm = rc_miss;
+    static uint64_t p_dcl, p_dcd, p_abn, p_abt; /* v0.20.66: abrir archivos del disco */
+    uint64_t dcl, dcd, abn, abt;
+    kio_nombres(&dcl, &dcd);
+    kio_abrir_stats(&abn, &abt);
+    const uint64_t ddl = RDELTA(dcl, p_dcl), ddd = RDELTA(dcd, p_dcd), dan = RDELTA(abn, p_abn), dat = RDELTA(abt, p_abt);
+    p_dcl = dcl, p_dcd = dcd, p_abn = abn, p_abt = abt;
     double tps = js.ticks_per_s ? (double)js.ticks_per_s : 1e9;
     static char parche[320]; /* v0.20.27 */
     FILE *f = fopen(SUM_FILE, started ? "a" : "w");
@@ -1197,6 +1203,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                    "esperando a la GPU %.1f%% · lecturas %llu (%.1f ms c/u) · hora rápida %.0f/s · C desde el JIT %.0fk/s · rehechos %u (memoria), %u (x87), %u (flags) · prioridad rápida %llu · "
                    "pantalla %u ms · decodificados %llu (%.1f us c/u) · sonido: %.0f cuadros/s, ocupado %.0f%%, atrasado %.0f ms, "
                    "saltados %llu (voces %.0f%%, órdenes en cola %llu) · caché de lecturas: %.0f MB de la RAM y %.0f MB de la SD (%.0f MB guardados) · "
+                   "archivos abiertos %llu (%.0f ms), carpetas leídas %llu (sin leerlas %llu) · "
                    "esperas acortadas %llu (por la hora %llu) · lecturas en segundo plano %llu · "
                    "push buffer: %s · cuadros sin dibujar %u de %u · GPU: %u dibujos (+%u juntados, %.0f ms en total, %.0f en GL, %.0f vértices), %u texturas subidas (%.0f MB, %.0f ms), %llu mipmaps, "
                    "%u programas nuevos (%u de los guardados, %.0f ms compilando), leer cuadros %.0f ms (esperando a la GPU %.0f, copiando %.0f), "
@@ -1214,6 +1221,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 (unsigned long long)dn, dn ? (double)dtk / tps * 1e6 / (double)dn : 0.0, (double)af / dt,
                 100.0 * (double)abusy / (dt * 1e9), as->lag_ns / 1e6, (unsigned long long)askip,
                 100.0 * (double)avp / (dt * 1e9), (unsigned long long)as->queued, rch / 1048576.0, rcm / 1048576.0, rc_ram / 1048576.0,
+                (unsigned long long)dan, dat / 1e6, (unsigned long long)ddl, (unsigned long long)ddd,
                 (unsigned long long)idle, (unsigned long long)spin, (unsigned long long)ard, pfs, g_skip, g_flips, g_draws, g_merged,
                 g_ns_draw / 1e6, g_ns_call / 1e6, g_ns_vbuf / 1e6, g_ups, g_upb / 1048576.0, g_ns_tex / 1e6,
                 (unsigned long long)g_mips, g_progs, g_pre, g_ns_link / 1e6, g_ns_read / 1e6, g_ns_rwait / 1e6, g_ns_rcopy / 1e6,
