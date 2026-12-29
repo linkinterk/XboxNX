@@ -5,7 +5,7 @@
 
 /* Quien haga su propia versión de XboxNX: aquí van las suyas, o ninguna. */
 static const CafeVia k_vias[] = {
-    {"PayPal", "", "", "https://"},
+    {"PayPal", "", "paypal.me/linkinterk1", "https://"},
     {"Bitcoin", "red Bitcoin", "1JaV1n6UZYsdRowqVLY2mrVENBzve69izt", "bitcoin:"},
     {"USDT", "red Solana", "7rEtGdDffHimQ8BM6ZGbniDWTenNDZJ347sqebpXGaZs", ""},
     {"USDC", "red Solana", "7rEtGdDffHimQ8BM6ZGbniDWTenNDZJ347sqebpXGaZs", ""},

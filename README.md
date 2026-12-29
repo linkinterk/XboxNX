@@ -239,7 +239,9 @@ intérprete con qemu, el kernel, la red y los gráficos (`tests/`,
 
 XboxNX es gratis y así se queda. Si te sirve y quieres ayudar a que siga mejorando:
 
-| | Red | Dirección |
+**PayPal:** [paypal.me/linkinterk1](https://paypal.me/linkinterk1)
+
+| Moneda | Red | Dirección |
 |---|---|---|
 | Bitcoin | Bitcoin | `1JaV1n6UZYsdRowqVLY2mrVENBzve69izt` |
 | USDT | Solana | `7rEtGdDffHimQ8BM6ZGbniDWTenNDZJ347sqebpXGaZs` |
