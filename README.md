@@ -71,6 +71,8 @@ En la biblioteca pulsa **−** (o toca **Versiones**, abajo): salen las versione
 | Start / Back | + / − |
 | Sticks y cruceta | iguales |
 
+**Hasta cuatro jugadores.** Cada control es el jugador que marca su luz: Joy-Con (el par), Pro, o los de otras consolas que tu Switch acepte (por ejemplo con Mission Control). Se conectan y se quitan con el juego abierto. Los Joy-Con puestos en la consola y el control 1 son el mismo jugador. Para cambiar el orden: botón HOME, Controles. **Menú → Controles** dice quién tiene cuál.
+
 | Mientras se juega | |
 |---|---|
 | **− y + juntos** | menú (pausa el juego) |
@@ -85,7 +87,7 @@ pantallas, los botones de la barra de abajo también se tocan.
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
 - **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, **datos al tocar la pantalla** (viene en No: un toque al jugar no hace nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
-- **Controles:** qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
+- **Controles:** qué control tiene cada jugador, qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, texturas nítidas a lo lejos, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
 - **Red:** apagada, System Link o Insignia, cómo va la conexión, y **Preparar Insignia, paso a paso**.

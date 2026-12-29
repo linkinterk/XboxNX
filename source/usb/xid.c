@@ -152,6 +152,13 @@ static int xid_data(NcUsbDev *d, bool in, int ep, uint8_t *buf, int len)
     return len;
 }
 
+/* v0.20.60: recién enchufado, no vibra */
+static void xid_reset(NcUsbDev *d)
+{
+    const Xid *x = (const Xid *)d;
+    g_rumble[x->player][0] = g_rumble[x->player][1] = 0;
+}
+
 NcUsbDev *nc_xid_gamepad_new(unsigned player)
 {
     Xid *x = calloc(1, sizeof(Xid));
@@ -166,6 +173,7 @@ NcUsbDev *nc_xid_gamepad_new(unsigned player)
     x->dev.nstrings = 3;
     x->dev.control = xid_control;
     x->dev.data = xid_data;
+    x->dev.reset = xid_reset;
     x->dev.pending_addr = -1;
     return &x->dev;
 }

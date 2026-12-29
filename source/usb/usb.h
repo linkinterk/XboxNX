@@ -113,14 +113,18 @@ void nc_pad_rumble(unsigned player, uint16_t *left, uint16_t *right);
 unsigned nc_pad_rumble_n(void);
 unsigned nc_pad_rumble_msgs(void); /* v0.20.27: todos los avisos, también los que piden lo mismo */
 
-/* ohci.c: el primer controlador USB del Xbox (0xFED00000, IRQ 1) con un
- * control para el jugador 1, a tiempo virtual (un cuadro USB por ms). */
+/* ohci.c: el primer controlador USB del Xbox (0xFED00000, IRQ 1) con los
+ * controles de los jugadores, a tiempo virtual (un cuadro USB por ms). */
 void usb_init(uint8_t *ram, uint32_t ram_size);
 uint32_t usb_read(uint32_t off);
 void usb_write(uint32_t off, uint32_t v);
 void usb_tick(uint64_t now_ns);
 bool usb_next_frame(uint64_t *ns);
 bool usb_irq(void);
+/* v0.20.60: qué jugadores tienen control (bit 0, el 1: siempre), también con el
+ * juego andando. En el hilo del juego. */
+void usb_pads(unsigned cuales);
+unsigned usb_pads_puestos(void);
 typedef struct UsbStats {
     uint64_t frames, tds;
     unsigned polls;        /* reportes del control leídos por el juego */

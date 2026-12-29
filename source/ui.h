@@ -45,6 +45,8 @@ typedef struct UiMenuRow {
 typedef struct UiState {
     UiScreen screen;
     const char *version;
+    char mandos[96];    /* v0.20.60: qué control tiene cada jugador ("1: Joy-Con · 2: Pro") */
+    unsigned mandos_cambios;
     /* biblioteca */
     const UiCard *cards;
     int ncards;

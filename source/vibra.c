@@ -31,50 +31,55 @@ static u64 g_prueba; /* hasta cuándo dura el toque del menú */
 
 static u64 ahora(void) { return armTicksToNs(armGetSystemTick()); }
 
-/* Los actuadores del control en uso; 0 si no hay. */
-static int aparatos(HidVibrationDeviceHandle h[2])
+/* Los actuadores del control en uso por ese jugador; 0 si no hay. El 1 es también
+ * el de los Joy-Con puestos en la consola. */
+static int aparatos(unsigned j, HidVibrationDeviceHandle h[2])
 {
     static const struct {
-        HidNpadIdType id;
         u32 estilo;
         int n;
-    } t[] = {{HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey, 2}, {HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual, 2},
-             {HidNpadIdType_No1, HidNpadStyleTag_NpadJoyLeft, 1}, {HidNpadIdType_No1, HidNpadStyleTag_NpadJoyRight, 1},
-             {HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld, 2}};
-    static HidVibrationDeviceHandle g[5][2];
-    static bool hecho[5];
-    for (int i = 0; i < 5; i++) {
-        if (!(hidGetNpadStyleSet(t[i].id) & t[i].estilo)) {
+    } t[] = {{HidNpadStyleTag_NpadFullKey, 2}, {HidNpadStyleTag_NpadJoyDual, 2}, {HidNpadStyleTag_NpadJoyLeft, 1},
+             {HidNpadStyleTag_NpadJoyRight, 1}, {HidNpadStyleTag_NpadHandheld, 2}};
+    static HidVibrationDeviceHandle g[4][5][2];
+    static bool hecho[4][5];
+    for (int i = 0; i < (j ? 4 : 5); i++) {
+        const HidNpadIdType id = i == 4 ? HidNpadIdType_Handheld : (HidNpadIdType)(HidNpadIdType_No1 + j);
+        if (!(hidGetNpadStyleSet(id) & t[i].estilo)) {
             continue;
         }
-        if (!hecho[i]) {
-            if (R_FAILED(hidInitializeVibrationDevices(g[i], t[i].n, t[i].id, (HidNpadStyleTag)t[i].estilo))) {
+        if (!hecho[j][i]) {
+            if (R_FAILED(hidInitializeVibrationDevices(g[j][i], t[i].n, id, (HidNpadStyleTag)t[i].estilo))) {
                 continue;
             }
-            hecho[i] = true;
+            hecho[j][i] = true;
         }
-        memcpy(h, g[i], sizeof(g[i]));
+        memcpy(h, g[j][i], sizeof(g[j][i]));
         return t[i].n;
     }
     return 0;
 }
 
-void vibra_tick(unsigned nivel, uint16_t grande, uint16_t chico)
+void vibra_tick(unsigned jugador, unsigned nivel, uint16_t grande, uint16_t chico)
 {
-    static float p_b, p_a;
-    static u64 cuando;
+    static struct {
+        float b, a;
+        u64 cuando;
+    } antes[4];
     float b, a;
     u64 t = ahora();
+    if (jugador >= 4) {
+        return;
+    }
     if (t < g_prueba) {
         grande = chico = 0xC000;
     }
     vibra_mapa(nivel, grande, chico, &b, &a);
-    bool igual = b == p_b && a == p_a;
-    if (igual && ((b == 0 && a == 0) || t - cuando < REPETIR_NS)) {
+    bool igual = b == antes[jugador].b && a == antes[jugador].a;
+    if (igual && ((b == 0 && a == 0) || t - antes[jugador].cuando < REPETIR_NS)) {
         return;
     }
     HidVibrationDeviceHandle h[2];
-    int n = aparatos(h);
+    int n = aparatos(jugador, h);
     if (n) {
         HidVibrationValue v[2];
         for (int i = 0; i < 2; i++) {
@@ -84,7 +89,7 @@ void vibra_tick(unsigned nivel, uint16_t grande, uint16_t chico)
             return; /* otra vez en la vuelta que sigue */
         }
     }
-    p_b = b, p_a = a, cuando = t;
+    antes[jugador].b = b, antes[jugador].a = a, antes[jugador].cuando = t;
 }
 
 void vibra_probar(void) { g_prueba = ahora() + 250000000ull; }

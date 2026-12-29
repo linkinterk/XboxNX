@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.60
+
+- **Hasta cuatro controles.** XboxNX le decía a la Switch que solo usaba uno, y la consola **desconectaba los demás** al abrirlo: con los Joy-Con de jugador 1, dos controles de PS3 (con Mission Control) se apagaban, y en Halo 2 no se podía jugar a pantalla dividida. Ahora cada control es un control del Xbox, con el número que marca su luz: los Joy-Con, el Pro, y los de otras consolas que la Switch acepte. Se pueden conectar y quitar con el juego abierto. Los Joy-Con puestos en la consola y el control 1 son el mismo jugador.
+- Cada control vibra con lo suyo, y los menús de XboxNX se manejan con cualquiera.
+- **Los botones responden antes.** Se leían unas 16 veces por segundo; ahora 250. Un toque muy corto podía perderse.
+- El botón con que se elige algo en el menú ya no le llega al juego al cerrarlo.
+- **Menú → Controles** dice qué control tiene cada jugador, y va en los registros.
+
 ## 0.20.59
 
 - **Los juegos se ponían más lentos después de unos diez minutos, y no se recuperaban hasta cerrar XboxNX.** Lo que no cambia de un cuadro al siguiente (el escenario, los objetos quietos) se prepara una sola vez y queda guardado. La lista de lo guardado tiene 8191 lugares, y al llenarse no se soltaba lo viejo: desde ahí no se guardaba nada más, y todo se preparaba y se mandaba a la gráfica de nuevo en cada cuadro. En Halo 2 pasaba a los doce minutos de jugar: de 400 objetos guardados a ninguno, y los combates de 28 a 25 cuadros. **Le pasaba a todos los juegos desde la 0.20.26**, y si cambiabas de juego sin cerrar, el siguiente ya empezaba así. Ahora se suelta lo más viejo.

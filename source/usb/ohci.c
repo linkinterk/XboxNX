@@ -267,6 +267,42 @@ static void port_write(Ohci *o, unsigned i, uint32_t val)
     }
 }
 
+/* v0.20.60: el control del jugador p, puesto o quitado (con el juego andando: el
+ * puerto avisa del cambio, y el juego lo reconoce como en un Xbox) */
+static void pad_enchufa(Ohci *o, unsigned p, bool si)
+{
+    const unsigned i = k_port_map[p] - 1;
+    if (si == (o->dev[i] != NULL)) {
+        return;
+    }
+    if (si) {
+        nc_usb_reset(g_pad_hub[p]);
+        o->dev[i] = g_pad_hub[p];
+        port_attach(o, i);
+    } else {
+        const uint32_t estaba = o->port[i];
+        o->dev[i] = NULL;
+        o->port[i] = (estaba & ~(PORT_CCS | PORT_PES | PORT_PSS | PORT_PRS | PORT_LSDA)) | PORT_CSC | (estaba & PORT_PES ? PORT_PESC : 0);
+        set_interrupt(o, INT_RHSC);
+    }
+}
+
+static unsigned g_puestos = 1; /* qué jugadores tienen control (el 1, siempre) */
+
+void usb_pads(unsigned cuales)
+{
+    cuales = (cuales | 1u) & 15u;
+    if (cuales == g_puestos) {
+        return;
+    }
+    g_puestos = cuales;
+    for (unsigned p = 0; p < 4 && g_ready; p++) {
+        pad_enchufa(&g_ohci, p, cuales >> p & 1);
+    }
+}
+
+unsigned usb_pads_puestos(void) { return g_puestos; }
+
 static NcUsbDev *find_device(Ohci *o, uint8_t addr)
 {
     for (unsigned i = 0; i < ROOT_PORTS; i++) {
@@ -624,8 +660,10 @@ void usb_init(uint8_t *ram, uint32_t ram_size)
         }
         made = true;
     }
-    /* el jugador 1: su hub en el puerto raíz 3 */
-    o->dev[k_port_map[0] - 1] = g_pad_hub[0];
+    /* el jugador 1: su hub en el puerto raíz 3; y los que ya tienen control */
+    for (unsigned p = 0; p < 4; p++) {
+        o->dev[k_port_map[p] - 1] = g_puestos >> p & 1 ? g_pad_hub[p] : NULL;
+    }
     soft_reset(o);
     o->ctl = 0;
     roothub_reset(o);

@@ -1151,6 +1151,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 fprintf(f, "Red: %s · Xbox Live: %s\n", st, kernel_live_info());
             }
             fprintf(f, "Relojes: %s\n", clocks_info()); /* v0.22.9 */
+            fprintf(f, "Controles: %s (cambiaron %u veces) · enchufados en el Xbox: %X\n", s->mandos[0] ? s->mandos : "ninguno", s->mandos_cambios, usb_pads_puestos()); /* v0.20.60 */
             fprintf(f, "Pantalla directa: %s\n", gpu_direct_live() ? "sí" : gpu_direct_ready() ? "lista, todavía no" : "no");
         }
         started = true;
@@ -1292,6 +1293,7 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             unsigned ru = RDELTA(sw_pk_reused(), p_ru), rk = RDELTA(gs->vk_reused, p_rk);
             p_ru = sw_pk_reused(), p_rk = gs->vk_reused;
             fprintf(f, "Relojes: %s\n", clocks_info()); /* v0.22.9 */
+            fprintf(f, "Controles: %s (cambiaron %u veces) · enchufados en el Xbox: %X\n", s->mandos[0] ? s->mandos : "ninguno", s->mandos_cambios, usb_pads_puestos()); /* v0.20.60 */
             tirones(f, tps);
             char gp[512]; /* v0.20.22 */
             gpu_perf_text(gp, sizeof(gp));

@@ -45,7 +45,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.59"
+#define APP_VER   "0.20.60"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -337,6 +337,10 @@ static void ajustes_leer(void)
     fclose(f);
 }
 
+#define MANDOS 4 /* v0.20.60: los que caben en un Xbox */
+#define MANDOS_TODOS (15ull | 1ull << HidNpadIdType_Handheld)
+static u64 mandos_lee(bool al_juego);
+
 /* El intérprete por budget ns. Si XboxNX falla (un acceso inválido en este
  * hilo o en un ayudante), el juego se detiene con el informe en pantalla en
  * vez de cerrarse la app. */
@@ -344,16 +348,28 @@ static u64 run_guarded(u64 budget)
 {
     static jmp_buf jb;
     static int depth;
-    static u64 t0;
+    static u64 t0, leido;
+    static bool atajo;
     depth = prof_depth();
     t0 = armGetSystemTick();
     g_crash.valid = false;
     if (setjmp(jb) == 0) {
         crash_guard_push(&jb, false);
         u64 spent;
+        leido = 0;
         do {
             runner_slice(&g_run, 100000);
             spent = armTicksToNs(armGetSystemTick() - t0);
+            /* v0.20.60: los controles, cada 4 ms y no una vez por vuelta (60 ms): un
+             * toque corto entre dos vueltas el juego no lo veía */
+            if (g_ui.run_screen && !g_ui.menu && spent - leido >= 4000000u) {
+                bool antes = atajo;
+                leido = spent;
+                atajo = mandos_lee(true) != 0;
+                if (atajo && !antes) {
+                    break; /* un atajo de XboxNX: que lo vea ya */
+                }
+            }
         } while (g_run.state == RUN_ACTIVE && spent < budget && !g_crash.valid);
     } else {
         prof_reset(depth);
@@ -1169,6 +1185,80 @@ static void pad_to_xbox(PadState *pad, u64 h, NcPadState *ps)
     ps->ry = (int16_t)r.y;
 }
 
+/* v0.20.60: hasta cuatro jugadores, cada uno con su control: el número que le da la
+ * consola (la luz) es el del Xbox. El 1 es también el de los Joy-Con puestos en la
+ * consola. Antes se le pedía a la Switch un solo control, y desconectaba los demás. */
+static PadState g_jug[MANDOS];
+static u64 g_jug_visto[MANDOS];
+static u64 g_jug_mudo[MANDOS]; /* apretados desde el menú: el juego no los ve hasta que se suelten */
+static Agacha g_jug_ag[MANDOS]; /* v0.20.28 */
+
+static void mandos_inicia(void)
+{
+    for (unsigned j = 0; j < MANDOS; j++) {
+        padInitializeWithMask(&g_jug[j], j ? 1ull << j : 1ull | 1ull << HidNpadIdType_Handheld);
+    }
+}
+
+/* Lee los controles y se los da al juego (si no, quietos). Los botones del que está
+ * apretando un atajo de XboxNX, que el juego no los ve; 0 si ninguno. */
+static u64 mandos_lee(bool al_juego)
+{
+    const u64 menu = HidNpadButton_Minus | HidNpadButton_Plus, foto = HidNpadButton_Minus | HidNpadButton_StickL,
+              sale = HidNpadButton_StickL | HidNpadButton_StickR, t = armTicksToNs(armGetSystemTick());
+    static u32 antes = ~0u;
+    u64 atajo = 0;
+    u32 hay = 1, son = 0; /* son: de qué clase es cada uno (4 bits) */
+    for (unsigned j = 0; j < MANDOS; j++) {
+        padUpdate(&g_jug[j]);
+        const u64 h = padGetButtons(&g_jug[j]);
+        if (padIsConnected(&g_jug[j])) {
+            g_jug_visto[j] = t;
+            const u32 e = padGetStyleSet(&g_jug[j]);
+            son |= ((padIsHandheld(&g_jug[j]) ? 1u : 0) | (e & HidNpadStyleTag_NpadFullKey ? 2u : 0) | (e & HidNpadStyleTag_NpadJoyDual ? 4u : 0) |
+                    (e & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight) ? 8u : 0)) << 4 * j;
+        }
+        /* un corte de menos de un segundo no es desconectarlo */
+        if (g_jug_visto[j] && t - g_jug_visto[j] < 1000000000ull) {
+            hay |= 1u << j;
+        }
+        g_jug_mudo[j] = al_juego ? g_jug_mudo[j] & h : h;
+        NcPadState ps = {0};
+        const bool es = (h & menu) == menu || (h & foto) == foto || (!j && (h & sale) == sale);
+        if (es && !atajo) {
+            atajo = h;
+        }
+        if (al_juego && !es) {
+            pad_to_xbox(&g_jug[j], h & ~g_jug_mudo[j], &ps);
+            if (agacha_tick(&g_jug_ag[j], (ps.buttons & NC_PAD_LTHUMB) != 0, ps.lx, ps.ly, hw_stats()->flips, prof_now_ns()) &&
+                g_agacha && g_game.xbe.title_id == 0x4D530064u) {
+                ps.lx = ps.ly = 0;
+            }
+        }
+        nc_pad_set(j, &ps);
+    }
+    usb_pads(hay);
+    if (son != antes) { /* para el menú y el registro */
+        static const char *const n[] = {"consola", "Pro", "Joy-Con", "un solo Joy-Con"};
+        size_t p = 0;
+        antes = son;
+        g_ui.mandos_cambios++;
+        g_ui.mandos[0] = 0;
+        for (unsigned j = 0; j < MANDOS; j++) {
+            bool otro = false;
+            for (unsigned i = 0; i < 4 && p < sizeof(g_ui.mandos); i++) {
+                if (!(son >> (4 * j + i) & 1)) {
+                    continue;
+                }
+                p += (size_t)(otro ? snprintf(g_ui.mandos + p, sizeof(g_ui.mandos) - p, " y %s", n[i])
+                                   : snprintf(g_ui.mandos + p, sizeof(g_ui.mandos) - p, "%s%u: %s", p ? " · " : "", j + 1, n[i]));
+                otro = true;
+            }
+        }
+    }
+    return atajo;
+}
+
 /* v0.20.52: con cada captura, dos cuadros de instrucciones buscando de dónde salen
  * los números inválidos (cpu_run_mira) */
 #define MIRA_INSTR 10000000u
@@ -1600,6 +1690,8 @@ static void menu_build(int act)
         static const char *const m[][2] = {{"A y B del Xbox", "B y A"}, {"X del Xbox", "Y"}, {"Y del Xbox", "X"},
                                            {"Negro y blanco", "R y L"}, {"Gatillos", "ZL y ZR"}, {"Start y Back", "+ y -"},
                                            {"Este menú", "- y + juntos"}};
+        MENU_VAL(menu_add("Controles conectados", false, false), "%s", g_ui.mandos[0] ? g_ui.mandos : "ninguno"); /* v0.20.60 */
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s", "Cada control es el jugador que marca su luz. Para cambiar el orden: botón HOME, Controles.");
         for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
             MENU_VAL(menu_add(m[i][0], false, false), "%s", m[i][1]);
         }
@@ -1848,9 +1940,9 @@ int main(int argc, char **argv)
      * y el dibujo por software. Si el intento anterior cerró la app a medias
      * (gpu.txt sin "listo"), esta vez no se intenta: queda gpu_fallo.txt.
      * Para volver a probar: borrar gpu_fallo.txt o abrir con ZR apretado. */
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padConfigureInput(MANDOS, HidNpadStyleSet_NpadStandard);
     PadState pad0;
-    padInitializeDefault(&pad0);
+    padInitializeWithMask(&pad0, MANDOS_TODOS);
     for (int i = 0; i < 3; i++) {
         padUpdate(&pad0);
         svcSleepThread(10000000ULL);
@@ -1986,9 +2078,10 @@ int main(int argc, char **argv)
         }
     }
 
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-    PadState pad;
-    padInitializeDefault(&pad);
+    padConfigureInput(MANDOS, HidNpadStyleSet_NpadStandard);
+    PadState pad; /* los menús, con cualquiera */
+    padInitializeWithMask(&pad, MANDOS_TODOS);
+    mandos_inicia();
     hidInitializeTouchScreen();
     apu_set_threaded(true); /* el audio en el núcleo 1 */
     clocks_raise(); /* CPU 1785 MHz, memoria 1600, GPU de juego (al salir, como estaban) */
@@ -2043,12 +2136,15 @@ int main(int argc, char **argv)
         u64 k = padGetButtonsDown(&pad);
         bool playing = g_ui.screen == UI_RUN && g_ui.run_screen;
         { /* v0.20.26: la vibración; en el menú, en pausa o con el juego detenido, quieta */
-            uint16_t vg = 0, vc = 0;
-            if (playing && !g_ui.menu && g_run.state == RUN_ACTIVE) {
-                nc_pad_rumble(0, &vg, &vc);
+            for (unsigned j = 0; j < MANDOS; j++) {
+                uint16_t vg = 0, vc = 0;
+                if (playing && !g_ui.menu && g_run.state == RUN_ACTIVE) {
+                    nc_pad_rumble(j, &vg, &vc);
+                }
+                vibra_tick(j, g_vibra, vg, vc);
             }
-            vibra_tick(g_vibra, vg, vc);
         }
+        u64 atajo = mandos_lee(playing && !g_ui.menu); /* v0.20.60 */
 
         /* toque: posición del dedo al apoyarlo */
         int tx = -1, ty = -1;
@@ -2237,8 +2333,6 @@ int main(int argc, char **argv)
             /* En la pantalla del Xbox los botones son del juego (L3 + R3
              * juntos vuelven al registro); en el registro, del emulador. */
             if (g_ui.menu) { /* v0.20.0: el juego espera */
-                NcPadState none = {0};
-                nc_pad_set(0, &none);
                 if (k || tx >= 0) {
                     menu_input(k, padGetButtons(&pad), tx, ty);
                     dirty = true;
@@ -2251,13 +2345,11 @@ int main(int argc, char **argv)
                 }
                 k = 0;
             } else if (g_ui.run_screen) {
-                u64 held = padGetButtons(&pad);
-                NcPadState ps = {0};
+                const u64 held = atajo; /* los de un solo control: el − de uno y el + de otro no abren el menú */
                 if ((held & HidNpadButton_Minus) && (held & HidNpadButton_Plus) && g_run.state == RUN_ACTIVE) {
                     g_ui.menu = true;
                     g_ui.menu_row = 0;
                     menu_build(0);
-                    nc_pad_set(0, &ps);
                     k = 0;
                     dirty = true;
                     break;
@@ -2298,18 +2390,9 @@ int main(int argc, char **argv)
                     if (tx >= 0) {
                         dirty = true; /* los datos se mostraron u ocultaron */
                     }
-                    pad_to_xbox(&pad, held, &ps);
-                    static Agacha ag; /* v0.20.28 */
-                    if (agacha_tick(&ag, (ps.buttons & NC_PAD_LTHUMB) != 0, ps.lx, ps.ly, hw_stats()->flips, prof_now_ns()) &&
-                        g_agacha && g_game.xbe.title_id == 0x4D530064u) {
-                        ps.lx = ps.ly = 0;
-                    }
                 }
-                nc_pad_set(0, &ps);
                 k = 0;
             } else {
-                NcPadState none = {0};
-                nc_pad_set(0, &none);
                 if (k & HidNpadButton_X) {
                     g_ui.run_screen = true;
                     dirty = true;
@@ -2556,7 +2639,9 @@ int main(int argc, char **argv)
     crash_step("parar los hilos de ayuda");
     workers_exit();
     crash_step("parar el sonido");
-    vibra_tick(VIBRA_NO, 0, 0);
+    for (unsigned j = 0; j < MANDOS; j++) {
+        vibra_tick(j, VIBRA_NO, 0, 0);
+    }
     sound_exit();
     clocks_restore();
     /* la GPU, en orden y antes de soltar la RAM del Xbox (si no, el driver lo
