@@ -17,7 +17,7 @@ juegos ni nada de Microsoft: necesitas tus propias imágenes de disco.
 - **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Texturas nítidas a lo lejos. Resolución automática: 720p en la mano y 1080p en la base, y por encima (bordes suaves) cuando sobra, según lo que aguante la gráfica.
 - **Sonido:** el chip de audio del Xbox, con sus voces y efectos, en otro núcleo.
 - **Disco duro del Xbox:** carpetas normales en la SD, con tus partidas.
-- **Red:** System Link por Wi-Fi e Insignia (Xbox Live). *Nuevo y experimental.*
+- **Red:** System Link por Wi-Fi e Insignia (Xbox Live). Probado con Halo 2 entre dos consolas.
 - **Menú sobre el juego**, idioma, región, 16:9, brillo, contraste, gamma y contador de FPS.
 
 ### Velocidad
@@ -108,7 +108,7 @@ preparar nada:
 3. Dentro del juego, entra a su opción de System Link.
 
 Todas en el mismo Wi-Fi, con el mismo juego y la misma opción en **Red**: con Insignia, Halo 2 va
-en la versión 1.5, y en System Link, en la del disco, y así no se ven entre ellas. *Experimental.*
+en la versión 1.5, y en System Link, en la del disco, y así no se ven entre ellas.
 
 Usa el mismo formato que [h2nx](https://github.com/dukeflywalker/h2nx) (tramas en UDP, puerto 30740).
 
@@ -119,7 +119,7 @@ original. Cada persona usa **su propia consola y su propia cuenta**: XboxNX no t
 ninguna. Se crean una vez en una computadora, con xemu, y se pasan a la Switch.
 
 **[Guía paso a paso](docs/INSIGNIA.md)**, y la misma dentro de XboxNX: en la biblioteca,
-**+ y −** → **Red** → **Preparar Insignia, paso a paso**. *Experimental.*
+**+ y −** → **Red** → **Preparar Insignia, paso a paso**.
 
 - **Halo 2 tiene que ser la versión 1.5.** Insignia la exige y la reparte: al entrar a Xbox Live, acepta la actualización. Tu ISO queda igual.
 - **Tus partidas son las mismas con Insignia encendido o apagado.** La cuenta y lo que baja Xbox Live van aparte (`hdd_live`).
@@ -233,7 +233,7 @@ intérprete con qemu, el kernel, la red y los gráficos (`tests/`,
 - 30 FPS fijos en todos los juegos.
 - Más juegos: cada uno nuevo pide sus arreglos.
 - Las sombras de un foco sobre el escenario (Shaolin Monks).
-- Confirmar Insignia y System Link en consolas.
+- Probar la red con más juegos y con más de dos consolas.
 - La causa real de que el tranvía de Cairo Station se borre (hoy hay un parche).
 - Cambiar botones y chat de voz.
 

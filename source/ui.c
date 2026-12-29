@@ -2797,7 +2797,7 @@ static const Stage k_stages[] = {
     {"6", "Vulkan", "La gráfica con NVK, resolución automática y texturas nítidas", 0},
     {"7", "Pasar juegos por Wi-Fi", "Desde el teléfono, la computadora u otra Switch", 0},
     {"8", "Hasta cuatro controles", "Cada uno es un jugador, con su vibración", 0},
-    {"9", "Red", "System Link por Wi-Fi e Insignia (Xbox Live): funciona a prueba", 1},
+    {"9", "Red", "System Link por Wi-Fi e Insignia (Xbox Live)", 0},
     {"10", "Más juegos", "Cada juego nuevo pide sus arreglos", 1},
     {"11", "30 FPS en todos", "Los juegos que todavía bajan en las escenas cargadas", 1},
     {"12", "Sombras proyectadas", "Las de un foco sobre el escenario, como en Shaolin Monks", 2},
