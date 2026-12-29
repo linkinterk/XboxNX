@@ -962,6 +962,7 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
     memset(st, 0, sizeof *st);
     s_self.t = NULL;
     st->depth_test = d->dtest && d->zfmt;
+    st->aa_x = (float)d->ax, st->aa_y = (float)d->ay; /* v0.20.61 */
     /* v0.22.6: Halo 2 pide w-buffer y deja la z de la pantalla en el último
      * 0,05 % del rango: por z, las pasadas EQUAL y lo que está cerca de otra
      * cosa se peleaban (puntos en las paredes y el suelo). Como h2nx. */

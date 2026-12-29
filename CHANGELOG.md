@@ -2,6 +2,10 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.61
+
+- **Max Payne: los cuartos que faltaban, el carro que parpadeaba y la mitad de la imagen en blanco.** Era un solo error. El juego dibuja con suavizado de bordes: su pantalla interna tiene el doble de puntos a lo ancho, y la gráfica del Xbox multiplica sola todas las posiciones. XboxNX multiplicaba el tamaño, los recortes y lo que se borra, pero **no lo que se dibuja**. La imagen buena salía apretada en la mitad izquierda, y en la derecha se veía lo que en un Xbox queda fuera de la pantalla: por eso faltaban cosas ahí, o aparecían y desaparecían. Ahora se ve completa, con sus proporciones, y Max en el centro. Vale para cualquier juego que use suavizado de bordes.
+
 ## 0.20.60
 
 - **Hasta cuatro controles.** XboxNX le decía a la Switch que solo usaba uno, y la consola **desconectaba los demás** al abrirlo: con los Joy-Con de jugador 1, dos controles de PS3 (con Mission Control) se apagaban, y en Halo 2 no se podía jugar a pantalla dividida. Ahora cada control es un control del Xbox, con el número que marca su luz: los Joy-Con, el Pro, y los de otras consolas que la Switch acepte. Se pueden conectar y quitar con el juego abierto. Los Joy-Con puestos en la consola y el control 1 son el mismo jugador.

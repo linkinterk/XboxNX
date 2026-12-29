@@ -3563,7 +3563,7 @@ static bool gpu_draw_(const GpuDraw *d)
     }
     g_zone = Z_GL_UNIF;
     /* uniforms (solo los que cambiaron) */
-    float vp[4] = {2.0f / (float)s->w, 2.0f / (float)s->h, d->zmax > 0 ? 2.0f / d->zmax : 1.0f, d->psize};
+    float vp[4] = {2.0f * (float)(d->ax ? d->ax : 1) / (float)s->w, 2.0f * (float)(d->ay ? d->ay : 1) / (float)s->h, d->zmax > 0 ? 2.0f / d->zmax : 1.0f, d->psize};
     Prog *F = G.sso ? &G.fsp : P; /* de quién son los uniforms del fragment shader */
     if (G.sso) {
         /* v0.18.76: el fragment shader a la medida de estos combiners, si ya está */

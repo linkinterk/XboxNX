@@ -1899,18 +1899,29 @@ static void raster_rows(void *arg, int part, int n)
 
 /* ------------------------------------------------------------- un dibujo */
 
+/* v0.20.61: con antialiasing la superficie tiene dos muestras por píxel a lo ancho
+ * (1, CENTER_CORNER_2) o dos por dos (2, SQUARE_OFFSET_4), y todo lo demás sigue
+ * contando en píxeles: el tamaño, los recortes, lo que se borra y también las
+ * posiciones de los vértices. Esas no se multiplicaban: Max Payne salía entero en la
+ * mitad izquierda, y en la otra, lo que queda fuera de su pantalla. */
+static void aa_escala(int *fx, int *fy)
+{
+    const unsigned aa = (S.surf_format >> 12) & 0xF;
+    *fx = aa ? 2 : 1, *fy = aa == 2 ? 2 : 1;
+}
+
 /* v0.20.56: los recortes de la ventana (SET_WINDOW_CLIP): hasta 8 rectángulos, y
  * solo se dibuja dentro de alguno (o, tipo 1, fuera). Es lo que pone
  * D3DDevice_SetScissors: listas que se desplazan, mapas, pantallas partidas. D3D
  * deja el primero del tamaño del destino y los demás en cero. Aquí, lo que abarcan
  * los que tienen algo (con uno, exacto). El de tipo 1, sin hacer. */
-static void recorta_ventana(GpuDraw *d)
+static void recorta_ventana(int r[4])
 {
     if (!g_vent_hay || (g_vent[16] & 1u)) {
         return;
     }
-    const unsigned aa = (S.surf_format >> 12) & 0xF;
-    const int fx = aa ? 2 : 1, fy = aa == 2 ? 2 : 1;
+    int fx, fy;
+    aa_escala(&fx, &fy);
     int x0 = 1 << 16, y0 = 1 << 16, x1 = 0, y1 = 0;
     for (unsigned i = 0; i < 8; i++) {
         int a = (int)(g_vent[i] & 0xFFF), b = (int)(g_vent[i] >> 16 & 0xFFF), c = (int)(g_vent[i + 8] & 0xFFF), e = (int)(g_vent[i + 8] >> 16 & 0xFFF);
@@ -1921,14 +1932,14 @@ static void recorta_ventana(GpuDraw *d)
     if (!x1) {
         return; /* ninguno dice nada */
     }
-    d->x0 = d->x0 > x0 * fx ? d->x0 : x0 * fx, d->y0 = d->y0 > y0 * fy ? d->y0 : y0 * fy;
-    d->x1 = d->x1 < x1 * fx ? d->x1 : x1 * fx, d->y1 = d->y1 < y1 * fy ? d->y1 : y1 * fy;
+    r[0] = r[0] > x0 * fx ? r[0] : x0 * fx, r[1] = r[1] > y0 * fy ? r[1] : y0 * fy;
+    r[2] = r[2] < x1 * fx ? r[2] : x1 * fx, r[3] = r[3] < y1 * fy ? r[3] : y1 * fy;
 }
 
 static bool target(Target *t)
 {
     memset(t, 0, sizeof(*t));
-    unsigned fmt = S.surf_format & 0xF, type = (S.surf_format >> 8) & 0xF, aa = (S.surf_format >> 12) & 0xF;
+    unsigned fmt = S.surf_format & 0xF, type = (S.surf_format >> 8) & 0xF;
     t->fmt = fmt;
     t->bpp = (fmt == 1 || fmt == 2 || fmt == 3 || fmt == 0xA) ? 2 : (fmt >= 4 && fmt <= 8) ? 4 : fmt == 9 ? 1 : 0;
     t->pitch = S.surf_pitch & 0xFFFF;
@@ -1948,11 +1959,12 @@ static bool target(Target *t)
     if (S.st.no_target_why) {
         return false;
     }
-    unsigned fx = aa ? 2 : 1, fy = aa == 2 ? 2 : 1;
-    t->x0 = (int)(S.clip_h & 0xFFFF) * (int)fx;
-    t->y0 = (int)(S.clip_v & 0xFFFF) * (int)fy;
-    t->x1 = t->x0 + (int)((S.clip_h >> 16) * fx);
-    t->y1 = t->y0 + (int)((S.clip_v >> 16) * fy);
+    int fx, fy;
+    aa_escala(&fx, &fy);
+    t->x0 = (int)(S.clip_h & 0xFFFF) * fx;
+    t->y0 = (int)(S.clip_v & 0xFFFF) * fy;
+    t->x1 = t->x0 + (int)(S.clip_h >> 16) * fx;
+    t->y1 = t->y0 + (int)(S.clip_v >> 16) * fy;
     if (t->x1 > (int)(t->pitch / t->bpp)) {
         t->x1 = (int)(t->pitch / t->bpp);
     }
@@ -2910,8 +2922,10 @@ static bool gpu_try(const Target *t, const OutVert *ov)
         d.zfmt = t->zfmt;
     }
     d.zmax = t->zmax > 0 ? t->zmax : (((S.surf_format >> 4) & 0xF) == 1 ? 65535.0f : 16777215.0f);
-    d.x0 = t->x0, d.y0 = t->y0, d.x1 = t->x1, d.y1 = t->y1;
-    recorta_ventana(&d);
+    int r[4] = {t->x0, t->y0, t->x1, t->y1};
+    recorta_ventana(r);
+    d.x0 = r[0], d.y0 = r[1], d.x1 = r[2], d.y1 = r[3];
+    aa_escala(&d.ax, &d.ay);
     d.blend = S.blend, d.dtest = S.dtest, d.dmask = S.dmask, d.cull = S.cull, d.atest = S.atest;
     d.sfac = S.sfac, d.dfac = S.dfac, d.beq = S.beq, d.bcolor = S.bcolor, d.dfunc = S.dfunc;
     d.cull_face = S.cull_face, d.front_face = S.front_face, d.cmask = S.cmask, d.afunc = S.afunc, d.aref = S.aref;
@@ -3309,6 +3323,16 @@ static void draw_(void)
         /* la GPU no pudo: el software, sobre la RAM al día */
         gpu_flush_surface((uint32_t)(t.color - S.ram));
     }
+    {
+        int fx, fy;
+        aa_escala(&fx, &fy);
+        for (unsigned i = 0; fx > 1 && i < S.nin; i++) {
+            ov[i].pos[0] *= (float)fx, ov[i].pos[1] *= (float)fy;
+        }
+        int r[4] = {t.x0, t.y0, t.x1, t.y1}; /* la GPU ya no usa t: desde aquí, lo que se dibuja */
+        recorta_ventana(r);
+        t.x0 = r[0], t.y0 = r[1], t.x1 = r[2], t.y1 = r[3];
+    }
     g_zone = Z_RASTER;
     uint64_t px0 = S.st.pixels, tr0 = S.st.triangles;
     unsigned n = S.nin;
@@ -3369,9 +3393,10 @@ static void zclear(uint32_t flags)
     if (!target(&t) || !t.zeta) {
         return;
     }
-    unsigned aa = (S.surf_format >> 12) & 0xF, fx = aa ? 2 : 1, fy = aa == 2 ? 2 : 1;
-    int x0 = (int)(S.clear_h & 0xFFFF) * (int)fx, x1 = (int)((S.clear_h >> 16) + 1) * (int)fx;
-    int y0 = (int)(S.clear_v & 0xFFFF) * (int)fy, y1 = (int)((S.clear_v >> 16) + 1) * (int)fy;
+    int fx, fy;
+    aa_escala(&fx, &fy);
+    int x0 = (int)(S.clear_h & 0xFFFF) * fx, x1 = (int)((S.clear_h >> 16) + 1) * fx;
+    int y0 = (int)(S.clear_v & 0xFFFF) * fy, y1 = (int)((S.clear_v >> 16) + 1) * fy;
     if (x1 > t.x1) x1 = t.x1;
     if (y1 > t.y1) y1 = t.y1;
     GpuDest o;

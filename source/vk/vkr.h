@@ -87,6 +87,8 @@ typedef struct {
     int      stencil_test;
     uint32_t stencil_func, stencil_ref, stencil_read_mask, stencil_write_mask;
     uint32_t stencil_fail, stencil_zfail, stencil_zpass;
+    float    aa_x, aa_y;            /* XboxNX v0.20.61: an antialiased surface has this many samples a pixel each
+                                       way (0: one), and the vertices are in pixels */
     int      rider;                 /* RECOMP_MBLUR tag: 255 player 1 (sharp), 1..7 another rider's slot, 0 none */
 } VkrDrawState;
 

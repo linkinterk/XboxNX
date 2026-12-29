@@ -167,6 +167,50 @@ static void pantalla16(void)
     for (int k = 0; k < 3; k++) gpu_flush_surface_async(FA), gpu_end_frame();
 }
 
+/* v0.20.61: superficies con antialiasing (Max Payne): los vértices, los recortes y
+ * el tamaño van en píxeles, y la memoria tiene 2x1 o 2x2 muestras por píxel. Con la
+ * GPU (los vértices en la CPU y en su programa) y por software. */
+static void suavizado(void)
+{
+    enum { X0 = 10, X1 = 100, Y0 = 20, Y1 = 90, CX = 30, CY = 40 };
+    const uint32_t V = 0x00380000u;
+    float *v = (float *)(void *)(ram + V);
+    uint32_t *pant = (uint32_t *)(void *)(ram + FA);
+    unsigned mal = 0, casos = 0;
+    for (int i = 0; i < 4; i++, v += 8) {
+        v[0] = i & 1 ? X1 : X0, v[1] = i & 2 ? Y1 : Y0, v[2] = 1000, v[3] = 1, v[4] = v[5] = v[6] = v[7] = 1;
+    }
+    sw_method(0x1720, V), sw_method(0x172C, V + 16);
+    for (unsigned aa = 0; aa < 3; aa++) for (unsigned modo = 0; modo < 3; modo++) for (unsigned corta = 0; corta < 2; corta++) {
+        const int fx = aa ? 2 : 1, fy = aa == 2 ? 2 : 1, x0 = (corta ? CX : X0) * fx, y0 = (corta ? CY : Y0) * fy;
+        sw_method(0x208, 0x128 | aa << 12), sw_method(0x200, (uint32_t)(W / fx) << 16), sw_method(0x204, (uint32_t)(H / fy) << 16);
+        sw_method(0x2B4, 0), sw_method(0x2C0, (uint32_t)(W / fx - 1) << 16 | (corta ? CX : 0)), sw_method(0x2E0, (uint32_t)(H / fy - 1) << 16 | (corta ? CY : 0));
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
+        gpu_flush_surface(FA);
+        sw_set_vs_gpu(modo == 1);
+        if (modo == 2) gpu_enable(false);
+        sw_method(0x17FC, 6);
+        sw_method(0x1800, 0 | 1 << 16), sw_method(0x1800, 2 | 3 << 16);
+        sw_method(0x17FC, 0);
+        if (modo == 2) gpu_enable(true), gpu_invalidate(FA, W * H * 4);
+        else gpu_flush_surface(FA);
+        gpu_end_frame(), sw_frame_end();
+        unsigned m = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            const bool es = (pant[y * W + x] & 0xFFFFFF) != 0x203040;
+            m += es != (x >= x0 && x < X1 * fx && y >= y0 && y < Y1 * fy);
+        }
+        if (m) printf("  antialiasing %u, modo %u, recorte %u: %u puntos mal\n", aa, modo, corta, m);
+        mal += m != 0, casos++;
+    }
+    sw_set_vs_gpu(true);
+    sw_method(0x1720, VB), sw_method(0x172C, VB + 16);
+    sw_method(0x208, 0x128), sw_method(0x200, W << 16), sw_method(0x204, H << 16);
+    sw_method(0x2C0, (W - 1) << 16), sw_method(0x2E0, (H - 1) << 16);
+    printf("superficies con antialiasing: %u casos, %u mal\n", casos, mal);
+    CHECK(!mal);
+}
+
 /* v0.20.57: el juego suelta una textura cuando el push buffer ya pasó sus dibujos,
  * y ahí pone otra cosa; el hilo de la GPU, atrasado, todavía no la leyó. */
 static void suelta_textura(void)
@@ -845,7 +889,7 @@ int main(int argc, char **argv)
     sw_set_vs_gpu(true);
     for (int i = 0; i < 300 && !gpu_stats()->vs_draws; i++) {
         cuadro(8, b);
-        CHECK(!memcmp(a, b, sizeof a)); /* mientras compila se ve igual */
+        CHECK(gpu_stats()->vs_draws || !memcmp(a, b, sizeof a)); /* mientras compila se ve igual (si terminó en este cuadro, abajo) */
         usleep(20000);
     }
     cuadro(8, b);
@@ -916,6 +960,7 @@ int main(int argc, char **argv)
         CHECK(z_ref > W * H / 2 && z_lit == z_ref);
     }
     pantalla16();
+    suavizado();
     doble_ancho();
     suelta_textura();
     { /* v0.20.39: una superficie de 8 bits (B8) y leerla como Y8, A8Y8...: el

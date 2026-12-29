@@ -6203,7 +6203,7 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
             units *= umul;
         vkCmdSetDepthBias(c->cmd, units, 0.0f, st->zbias_slope * (c->scale > 1.0f ? c->scale : 1.0f));
     }
-    pcv[0] = 1.0f / (float)c->w; pcv[1] = 1.0f / (float)c->h;
+    pcv[0] = (st->aa_x > 0.0f ? st->aa_x : 1.0f) / (float)c->w; pcv[1] = (st->aa_y > 0.0f ? st->aa_y : 1.0f) / (float)c->h;
     pcv[2] = st->w_buffer && !wbuf_in_frag() ? -(near_draw(st) ? st->wclip_min * 0.99f : wbuf_near())   /* < 0: W-buffered, -K (1 - K/w) */
                                              : 1.0f / c->zmax;
     pcv[3] = st->u.fog_enable ? st->u.fog_param[2] : 0.0f;
