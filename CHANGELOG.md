@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.62
+
+- **Apretar los dos sticks a la vez ya no saca del juego.** L3 y R3 juntos abrían la pantalla de datos, y en Halo 2 (agacharse y acercar la mira) pasaba sin querer. Ahora son del juego. Quien los quiera los activa en **Menú → General → Datos al apretar L3 y R3**; vienen apagados. Lo mismo con − y L3.
+- **Menú → General → Mandar captura de lo que se ve:** hace lo que hacía L3 + R3, y sigue el juego. Aparece si configuraste tu GitHub para los registros.
+
 ## 0.20.61
 
 - **Max Payne: los cuartos que faltaban, el carro que parpadeaba y la mitad de la imagen en blanco.** Era un solo error. El juego dibuja con suavizado de bordes: su pantalla interna tiene el doble de puntos a lo ancho, y la gráfica del Xbox multiplica sola todas las posiciones. XboxNX multiplicaba el tamaño, los recortes y lo que se borra, pero **no lo que se dibuja**. La imagen buena salía apretada en la mitad izquierda, y en la derecha se veía lo que en un Xbox queda fuera de la pantalla: por eso faltaban cosas ahí, o aparecían y desaparecían. Ahora se ve completa, con sus proporciones, y Max en el centro. Vale para cualquier juego que use suavizado de bordes.

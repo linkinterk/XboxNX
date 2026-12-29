@@ -76,8 +76,8 @@ En la biblioteca pulsa **−** (o toca **Versiones**, abajo): salen las versione
 | Mientras se juega | |
 |---|---|
 | **− y + juntos** | menú (pausa el juego) |
-| L3 y R3 juntos | registro del emulador |
-| − y L3 | capturar un cuadro para depurar |
+
+Todos los demás botones son del juego. Si quieres los atajos de antes (**L3 y R3 juntos** para ver el registro del emulador y **− y L3** para capturar un cuadro), se activan en **Menú → General → Datos al apretar L3 y R3**; vienen apagados.
 
 En la biblioteca: **A** (o tocar el juego elegido) lo arranca de una vez, **Y** buscar juegos, **−** versiones, **+ y − juntos** configuración, **+** salir. En todas las
 pantallas, los botones de la barra de abajo también se tocan.
@@ -86,7 +86,7 @@ pantallas, los botones de la barra de abajo también se tocan.
 
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
-- **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, **datos al tocar la pantalla** (viene en No: un toque al jugar no hace nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
+- **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, actualizar, datos del juego elegido y pruebas de la consola; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
 - **Controles:** qué control tiene cada jugador, qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, texturas nítidas a lo lejos, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Audio:** encender o apagar el sonido.
@@ -164,7 +164,7 @@ cerró por un error), cuando un juego se detiene, y al pedirlo en el menú, pest
 En el repositorio queda **solo lo último**: cada envío reemplaza al anterior, sin historia.
 
 Van los registros de texto de la tabla de arriba, en `registros.txt`, y la última captura de
-un cuadro si haces una (L3 y R3, o − y L3, al jugar, o en el menú). Son unos 20 MB: va en
+un cuadro si haces una (**Menú → General → Mandar captura de lo que se ve**). Son unos 20 MB: va en
 pedazos, y si se corta sigue la próxima vez que abras XboxNX. La captura lleva la RAM del
 juego: en los que usan Xbox Live, **con Insignia encendido no se manda**, y en los demás se
 borran antes las claves, el número de serie y la dirección de red de la consola. **Nunca** van la EEPROM, las claves, la

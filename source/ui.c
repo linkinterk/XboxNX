@@ -1872,9 +1872,8 @@ static void draw_xbox_screen(const UiState *s)
     }
     if (ovl) {
         gfx_text_fit(20, 6, 18, UI_W - 20 - 540, C_ON_VAR, b); /* v0.20.32: a la derecha va el control */
-        /* aquí los botones son del juego: L3 + R3 vuelve al registro */
         gfx_rect(0, BOTBAR_Y, UI_W, 1, C_OUTLINE);
-        /* los botones son del juego: para salir, tocar aquí (o L3 + R3) */
+        /* los botones son del juego: para salir, tocar aquí (o en el menú) */
         gfx_rrect(UI_W - 330, BOTBAR_Y + 10, 310, 44, 22, C_SURF_HI);
         gfx_text_center(UI_W - 330, 310, BOTBAR_Y + 21, 19, C_ON, toca ? "Toca aquí para salir" : "− y + juntos: menú");
         gfx_text_fit(20, BOTBAR_Y + 4, 14, 880, C_ON_VAR, toca ? "Tocar la imagen oculta los datos" : "");

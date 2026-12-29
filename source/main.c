@@ -45,7 +45,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.61"
+#define APP_VER   "0.20.62"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -208,6 +208,7 @@ static void limite_poner(unsigned titulo, unsigned v)
 
 static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
+static bool g_l3r3;          /* v0.20.62: y L3 + R3 también (y − y L3 captura): si no, son del juego */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
 static int g_brillo, g_contraste = 100, g_saturacion = 100, g_gamma = 100;
 
@@ -234,6 +235,7 @@ static void ajustes_guardar(void)
         fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
         fprintf(f, "agacharse_caminando=%d\n", g_agacha ? 1 : 0); /* v0.20.28 */
         fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
+        fprintf(f, "l3r3_datos=%d\n", g_l3r3 ? 1 : 0); /* v0.20.62 */
         for (unsigned i = 0; i < g_nlimites; i++) { /* v0.20.43 */
             if (g_limites[i].v) {
                 fprintf(f, "limite=%08X:%u\n", g_limites[i].titulo, g_limites[i].v);
@@ -314,6 +316,8 @@ static void ajustes_leer(void)
             g_agacha = v != 0;
         } else if (sscanf(line, "tocar_datos=%u", &v) == 1) {
             g_ui.touch = g_toque = v != 0;
+        } else if (sscanf(line, "l3r3_datos=%u", &v) == 1) {
+            g_l3r3 = v != 0;
         } else if (!strncmp(line, "limite=", 7)) { /* v0.20.43: el de antes, para todos los juegos, ya no vale */
             unsigned t;
             if (sscanf(line, "limite=%x:%u", &t, &v) == 2 && v <= 2) {
@@ -1224,7 +1228,9 @@ static u64 mandos_lee(bool al_juego)
         }
         g_jug_mudo[j] = al_juego ? g_jug_mudo[j] & h : h;
         NcPadState ps = {0};
-        const bool es = (h & menu) == menu || (h & foto) == foto || (!j && (h & sale) == sale);
+        /* v0.20.62: los de los sticks, solo si se pidieron en el menú: en Halo 2 son
+         * agacharse y el acercamiento, y apretados a la vez sacaban del juego */
+        const bool es = (h & menu) == menu || (g_l3r3 && ((h & foto) == foto || (!j && (h & sale) == sale)));
         if (es && !atajo) {
             atajo = h;
         }
@@ -1577,6 +1583,22 @@ static void menu_build(int act)
                 menu_close();
                 g_ui.run_screen = true;
             }
+            if (env_hay()) { /* v0.20.62: lo que hacía L3 + R3, sin salir del juego */
+                const int cs = hw_capture_state();
+                const bool ya = cs == 1 || cs == 2 || (cs == 3 && env_estado() == ENV_ENVIANDO);
+                r = menu_add("Mandar captura de lo que se ve", !ya, true);
+                MENU_VAL(r, "%s", cs == 1 || cs == 2 ? "capturando..." : ya ? "enviando..." : g_ram_live ? "solo registros (Insignia)" : "pulsa A");
+                if (HIT && act == 2 && !ya) {
+                    menu_close();
+                    g_ui.run_screen = true;
+                    diag_full(&g_run, "captura pedida desde el menú");
+                    env_enviar("captura pedida desde el menú");
+                    if (!g_ram_live) { /* con Insignia la RAM lleva datos de la cuenta */
+                        capture_start(true);
+                    }
+                    break;
+                }
+            }
         } else { /* v0.20.22: lo que cambiaban R, L y ZR en la biblioteca */
             r = menu_add("Pasar juegos por Wi-Fi", g_ui.screen == UI_LIBRARY, true); /* v0.20.30 */
             MENU_VAL(r, "pulsa A");
@@ -1654,6 +1676,9 @@ static void menu_build(int act)
             g_ui.run_diag = false;
         }
         MENU_VAL(r, "%s", g_toque ? "Sí" : "No");
+        r = menu_add("Datos al apretar L3 y R3", true, false); /* v0.20.62 */
+        TOGGLE(g_l3r3);
+        MENU_VAL(r, "%s", g_l3r3 ? "Sí" : "No");
         if (vivo) { /* v0.20.39; v0.20.43: solo con un juego abierto, y para él */
             r = menu_add("Límite de FPS de este juego", true, false);
             if (HIT) {
@@ -1827,7 +1852,7 @@ static void menu_build(int act)
                 MENU_VAL(r, "%.90s", !env_hay() ? "falta github_token.txt" : env_estado() == ENV_ENVIANDO ? "enviando..." :
                          env_estado() == ENV_NADA ? "pulsa A" : et);
             }
-            r = menu_add("Capturar un cuadro (− y L3 al jugar)", puede, true);
+            r = menu_add(g_l3r3 ? "Capturar un cuadro (− y L3 al jugar)" : "Capturar un cuadro", puede, true);
             if (HIT && act == 2 && capture_start(false)) {
                 cs = 1;
                 menu_close(); /* el cuadro que sigue */
@@ -2330,8 +2355,8 @@ int main(int argc, char **argv)
             break;
         }
         case UI_RUN: {
-            /* En la pantalla del Xbox los botones son del juego (L3 + R3
-             * juntos vuelven al registro); en el registro, del emulador. */
+            /* En la pantalla del Xbox los botones son del juego (menos − y +
+             * juntos); en el registro, del emulador. */
             if (g_ui.menu) { /* v0.20.0: el juego espera */
                 if (k || tx >= 0) {
                     menu_input(k, padGetButtons(&pad), tx, ty);
@@ -2357,14 +2382,14 @@ int main(int argc, char **argv)
                 /* v0.22.1: − y L3 (apretar el stick izquierdo): capturar el
                  * cuadro que sigue sin salir del juego */
                 static bool cap_held;
-                bool cap_now = (held & HidNpadButton_Minus) && (held & HidNpadButton_StickL);
+                bool cap_now = g_l3r3 && (held & HidNpadButton_Minus) && (held & HidNpadButton_StickL);
                 if (cap_now && !cap_held && g_run.state == RUN_ACTIVE) {
                     capture_start(false);
                 }
                 cap_held = cap_now;
                 if (cap_now) {
                     /* el juego no los ve */
-                } else if (((held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
+                } else if ((g_l3r3 && (held & HidNpadButton_StickL) && (held & HidNpadButton_StickR)) ||
                     /* v0.20.32: jugando, un toque sin querer no hace nada (se elige en el menú) */
                     (tx >= 0 && (g_toque || g_run.state != RUN_ACTIVE) && ui_run_touch(&g_ui, tx, ty))) {
                     g_ui.run_screen = false;

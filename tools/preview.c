@@ -314,6 +314,20 @@ int main(int argc, char **argv)
         snprintf(s.menu_note, sizeof(s.menu_note), "El formato que ve el juego cambia al arrancarlo otra vez. 2x y 3x se ven mejor pero pueden bajar los FPS.");
         ui_draw(&s);
         save(argv[3], "13c_menu");
+        { /* v0.20.62: General, jugando */
+            static const char *const c[][2] = {{"Seguir jugando", ""}, {"Mandar captura de lo que se ve", "pulsa A"}, {"Datos al tocar la pantalla", "No"},
+                                               {"Datos al apretar L3 y R3", "No"}, {"Límite de FPS de este juego", "Automático (ahora 30)"},
+                                               {"Ver el registro del emulador", ""}, {"Detener el juego", ""}};
+            s.menu_tab = 0, s.menu_row = 1, s.menu_n = 7, s.menu_note[0] = 0;
+            for (int i = 0; i < 7; i++) {
+                snprintf(s.menu_rows[i].label, sizeof(s.menu_rows[i].label), "%s", c[i][0]);
+                snprintf(s.menu_rows[i].value, sizeof(s.menu_rows[i].value), "%s", c[i][1]);
+                s.menu_rows[i].on = true;
+            }
+            ui_draw(&s);
+            save(argv[3], "13e_general");
+            s.menu_n = 11, s.menu_row = 0;
+        }
         { /* v0.20.60: los controles */
             static const char *const c[][2] = {{"Controles conectados", "1: consola y Pro · 2: Pro · 3: Joy-Con · 4: Pro"}, {"A y B del Xbox", "B y A"}, {"X del Xbox", "Y"}, {"Y del Xbox", "X"},
                                                {"Negro y blanco", "R y L"}, {"Gatillos", "ZL y ZR"}, {"Start y Back", "+ y -"}, {"Este menú", "- y + juntos"},
