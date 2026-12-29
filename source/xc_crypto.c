@@ -3,55 +3,12 @@
  * (FIPS 180-1, RFC 2104, FIPS 46-3), written from the specifications.
  */
 #include "xc_crypto.h"
+#include "sha1.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 /* ---------------------------------------------------------------- SHA-1 */
-
-static uint32_t rol32(uint32_t v, unsigned s)
-{
-    return (v << s) | (v >> (32 - s));
-}
-
-static void sha1_block(NcSha1 *s, const uint8_t *p)
-{
-    uint32_t w[80];
-    for (int i = 0; i < 16; i++) {
-        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
-    }
-    for (int i = 16; i < 80; i++) {
-        w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-    }
-    uint32_t a = s->h[0], b = s->h[1], c = s->h[2], d = s->h[3], e = s->h[4];
-    for (int i = 0; i < 80; i++) {
-        uint32_t f, k;
-        if (i < 20) {
-            f = (b & c) | (~b & d);
-            k = 0x5A827999;
-        } else if (i < 40) {
-            f = b ^ c ^ d;
-            k = 0x6ED9EBA1;
-        } else if (i < 60) {
-            f = (b & c) | (b & d) | (c & d);
-            k = 0x8F1BBCDC;
-        } else {
-            f = b ^ c ^ d;
-            k = 0xCA62C1D6;
-        }
-        uint32_t t = rol32(a, 5) + f + e + k + w[i];
-        e = d;
-        d = c;
-        c = rol32(b, 30);
-        b = a;
-        a = t;
-    }
-    s->h[0] += a;
-    s->h[1] += b;
-    s->h[2] += c;
-    s->h[3] += d;
-    s->h[4] += e;
-}
 
 void nc_sha1_init(NcSha1 *s)
 {
@@ -68,13 +25,19 @@ void nc_sha1_update(NcSha1 *s, const void *data, size_t len)
     const uint8_t *p = data;
     s->len += len;
     while (len) {
+        if (!s->n && len >= 64) { /* v0.20.58: enteros, de donde están (y con las instrucciones del procesador) */
+            sha1_blocks(s->h, p, len / 64);
+            p += len & ~(size_t)63;
+            len &= 63;
+            continue;
+        }
         size_t take = 64 - s->n < len ? 64 - s->n : len;
         memcpy(s->buf + s->n, p, take);
         s->n += (uint32_t)take;
         p += take;
         len -= take;
         if (s->n == 64) {
-            sha1_block(s, s->buf);
+            sha1_blocks(s->h, s->buf, 1);
             s->n = 0;
         }
     }
@@ -351,6 +314,129 @@ static void mul_mod(uint32_t *r, const uint32_t *a, const uint32_t *b, const uin
     free(p);
 }
 
+/* v0.20.58: Montgomery con palabras de 64 bits (el módulo es impar: RSA y
+ * Diffie-Hellman). La división bit a bit de arriba tardaba 130 ms por llamada, y
+ * al conectarse a Xbox Live el juego hace varias seguidas en un cuadro. */
+typedef unsigned __int128 u128;
+static void mont(uint64_t *r, const uint64_t *a, const uint64_t *b, const uint64_t *m, uint64_t inv, unsigned l)
+{
+    uint64_t t[514];
+    memset(t, 0, (l + 2) * sizeof(*t));
+    for (unsigned i = 0; i < l; i++) {
+        u128 c = 0;
+        for (unsigned j = 0; j < l; j++) {
+            c += (u128)a[i] * b[j] + t[j];
+            t[j] = (uint64_t)c;
+            c >>= 64;
+        }
+        c += t[l];
+        t[l] = (uint64_t)c;
+        t[l + 1] = (uint64_t)(c >> 64);
+        const uint64_t q = t[0] * inv;
+        c = ((u128)q * m[0] + t[0]) >> 64;
+        for (unsigned j = 1; j < l; j++) {
+            c += (u128)q * m[j] + t[j];
+            t[j - 1] = (uint64_t)c;
+            c >>= 64;
+        }
+        c += t[l];
+        t[l - 1] = (uint64_t)c;
+        t[l] = t[l + 1] + (uint64_t)(c >> 64);
+    }
+    bool ge = t[l] != 0;
+    if (!ge) {
+        ge = true;
+        for (int i = (int)l - 1; i >= 0; i--) {
+            if (t[i] != m[i]) {
+                ge = t[i] > m[i];
+                break;
+            }
+        }
+    }
+    uint64_t borrow = 0;
+    for (unsigned i = 0; i < l; i++) {
+        const u128 d = (u128)t[i] - (ge ? m[i] : 0) - borrow;
+        r[i] = (uint64_t)d;
+        borrow = (uint64_t)(d >> 64) & 1;
+    }
+}
+
+static bool modexp_impar(uint32_t *a, const uint32_t *b, const uint32_t *c, const uint32_t *d, unsigned n)
+{
+    const unsigned l = (n + 1) / 2;
+    uint64_t *v = calloc((size_t)l * 20, sizeof(uint64_t));
+    if (!v || l > 512) {
+        free(v);
+        return false;
+    }
+    uint64_t *m = v, *r2 = v + l, *uno = v + 2 * l, *res = v + 3 * l, *tab = v + 4 * l; /* tab: base^0..15 */
+    memcpy(m, d, n * 4);
+    uint64_t inv = 1;
+    for (int i = 0; i < 6; i++) { /* el inverso de m[0], a 64 bits */
+        inv *= 2 - m[0] * inv;
+    }
+    inv = 0 - inv;
+    /* 2^(128 l) mod m, doblando desde 1 (y a la mitad, 2^(64 l): el 1 de Montgomery) */
+    uno[0] = 1;
+    memcpy(r2, uno, l * 8);
+    for (unsigned k = 0; k <= 128 * l; k++) {
+        if (k == 64 * l) {
+            memcpy(res, r2, l * 8);
+        }
+        if (k == 128 * l) {
+            break;
+        }
+        uint64_t lleva = 0;
+        for (unsigned i = 0; i < l; i++) {
+            const uint64_t x = r2[i];
+            r2[i] = x << 1 | lleva;
+            lleva = x >> 63;
+        }
+        bool ge = lleva != 0;
+        for (int i = (int)l - 1; !lleva && i >= 0; i--) {
+            ge = r2[i] >= m[i];
+            if (r2[i] != m[i]) {
+                break;
+            }
+        }
+        uint64_t borrow = 0;
+        for (unsigned i = 0; ge && i < l; i++) {
+            const u128 x = (u128)r2[i] - m[i] - borrow;
+            r2[i] = (uint64_t)x;
+            borrow = (uint64_t)(x >> 64) & 1;
+        }
+    }
+    memcpy(tab, res, l * 8);
+    uint64_t *bb = calloc(l, sizeof(uint64_t));
+    if (!bb) {
+        free(v);
+        return false;
+    }
+    memcpy(bb, b, n * 4);
+    mont(tab + l, bb, r2, m, inv, l); /* (b puede ser mayor que m) */
+    free(bb);
+    for (unsigned i = 2; i < 16; i++) {
+        mont(tab + i * l, tab + (i - 1) * l, tab + l, m, inv, l);
+    }
+    int top = (int)n * 8 - 1; /* de a 4 bits */
+    while (top >= 0 && !(c[top / 8] >> (top % 8 * 4) & 15)) {
+        top--;
+    }
+    for (int k = top; k >= 0; k--) {
+        for (int i = 0; i < 4 && k != top; i++) {
+            mont(res, res, res, m, inv, l);
+        }
+        const unsigned q = c[k / 8] >> (k % 8 * 4) & 15;
+        if (q) {
+            mont(res, res, tab + q * l, m, inv, l);
+        }
+    }
+    mont(res, res, uno, m, inv, l);
+    memcpy(a, res, n * 4);
+    free(v);
+    return true;
+}
+
 bool nc_modexp(uint32_t *a, const uint32_t *b, const uint32_t *c, const uint32_t *d, unsigned n)
 {
     bool nonzero = false;
@@ -359,6 +445,9 @@ bool nc_modexp(uint32_t *a, const uint32_t *b, const uint32_t *c, const uint32_t
     }
     if (!nonzero || !n) {
         return false;
+    }
+    if ((d[0] & 1) && !(n == 1 && d[0] == 1) && modexp_impar(a, b, c, d, n)) {
+        return true;
     }
     uint32_t *base = calloc(n, sizeof(uint32_t)), *res = calloc(n, sizeof(uint32_t));
     mod_reduce(base, b, n, d, n);

@@ -765,6 +765,20 @@ static bool captura_sube(CURL *c, Buf *o, char sha[NNOM][41])
             return no_pudo(r);
         }
         nota_pon(sha);
+        /* v0.20.58: lo chico (el cuadro y el estado) se ve enseguida: la RAM son 20 MB,
+         * y con un internet lento tarda más que la partida */
+        if (i == NRAM - 1) {
+            char ya[NNOM][41];
+            memset(ya, 0, sizeof(ya));
+            for (size_t k = 1; k < NRAM; k++) {
+                if (sha[k][0] != '.') {
+                    memcpy(ya[k], sha[k], 41);
+                }
+            }
+            if (!publica(c, o, ya, true)) {
+                return false;
+            }
+        }
     }
     for (size_t i = 1; i < NNOM; i++) {
         if (sha[i][0] == '.') {

@@ -136,7 +136,7 @@ int main(int argc, char **argv)
     pon("cap/cuadro_estado.bin", "EL-ESTADO");
     CHECK(env_captura(D "cap"));
     espera();
-    CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == n0 + 3 && strstr(o, "se detuvo"));
+    CHECK(env_estado() == ENV_LISTO && recibidos(o, sizeof(o)) == ++n0 + 3 && strstr(o, "se detuvo")); /* v0.20.58: el cuadro y el estado, antes que la RAM */
     { /* v0.20.52: lo que es de la consola se borra, también entre dos pedazos (256 KB) */
         static char g[700000], v[700001];
         memset(g, 'x', sizeof(g));
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
         env_tapa(tapa_secreto);
         CHECK(env_captura(D "cap"));
         espera();
-        n0++;
+        n0 += 2;
         CHECK(system("cd build-test/github/arbol && cat captura_ram.bin.gz captura_ram_?.bin.gz | gunzip > ../../ram_tapada && test $(ls captura_ram* | wc -l) = 7") == 0);
         f = fopen("build-test/ram_tapada", "rb");
         CHECK(f && fread(v, 1, sizeof(v), f) == sizeof(g));
@@ -164,7 +164,7 @@ int main(int argc, char **argv)
         pon("diagnostico.txt", "se detuvo \n");
         CHECK(env_captura(D "cap"));
         espera();
-        n0 += 2; /* v0.20.56: los registros, antes y aparte */
+        n0 += 3; /* v0.20.56: los registros, antes y aparte */
         CHECK(access("build-test/github/arbol/captura_ram_2.bin.gz", F_OK) != 0 && !hay("envio_captura.txt") && !hay("envio_captura_3.gz"));
     }
     CHECK(system("test \"$(zcat build-test/github/arbol/captura_ram.bin.gz)$(zcat build-test/github/arbol/captura_cuadro.bin.gz)$(zcat build-test/github/arbol/captura_estado.bin.gz)\" = LA-RAMEL-CUADROEL-ESTADO") == 0);
@@ -184,7 +184,8 @@ int main(int argc, char **argv)
         for (int i = 0; i < 1000 && !strstr(texto(), "(4 de 9)"); i++) {
             usleep(10000);
         }
-        CHECK(strstr(texto(), "(4 de 9)") && recibidos(o, sizeof(o)) == ++n0 + 2 && strstr(o, "a medias") && !hay("por_enviar.txt"));
+        CHECK(strstr(texto(), "(4 de 9)") && recibidos(o, sizeof(o)) == (n0 += 2) + 2 && strstr(o, "a medias") && !hay("por_enviar.txt"));
+        CHECK(system("test $(zcat build-test/github/arbol/captura_cuadro.bin.gz) = EL-CUADRO && ! test -e build-test/github/arbol/captura_ram.bin.gz") == 0); /* lo chico ya se ve */
         pon("diagnostico.txt", "otros, a medias\n"); /* registros nuevos: entre dos pedazos */
         env_enviar("a medio camino");
         for (int i = 0; i < 1000 && !strstr(texto(), "(6 de 9)"); i++) {

@@ -2032,7 +2032,28 @@ static struct {
     uint32_t reloj;
     uint8_t *leido;                   /* lo último que se leyó de las partidas */
     uint32_t en, lleno;
+    /* v0.20.58: calcularlas todas siempre costaba: Halo 2 firma varios MB por cuadro al
+     * guardar un punto de control, y cada cuadro pasaba de 65 a 260 ms. Hacen falta al
+     * comprobar lo que se acaba de leer: solo hasta FIRMA_NS después de una lectura. */
+    uint8_t *hay;                     /* un bit por cada 4 bytes seguidos de leido (por su hash) */
+    bool nuevo;
+    uint64_t hasta;
 } g_firma;
+#define FIRMA_NS 60000000000ull
+#define FIRMA_BITS 23
+static uint32_t firma_h(const uint8_t *p)
+{
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v * 2654435761u >> (32 - FIRMA_BITS);
+}
+static bool firma_vale(const Kernel *k)
+{
+    if (__atomic_exchange_n(&g_firma.nuevo, false, __ATOMIC_ACQ_REL)) {
+        g_firma.hasta = k->now_ns + FIRMA_NS;
+    }
+    return g_firma.n && k->now_ns < g_firma.hasta;
+}
 
 bool kernel_firma_on(void) { return g_firma.n != 0; }
 
@@ -2044,15 +2065,35 @@ void kernel_firma_leyo(const uint8_t *p, size_t n)
     if (!g_firma.leido && !(g_firma.leido = malloc(FIRMA_LEIDO))) {
         return;
     }
+    if (!g_firma.hay && !(g_firma.hay = calloc(1, 1u << (FIRMA_BITS - 3)))) {
+        return;
+    }
     if (g_firma.en + n > FIRMA_LEIDO) {
         g_firma.en = 0;
     }
     memcpy(g_firma.leido + g_firma.en, p, n);
+    for (uint32_t i = g_firma.en > 3 ? g_firma.en - 3 : 0; i + 4 <= g_firma.en + n; i++) {
+        const uint32_t h = firma_h(g_firma.leido + i);
+        g_firma.hay[h >> 3] |= (uint8_t)(1u << (h & 7));
+    }
     g_firma.en += (uint32_t)n;
+    __atomic_store_n(&g_firma.nuevo, true, __ATOMIC_RELEASE);
     g_firma.lleno = g_firma.lleno > g_firma.en ? g_firma.lleno : g_firma.en;
 }
 
-static bool firma_leida(const uint8_t d[20]) { return g_firma.lleno >= 20 && memmem(g_firma.leido, g_firma.lleno, d, 20); }
+static bool firma_leida(const uint8_t d[20])
+{
+    if (g_firma.lleno < 20) {
+        return false;
+    }
+    for (int i = 0; i < 20; i += 4) { /* sin recorrer 1 MB cada vez */
+        const uint32_t h = firma_h(d + i);
+        if (!(g_firma.hay[h >> 3] >> (h & 7) & 1)) {
+            return false;
+        }
+    }
+    return memmem(g_firma.leido, g_firma.lleno, d, 20) != NULL;
+}
 
 /* La clave que toma el lugar de c en la identidad v (NULL: no es de firmar). */
 static const uint8_t *firma_clave(const uint8_t *c, unsigned v)
@@ -2113,13 +2154,13 @@ static void firma_init(uint32_t ctx)
 }
 
 /* primero: el resumen estaba vacío. Un HMAC empieza por la clave con 0x36 o 0x5C. */
-static void firma_update(uint32_t ctx, bool primero, const uint8_t *d, size_t n)
+static void firma_update(uint32_t ctx, bool primero, bool vale, const uint8_t *d, size_t n)
 {
     if (!g_firma.n || !ctx) {
         return;
     }
     int i = firma_ctx(ctx);
-    if (primero && n >= 64 && (d[63] == 0x36 || d[63] == 0x5C) && !memcmp(d + 16, d + 17, 47)) {
+    if (primero && vale && n >= 64 && (d[63] == 0x36 || d[63] == 0x5C) && !memcmp(d + 16, d + 17, 47)) {
         uint8_t c[16], b[64];
         for (int j = 0; j < 16; j++) {
             c[j] = d[j] ^ d[63];
@@ -2175,6 +2216,7 @@ static void firma_hmac(const uint8_t *key, size_t kl, const uint8_t *a, size_t a
 void kernel_firma_prepara(Kernel *k)
 {
     free(g_firma.leido);
+    free(g_firma.hay);
     memset(&g_firma, 0, sizeof(g_firma));
     uint32_t hd = kernel_data_va(k, "XboxHDKey"), sg = kernel_data_va(k, "XboxSignatureKey"), al = kernel_data_va(k, "XboxAlternateSignatureKeys");
     uint32_t cert = k->xbe_base ? vm_rd32(k->vm, k->xbe_base + 0x118) : 0, title = cert ? vm_rd32(k->vm, cert + 8) : 0;
@@ -2240,7 +2282,7 @@ static uint64_t XcSHAUpdate(KCall *c)
     for (uint32_t done = 0; done < c->a[2];) {
         uint32_t chunk = c->a[2] - done < sizeof(g_buf) ? c->a[2] - done : (uint32_t)sizeof(g_buf);
         vm_read(c->vm, c->a[1] + done, g_buf, chunk);
-        firma_update(c->a[0], !s.len, g_buf, chunk);
+        firma_update(c->a[0], !s.len, !s.len && firma_vale(c->k), g_buf, chunk);
         nc_sha1_update(&s, g_buf, chunk);
         done += chunk;
     }
@@ -2264,6 +2306,42 @@ static uint64_t XcSHAFinal(KCall *c)
 /* XcHMAC(pbKey, dwKeyLength, pbInput, dwInputLength, pbInput2, dwInputLength2, pbDigest) */
 static uint64_t XcHMAC(KCall *c)
 {
+    if (!firma_vale(c->k) && c->a[1] <= 4096) { /* v0.20.58: lo de casi siempre, sin copiarlo (son varios MB por cuadro) */
+        uint8_t key[64] = {0}, pad[64], d[20];
+        NcSha1 s;
+        bool ok = c->a[0] || !c->a[1];
+        for (int j = 0; ok && j < 2; j++) { /* todo tiene que estar mapeado: si no, como antes */
+            const uint32_t a = c->a[2 + 2 * j], n = c->a[3 + 2 * j];
+            for (uint64_t v = a & ~0xFFFu; a && v < (uint64_t)a + n; v += VM_PAGE) {
+                ok &= v < 0x100000000ull && vm_phys(c->vm, (uint32_t)v) != VM_NO_PHYS;
+            }
+        }
+        if (ok && c->a[1] <= 64 && vm_read(c->vm, c->a[0], key, c->a[1])) {
+            for (int i = 0; i < 64; i++) {
+                pad[i] = key[i] ^ 0x36;
+            }
+            nc_sha1_init(&s);
+            nc_sha1_update(&s, pad, 64);
+            for (int j = 0; j < 2; j++) {
+                uint32_t a = c->a[2 + 2 * j], n = a ? c->a[3 + 2 * j] : 0;
+                while (n) {
+                    const uint32_t q = VM_PAGE - (a & (VM_PAGE - 1)) < n ? VM_PAGE - (a & (VM_PAGE - 1)) : n;
+                    nc_sha1_update(&s, vm_host(c->vm, a), q);
+                    a += q, n -= q;
+                }
+            }
+            nc_sha1_final(&s, d);
+            for (int i = 0; i < 64; i++) {
+                pad[i] = key[i] ^ 0x5C;
+            }
+            nc_sha1_init(&s);
+            nc_sha1_update(&s, pad, 64);
+            nc_sha1_update(&s, d, 20);
+            nc_sha1_final(&s, d);
+            vm_write(c->vm, c->a[6], d, sizeof(d));
+            return 0;
+        }
+    }
     uint8_t *key = guest_copy(c->k, c->a[0], c->a[1]);
     uint8_t *in1 = c->a[2] ? guest_copy(c->k, c->a[2], c->a[3]) : NULL;
     uint8_t *in2 = c->a[4] ? guest_copy(c->k, c->a[4], c->a[5]) : NULL;

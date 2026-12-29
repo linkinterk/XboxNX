@@ -893,7 +893,7 @@ void hw_capture_arm(const char *dir)
     g_cap.state = 1;
 }
 
-int hw_capture_state(void) { return g_cap.state; }
+int hw_capture_state(void) { return __atomic_load_n(&g_cap.state, __ATOMIC_ACQUIRE); }
 
 static void cap_write(const char *name, const void *p, size_t n)
 {
@@ -958,16 +958,21 @@ static void cap_flip(Kernel *k)
             }
         }
     } else if (g_cap.state == 2) {
-        g_cap.state = 3;
-        cap_write("cuadro_ram.bin", g_cap.ram, VM_RAM_SIZE);
-        if (g_cap.state == 3) {
-            cap_write("cuadro.bin", g_cap.rec, g_cap.n * sizeof(CapRec));
+        /* v0.20.58: "listo" (3) solo con todo ya escrito. Se ponía antes: quien la manda
+         * la encontraba a medias y salía sin el cuadro ni la RAM. */
+        cap_write("cuadro.bin", g_cap.rec, g_cap.n * sizeof(CapRec));
+        if (g_cap.state == 2) {
+            cap_write("cuadro_ram.bin", g_cap.ram, VM_RAM_SIZE);
         }
+        const bool bien = g_cap.state == 2;
         free(g_cap.ram);
         g_cap.ram = NULL;
         free(g_cap.rec);
         g_cap.rec = NULL;
         g_cap.cap = 0;
+        if (bien) {
+            __atomic_store_n(&g_cap.state, 3, __ATOMIC_RELEASE);
+        }
     }
 }
 

@@ -1774,6 +1774,22 @@ static void partidas_tests(void)
         }
     }
     CHECK(vistas >= 18);
+    /* v0.20.58: XcHMAC sin copiar (sin una lectura reciente), igual que con las claves extra: cruzando páginas y con dos pedazos */
+    for (unsigned n = 0; n < 2400; n += n < 70 ? 7 : 331) {
+        uint8_t r[2][20];
+        for (int v = 0; v < 2; v++) {
+            const uint64_t t = k.now_ns;
+            k.now_ns += v ? 100000000000ull : 0;
+            for (unsigned i = 0; i < 2400; i += 4) {
+                wr(SCRATCH + 0x600 + i, i * 2654435761u + n);
+            }
+            uint32_t h[7] = {SCRATCH + 0x5F3, n % 65, SCRATCH + 0x601, n, n & 1 ? SCRATCH + 0xFF1 : 0, 77, SCRATCH + 0x500};
+            calln("XcHMAC", 7, h);
+            vm_read(&vm, SCRATCH + 0x500, r[v], 20);
+            k.now_ns = t;
+        }
+        CHECK(!memcmp(r[0], r[1], 20));
+    }
     /* lo de Xbox Live sigue aparte; lo demás, en el de siempre, y se ve de los dos modos */
     partida_modo(true);
     carpeta("TDATA", ""), carpeta("TDATA\\", PT), carpeta("TDATA\\", PT "\\$u"), carpeta("TDATA\\", PT "\\mapas");

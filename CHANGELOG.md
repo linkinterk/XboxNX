@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.58
+
+- **Halo 2 ya no se traba al guardar un punto de control.** Era un cambio mío de la 0.20.53: para que las partidas valgan con Insignia encendido o apagado, cada firma se calculaba cuatro veces, y se buscaba en un megabyte de datos, siempre. Halo 2 firma unas 35 veces por cuadro al guardar: cada cuadro pasaba de 65 a 260 milésimas durante varios segundos. Ahora solo se hace justo después de leer una partida, que es cuando hace falta. Tus partidas siguen valiendo en los dos modos.
+- **Las firmas (SHA-1), con las instrucciones del procesador de la Switch**, y sin copiar los datos antes. Y las cuentas de claves de Xbox Live, que tardaban unas 130 milésimas cada una y trababan el juego al conectarse, ahora son muchísimo más rápidas (en la PC, unas 150 veces). Las dos, comprobadas contra otro programa: 260 casos, ninguno mal. Vale para todos los juegos.
+- **La captura de L3 y R3 salía sin el cuadro ni la memoria.** Se avisaba que estaba lista antes de terminar de escribirla en la SD. Ahora sale entera, y el cuadro (que es chico) llega primero, sin esperar los 20 MB de la memoria.
+
 ## 0.20.57
 
 - **Max Payne se paraba después del video de la intro, o el sonido quedaba roto.** La causa de fondo, la misma de varias versiones. XboxNX copia cada cuadro terminado a la memoria del Xbox un cuadro después. Al acabar el video, el juego suelta esa pantalla y pone el sonido justo en ese lugar; la copia del último cuadro (negro) llegaba después y borraba las voces. Ahora, si el juego ya soltó esa memoria, no se copia. **Le podía pasar a cualquier juego** al cambiar de pantalla o de nivel: lo que hubiera ahí (sonido, modelos, texturas) quedaba roto.
