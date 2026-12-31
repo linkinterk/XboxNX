@@ -11,6 +11,17 @@ juegos ni nada de Microsoft: necesitas tus propias imágenes de disco.
 
 **[Descargar la última versión](../../releases/latest)** · [Cambios](CHANGELOG.md) · [Historial técnico](docs/HISTORIAL.md)
 
+
+## Capturas
+
+| | |
+|---|---|
+| ![Tus juegos](docs/capturas/biblioteca.png) Tus juegos | ![Menú: General](docs/capturas/menu_general.png) Menú: General |
+| ![Menú: Pantalla](docs/capturas/menu_pantalla.png) Menú: Pantalla | ![Menú: Red](docs/capturas/menu_red.png) Menú: Red |
+| ![Pasar juegos por Wi-Fi](docs/capturas/pasar_juegos.png) Pasar juegos por Wi-Fi | ![Versiones](docs/capturas/versiones.png) Actualizar desde la consola |
+
+Dibujadas en una PC con el mismo código del programa; los juegos son de ejemplo.
+
 ## Qué hace
 
 - **Procesador:** traduce el código x86 del Xbox a ARM64 mientras se juega (JIT propio, con x87, MMX y SSE).
