@@ -131,8 +131,8 @@ int main(int argc, char **argv)
     save(argv[3], "1_cargando");
 
     if (getenv("ACTUALIZAR")) { /* v0.20.16: con la lista de verdad, de Internet */
-        act_init("/tmp/nada.nro", "XboxNX_vulkan.nro", "0.20.14");
-        s.version = "0.20.14";
+        act_init("/tmp/nada.nro", "XboxNX_vulkan.nro", PREVIEW_VER);
+        s.version = PREVIEW_VER;
         act_buscar();
         while (act_estado() == ACT_BUSCANDO) usleep(20000);
         s.screen = UI_VERSIONS;
