@@ -66,6 +66,24 @@ static unsigned char *read_file(const char *path, size_t *len)
 
 static Game g_game;
 
+#ifndef PREVIEW_VER
+#define PREVIEW_VER "0.20.66" /* la del Makefile: -DPREVIEW_VER */
+#endif
+
+/* Una sección del menú: {nombre, valor, "" si se puede cambiar y "-" si no}; como menu_build de main.c */
+static void seccion(UiState *s, int tab, int row, const char *const (*m)[3], int n, const char *nota)
+{
+    s->menu = true, s->menu_tab = tab, s->menu_row = row, s->menu_n = n;
+    for (int i = 0; i < n; i++) {
+        snprintf(s->menu_rows[i].label, sizeof(s->menu_rows[i].label), "%s", m[i][0]);
+        snprintf(s->menu_rows[i].value, sizeof(s->menu_rows[i].value), "%s", m[i][1]);
+        s->menu_rows[i].on = m[i][2][0] != '-';
+        s->menu_rows[i].action = m[i][2][0] == '!';
+    }
+    snprintf(s->menu_note, sizeof(s->menu_note), "%s", nota);
+    ui_draw(s);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4) {
@@ -101,7 +119,7 @@ int main(int argc, char **argv)
     }
 
     UiState s = {0};
-    s.version = "0.20.64";
+    s.version = PREVIEW_VER;
     snprintf(s.console, sizeof(s.console), "Idioma: Español · Región: la del juego · 16:9");
     s.cards = cards;
 
@@ -226,7 +244,7 @@ int main(int argc, char **argv)
     save(argv[3], "2_biblioteca");
     { /* v0.20.22: la configuración (+ y −), y dónde se toca la barra de abajo */
         static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
-                                           {"Actualizar XboxNX", "tienes la 0.20.64"}, {"Datos del juego elegido", "pulsa A"},
+                                           {"Actualizar XboxNX", "tienes la " PREVIEW_VER}, {"Datos del juego elegido", "pulsa A"},
                                            {"Pruebas de la consola", "pulsa A"}, {"Invitar un cafecito", "pulsa A"}};
         bool d;
         for (int x = 0; x < UI_W; x += 40) {
@@ -241,6 +259,30 @@ int main(int argc, char **argv)
         }
         ui_draw(&s);
         save(argv[3], "2d_configuracion");
+        { /* v0.20.67: todas las secciones, desde la biblioteca */
+            static const char *const co[][3] = {{"Controles conectados", "1: consola", "-"}, {"A y B del Xbox", "B y A", "-"}, {"X del Xbox", "Y", "-"}, {"Y del Xbox", "X", "-"},
+                                                {"Negro y blanco", "R y L", "-"}, {"Gatillos", "ZL y ZR", "-"}, {"Start y Back", "+ y -", "-"}, {"Este menú", "- y + juntos", "-"},
+                                                {"Cambiar los botones", "pendiente", "-"}, {"Vibración", "Normal", ""}, {"Halo 2: agacharse caminando", "Sí", ""}};
+            static const char *const pa[][3] = {{"Resolución interna", "Automática (ahora 1920x1080)", ""}, {"Texturas nítidas a lo lejos", "Automático", ""}, {"Dibujar con Vulkan", "sí", ""},
+                                                {"Pantalla directa", "sí", ""}, {"Formato", "16:9", ""}, {"Saltar cuadros", "no", ""}, {"Contador de FPS", "sí", ""}, {"Brillo", "+0", ""},
+                                                {"Contraste", "100%", ""}, {"Saturación", "100% (no en pantalla directa)", ""}, {"Gamma", "100%", ""}};
+            static const char *const au[][3] = {{"Sonido", "encendido", ""}, {"Volumen", "con los botones de la Switch", "-"}};
+            static const char *const re[][3] = {{"Red del Xbox", "Insignia y System Link", ""}, {"Estado", "arranca con el juego", "-"}, {"Xbox Live", "se mira al arrancar un juego", "-"},
+                                                {"Preparar Insignia, paso a paso", "pulsa A", "!"}};
+            static const char *const si[][3] = {{"Vértices en la gráfica", "sí", ""}, {"EEPROM", "se lee al arrancar un juego", "-"}, {"Gráficos", "Vulkan (vkr de h2nx)", "-"},
+                                                {"Versión", PREVIEW_VER, "-"}, {"Enviar los registros a tu GitHub", "pulsa A", "!"}, {"Capturar un cuadro", "pulsa A", "-"}};
+            seccion(&s, 1, 9, co, 11, "Cada control es el jugador que marca su luz. Para cambiar el orden: botón HOME, Controles.");
+            save(argv[3], "2e_controles");
+            seccion(&s, 2, 0, pa, 11, "El formato que ve el juego cambia al arrancarlo otra vez. 2x y 3x se ven mejor pero pueden bajar los FPS.");
+            save(argv[3], "2f_pantalla");
+            seccion(&s, 3, 0, au, 2, "");
+            save(argv[3], "2g_audio");
+            seccion(&s, 4, 0, re, 4, "Vale al volver a abrir el juego. Tus partidas son las mismas con Insignia o sin él.");
+            save(argv[3], "2h_red");
+            seccion(&s, 5, 4, si, 6, "");
+            save(argv[3], "2i_sistema");
+            s.menu_note[0] = 0, s.menu_tab = 0;
+        }
         s.menu = false, s.menu_row = 0;
     }
 
