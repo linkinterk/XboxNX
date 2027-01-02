@@ -2,6 +2,7 @@
  * quiten (disc.c). Aquí las "memorias" son carpetas. */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,10 +91,14 @@ static bool busca(char *r, size_t cap, uint64_t size)
     char p[700];
     const char *d = strstr(r, "/u");
     struct stat st;
-    if (!d || !*g_puesta) {
+    char pu[sizeof(g_puesta)];
+    pthread_mutex_lock(&g_m);
+    memcpy(pu, g_puesta, sizeof(pu));
+    pthread_mutex_unlock(&g_m);
+    if (!d || !*pu) {
         return false;
     }
-    snprintf(p, sizeof(p), "%s/%s%s", g_base, g_puesta, d + 3);
+    snprintf(p, sizeof(p), "%s/%s%s", g_base, pu, d + 3);
     if (stat(p, &st) != 0 || (uint64_t)st.st_size != size || strlen(p) >= cap) {
         return false;
     }
@@ -103,7 +108,8 @@ static bool busca(char *r, size_t cap, uint64_t size)
 
 static bool espera(void)
 {
-    g_esperas++;
+    __atomic_add_fetch(&g_esperas, 1, __ATOMIC_RELAXED);
+    usleep(1000);
     if (g_vuelve_en >= 0 && --g_vuelve_en < 0) {
         pone(g_vuelve_como);
     }
@@ -111,6 +117,17 @@ static bool espera(void)
 }
 
 static void ya(void) { g_yas++; }
+
+static int g_atiende;
+static void atiende(void) { __atomic_add_fetch(&g_atiende, 1, __ATOMIC_RELAXED); }
+
+static XDisc g_d;
+static void *otro(void *p)
+{
+    uint8_t b[2048];
+    assert(xdisc_read_abs(&g_d, 50 * 2048, b, sizeof(b)));
+    return p;
+}
 
 static void mira(const XDisc *d, unsigned semilla)
 {
@@ -155,7 +172,7 @@ int main(void)
     assert(memusb_recorre("/no/existe", l, 64) == 0);
 
     /* la lectura */
-    static const XDiscUsb u = {sello, busca, espera, ya};
+    static const XDiscUsb u = {sello, busca, espera, ya, atiende};
     xdisc_usb(&u);
     pon("u0/xbox/j.iso", 120 * 2048, 7, true);
     pon("u1/xbox/j.iso", 120 * 2048, 7, true);
@@ -180,6 +197,31 @@ int main(void)
     g_esperas = 0;
     mira(&d, 7);
     assert(!g_esperas && d.sello == g_sello);
+    /* una lectura que falla con la memoria puesta: se abre otra vez */
+    int nada = open("/dev/null", O_RDONLY);
+    assert(dup2(nada, d.fd) == d.fd);
+    close(nada);
+    mira(&d, 7);
+    assert(!g_esperas);
+    /* otro hilo espera a la memoria con el candado tomado: este lo sabe */
+    pone("");
+    g_d = d;
+    g_vuelve_en = -1;
+    pthread_t th;
+    pthread_create(&th, NULL, otro, NULL);
+    while (!__atomic_load_n(&g_esperas, __ATOMIC_RELAXED)) {
+        usleep(100);
+    }
+    pthread_t th2;
+    pthread_create(&th2, NULL, otro, NULL);
+    while (!__atomic_load_n(&g_atiende, __ATOMIC_RELAXED)) {
+        usleep(100);
+    }
+    pone("u1");
+    pthread_join(th, NULL);
+    pthread_join(th2, NULL);
+    d = g_d;
+    g_esperas = 0;
     /* fuera de la imagen no es culpa de la memoria: no se espera */
     uint8_t b[4096];
     g_yas = 0;

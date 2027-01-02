@@ -2063,7 +2063,7 @@ static bool ard_init(void)
     ac_init(&g_ard.fin);
 #ifdef __SWITCH__
     /* 0x2B y en el núcleo 2, como el hilo de las escrituras: casi siempre espera a la SD */
-    g_ard.on = R_SUCCEEDED(threadCreate(&g_ard_thr, ard_entry, NULL, NULL, 0x8000, 0x2B, 2)) &&
+    g_ard.on = R_SUCCEEDED(threadCreate(&g_ard_thr, ard_entry, NULL, NULL, 0x10000, 0x2B, 2)) &&
                R_SUCCEEDED(threadStart(&g_ard_thr));
 #else
     g_ard.on = pthread_create(&g_ard_thr, NULL, ard_entry, NULL) == 0;
@@ -2270,7 +2270,11 @@ static void ard_settle(void)
     }
     am_lock(&g_ard.m);
     while (g_ard.rd != g_ard.tail) {
-        ac_wait(&g_ard.fin, &g_ard.m);
+        const struct timespec t = {0, 200000};
+        am_unlock(&g_ard.m);
+        xdisc_atiende(); /* v0.20.79: puede estar esperando a que vuelva la memoria USB */
+        nanosleep(&t, NULL);
+        am_lock(&g_ard.m);
     }
     am_unlock(&g_ard.m);
 }

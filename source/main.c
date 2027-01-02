@@ -1189,9 +1189,16 @@ static void usb_ya(void)
 
 static bool opt_file(const char *name);
 
+static void usb_atiende(void)
+{
+    if (g_ui.usb_falta && armGetTls() == g_usb_hilo) {
+        usb_vuelta();
+    }
+}
+
 static void usb_abre(void)
 {
-    static const XDiscUsb u = {memusb_sello, memusb_busca, usb_espera, usb_ya};
+    static const XDiscUsb u = {memusb_sello, memusb_busca, usb_espera, usb_ya, usb_atiende};
     g_usb_hilo = armGetTls();
     if (!opt_file("sin_usb.txt")) {
         xdisc_usb(&u);

@@ -47,8 +47,12 @@ typedef struct XDiscUsb {
     bool (*espera)(void);
     /* Terminó de esperar, bien o mal. */
     void (*ya)(void);
+    /* Este hilo está parado hasta que otro termine de leer (y ese puede estar
+     * esperando a la memoria): se llama cada tanto. */
+    void (*atiende)(void);
 } XDiscUsb;
 void xdisc_usb(const XDiscUsb *u);
+void xdisc_atiende(void);
 /* Cuánto se leyó de la USB y en cuánto tiempo, la lectura más larga (sin contar las
  * esperas) y cuántas veces se abrió otra vez (usb.txt) */
 typedef struct XDiscUsbCuenta {

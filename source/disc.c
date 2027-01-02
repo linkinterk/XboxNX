@@ -87,6 +87,13 @@ static bool lee(const XDisc *d, void *buf, size_t len, uint64_t off)
 static const XDiscUsb *g_usb;
 void xdisc_usb(const XDiscUsb *u) { g_usb = u; }
 
+void xdisc_atiende(void)
+{
+    if (g_usb) {
+        g_usb->atiende();
+    }
+}
+
 static bool abre(XDisc *d, const char *path);
 static void cierra(XDisc *d);
 
@@ -119,7 +126,7 @@ static bool reabre(XDisc *d)
     d->fd = n.fd;
     memcpy(d->more, n.more, sizeof(d->more));
     d->nmore = n.nmore;
-    d->sello = n.sello;
+    __atomic_store_n(&d->sello, n.sello, __ATOMIC_RELAXED);
     memcpy(d->ruta, n.ruta, sizeof(d->ruta));
     return true;
 }
@@ -155,14 +162,17 @@ static bool lee_usb(XDisc *d, void *buf, size_t len, uint64_t off)
         return false; /* la ISO está incompleta: no es culpa de la memoria */
     }
     bool ok = false;
-    for (int mal = 0; !ok && mal < 3;) {
+    for (int mal = 0; !ok && mal < 40;) { /* unos 2 segundos */
         if (reabre(d)) {
             xdisc_usb_cuenta.vueltas++;
             ok = lee_y_cuenta(d, buf, len, off);
-            if (!ok && g_usb->sello(d->ruta) == d->sello) {
-                mal++; /* está puesta y no se deja leer */
+            if (ok) {
+                break;
             }
-        } else if (!g_usb->espera()) {
+            mal += g_usb->sello(d->ruta) == d->sello; /* parece puesta y no se deja leer: o es
+                * que se acaba de ir y todavía no se nota, o está dañada */
+        }
+        if (!g_usb->espera()) {
             d->dejado = true;
             break;
         }
@@ -173,11 +183,17 @@ static bool lee_usb(XDisc *d, void *buf, size_t len, uint64_t off)
 
 static bool read_at(const XDisc *d, void *buf, size_t len, uint64_t off)
 {
-    if (!d->f) {
-        return false;
+    const bool usb = __atomic_load_n(&d->sello, __ATOMIC_RELAXED) != 0;
+    if (!usb) {
+        pthread_mutex_lock(&g_read_mx);
+    } else {
+        while (pthread_mutex_trylock(&g_read_mx) != 0) {
+            const struct timespec t = {0, 200000};
+            xdisc_atiende();
+            nanosleep(&t, NULL);
+        }
     }
-    pthread_mutex_lock(&g_read_mx);
-    bool ok = d->sello ? lee_usb((XDisc *)d, buf, len, off) : lee(d, buf, len, off);
+    bool ok = d->f && (usb ? lee_usb((XDisc *)d, buf, len, off) : lee(d, buf, len, off));
     pthread_mutex_unlock(&g_read_mx);
     return ok;
 }
@@ -302,6 +318,7 @@ void xdisc_close(XDisc *d)
     }
     pthread_mutex_lock(&g_read_mx);
     cierra(d);
+    d->size[0] = 0;
     pthread_mutex_unlock(&g_read_mx);
 }
 
@@ -474,9 +491,6 @@ bool xdisc_read_abs(const XDisc *d, uint64_t abs, void *buf, size_t len) { retur
 
 uint64_t xdisc_image_size(const XDisc *d)
 {
-    if (!d->f) {
-        return 0;
-    }
     return mide(d);
 }
 
