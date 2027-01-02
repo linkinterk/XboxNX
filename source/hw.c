@@ -1485,7 +1485,11 @@ static void pb_run_(Kernel *k)
  * lo mismo SONDEOS veces seguidas sin hacer nada más, es una espera como las
  * otras (kps_idle_skip): se espera al hilo de la GPU o se salta al vblank. */
 #define SONDEOS 64u
+#ifdef __SWITCH__
 #define SONDEO_NS 20000u /* más que eso entre una y otra: algo hizo */
+#else
+#define SONDEO_NS 1000000u /* en las pruebas con qemu, en un servidor ocupado, cada vuelta tarda mucho más */
+#endif
 static void sondeo(Kernel *k, uint32_t get)
 {
     static uint32_t visto;
