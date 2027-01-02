@@ -67,7 +67,7 @@ static unsigned char *read_file(const char *path, size_t *len)
 static Game g_game;
 
 #ifndef PREVIEW_VER
-#define PREVIEW_VER "0.20.68" /* la del Makefile: -DPREVIEW_VER */
+#define PREVIEW_VER "0.20.69" /* la del Makefile: -DPREVIEW_VER */
 #endif
 
 /* Una sección del menú: {nombre, valor, "" si se puede cambiar y "-" si no}; como menu_build de main.c */
@@ -269,7 +269,7 @@ int main(int argc, char **argv)
             static const char *const au[][3] = {{"Sonido", "encendido", ""}, {"Volumen", "con los botones de la Switch", "-"}, {"Si el juego va lento", "el sonido sigue normal", ""}};
             static const char *const re[][3] = {{"Red del Xbox", "Insignia y System Link", ""}, {"Estado", "arranca con el juego", "-"}, {"Xbox Live", "se mira al arrancar un juego", "-"},
                                                 {"Preparar Insignia, paso a paso", "pulsa A", "!"}};
-            static const char *const si[][3] = {{"Vértices en la gráfica", "sí", ""}, {"EEPROM", "se lee al arrancar un juego", "-"}, {"Gráficos", "Vulkan (vkr de h2nx)", "-"},
+            static const char *const si[][3] = {{"Vértices en la gráfica", "sí", ""}, {"Velocidad del procesador", "automática (ahora 1428 MHz)", ""}, {"EEPROM", "se lee al arrancar un juego", "-"}, {"Gráficos", "Vulkan (vkr de h2nx)", "-"},
                                                 {"Versión", PREVIEW_VER, "-"}, {"Enviar los registros a tu GitHub", "pulsa A", "!"}, {"Capturar un cuadro", "pulsa A", "-"}};
             seccion(&s, 1, 9, co, 11, "Cada control es el jugador que marca su luz. Para cambiar el orden: botón HOME, Controles.");
             save(argv[3], "2e_controles");
@@ -279,7 +279,7 @@ int main(int argc, char **argv)
             save(argv[3], "2g_audio");
             seccion(&s, 4, 0, re, 4, "Vale al volver a abrir el juego. Tus partidas son las mismas con Insignia o sin él.");
             save(argv[3], "2h_red");
-            seccion(&s, 5, 4, si, 6, "");
+            seccion(&s, 5, 5, si, 7, "");
             save(argv[3], "2i_sistema");
             s.menu_note[0] = 0, s.menu_tab = 0;
         }

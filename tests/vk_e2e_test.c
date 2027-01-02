@@ -851,6 +851,40 @@ static void profundidad_w(void)
     CHECK(!mal && cerca >= 3 * 70);
 }
 
+/* v0.20.69: la capa de video (PVIDEO) con la gráfica: la imagen de siempre y otra
+ * en el mismo lugar, estirada a toda la pantalla y en una parte */
+static void capa_video(void)
+{
+    const uint32_t vid = 0x00800000u;
+    uint32_t *pant = (uint32_t *)(void *)(ram + FA);
+    for (int vez = 0; vez < 4; vez++) {
+        for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x += 2) { /* cuatro colores, que cambian cada vez */
+            static const uint8_t c[4][3] = {{81, 90, 240}, {145, 54, 34}, {41, 240, 110}, {180, 128, 128}};
+            const uint8_t *k = c[((x >= 160) + 2 * (y >= 120) + vez) & 3];
+            uint8_t *q = ram + vid + y * 704 + 64 + x * 2;
+            q[0] = q[2] = k[0], q[1] = k[1], q[3] = k[2];
+        }
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
+        const bool parte = vez == 3;
+        SwVideo v = {.pa = vid + 64, .pitch = 704, .w = 320, .h = 240, .uw = 320, .vh = 240, .x = parte ? 100 : 0, .y = parte ? 60 : 0,
+                     .dw = parte ? 200 : W, .dh = parte ? 100 : H, .dst = FA, .dpitch = W * 4, .dbpp = 4, .scr_w = W, .scr_h = H};
+        CHECK(sw_video(&v));
+        gpu_flush_surface(FA), gpu_end_frame(), sw_frame_end();
+        static const uint32_t es[4] = {0xFF0000, 0x00FF01, 0x0000FF, 0xBFBFBF};
+        int mal = 0;
+        for (int q = 0; q < 4; q++) {
+            int x = v.x + v.dw * (1 + 2 * (q & 1)) / 4, y = v.y + v.dh * (1 + 2 * (q >> 1)) / 4;
+            uint32_t a = pant[y * W + x] & 0xFFFFFF, b = es[(q + vez) & 3];
+            for (int k = 0; k < 24; k += 8) mal += abs((int)(a >> k & 255) - (int)(b >> k & 255)) > 3;
+            if (mal) printf("  video vez %d, parte %d: %06X y no %06X\n", vez, q, a, b);
+        }
+        CHECK(!mal);
+        CHECK((pant[(v.y + v.dh - 1) * W + v.x + v.dw - 1] & 0xFFFFFF) != 0x203040);
+        if (parte) CHECK((pant[59 * W + 150] & 0xFFFFFF) == 0x203040 && (pant[160 * W + 150] & 0xFFFFFF) == 0x203040 && (pant[100 * W + 300] & 0xFFFFFF) == 0x203040);
+    }
+    printf("la capa de video con la gráfica: bien\n");
+}
+
 int main(int argc, char **argv)
 {
     static uint32_t a[W * H], b[W * H];
@@ -959,6 +993,7 @@ int main(int argc, char **argv)
         printf("dos pasadas con la misma profundidad: %d píxeles de %d\n", z_lit, z_ref);
         CHECK(z_ref > W * H / 2 && z_lit == z_ref);
     }
+    capa_video();
     pantalla16();
     suavizado();
     doble_ancho();

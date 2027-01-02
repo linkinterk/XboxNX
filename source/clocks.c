@@ -75,6 +75,35 @@ static void describe(const char *pre)
              (unsigned)(get_hz(k_mod[2]) / 1000000));
 }
 
+/* v0.20.69: el reloj automático (resauto.c): los de serie, de menor a mayor */
+static const unsigned k_cpu_mhz[] = {1224, 1428, 1581, 1785, 1963};
+static u32 g_cpu_want; /* 0: el máximo */
+static unsigned g_altos;
+static bool g_otro;
+int clocks_escalones(const unsigned **mhz)
+{
+    static int n;
+    if (!n) {
+        n = is_mariko() ? 5 : 4; /* la primera Switch llega a 1785 */
+    }
+    *mhz = k_cpu_mhz;
+    return n;
+}
+bool clocks_otro(void) { return g_otro; }
+void clocks_cpu(int escalon)
+{
+    const unsigned *m;
+    int n = clocks_escalones(&m);
+    u32 hz = escalon >= n - 1 || escalon < 0 || g_otro ? 0 : m[escalon] * 1000000u;
+    if (hz == g_cpu_want || !g_raised || R_FAILED(clkrstInitialize())) {
+        return;
+    }
+    g_cpu_want = hz;
+    g_altos = 0;
+    set_hz(k_mod[0], hz ? hz : is_mariko() ? CPU_MARIKO_HZ : CPU_HZ);
+    clkrstExit();
+}
+
 void clocks_raise(void)
 {
     if (g_raised || R_FAILED(clkrstInitialize())) {
@@ -122,10 +151,13 @@ void clocks_hold(void)
     }
     bool dock = appletGetOperationMode() == AppletOperationMode_Console;
     u32 gpu = mariko ? (dock ? GPU_MARIKO_DOCK_HZ : GPU_MARIKO_HAND_HZ) : (dock ? GPU_DOCK_HZ : GPU_HAND_HZ);
-    const u32 want[3] = {mariko ? CPU_MARIKO_HZ : CPU_HZ, MEM_HZ, gpu};
+    const u32 want[3] = {g_cpu_want ? g_cpu_want : mariko ? CPU_MARIKO_HZ : CPU_HZ, MEM_HZ, gpu};
     u32 hz[3];
     for (int i = 0; i < 3; i++) {
         hz[i] = get_hz(k_mod[i]);
+        if (!i && g_cpu_want && hz[i] > want[i] + 50000000u) { /* alguien lo sube: que mande él */
+            g_otro = g_otro || ++g_altos > 3;
+        }
         if (!hz[i] || hz[i] + 20000000u >= want[i]) { /* el sistema redondea un poco */
             lows[i] = 0;
             continue;
@@ -190,6 +222,14 @@ const char *clocks_short(void) { return g_short[0] ? g_short : g_info; }
 void clocks_raise(void) {}
 void clocks_restore(void) {}
 void clocks_hold(void) {}
+int clocks_escalones(const unsigned **mhz)
+{
+    static const unsigned m[] = {1224, 1428, 1581, 1785, 1963};
+    *mhz = m;
+    return 5;
+}
+void clocks_cpu(int escalon) { (void)escalon; }
+bool clocks_otro(void) { return false; }
 const char *clocks_info(void) { return "relojes: PC"; }
 const char *clocks_short(void) { return "relojes: PC"; }
 

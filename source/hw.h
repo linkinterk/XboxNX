@@ -57,6 +57,7 @@ typedef struct HwStats {
     unsigned patt; /* v0.18.82: NV044_SET_MONOCHROME_COLOR0 (PATT_COLOR0: el progreso de la GPU para D3D) */
     unsigned frames_skipped; /* v0.18.74: cuadros que no se dibujaron (saltar cuadros) */
     unsigned flip_other; /* v0.18.74: cuadros terminados con otro destino puesto (se mostró el último lineal) */
+    unsigned videos;        /* v0.20.69: imágenes puestas en la capa de video (PVIDEO) */
     unsigned frames;        /* cambios de PCRTC_START: cuadros mostrados */
     unsigned clears;        /* CLEAR_SURFACE hechos */
     unsigned reports, zpass_tests, reports_noinst;

@@ -80,3 +80,18 @@ typedef struct DetAuto {
 
 /* puede_bajar: la resolución todavía puede bajar sola (primero eso). */
 bool det_auto(DetAuto *a, uint64_t ahora_ms, uint64_t gpu_ns, uint32_t gpu_n, unsigned flips, bool puede_bajar);
+
+/* v0.20.69: el reloj del procesador, solo lo que hace falta. Lo que duerme el juego
+ * por ir adelantado dice cuánto le sobra: si con el escalón de abajo todavía le
+ * sobraría un 28 %, baja uno (de a poco: tres segundos seguidos); si deja de
+ * alcanzar, sube de una vez al más alto, y cada vez espera más para volver a bajar. */
+typedef struct RelojAuto {
+    bool listo;
+    int nivel;
+    uint64_t t, juego_ns, libre_ns, desde, espera;
+    unsigned mal, bien, cambios;
+} RelojAuto;
+
+/* Se llama seguido (cuenta sola cada cuarto de segundo). juego_ns y libre_ns, como
+ * en lim_auto. mhz: los escalones, de menor a mayor. Devuelve cuál (0 a n - 1). */
+int reloj_auto(RelojAuto *a, uint64_t ahora_ms, uint64_t juego_ns, uint64_t libre_ns, const unsigned *mhz, int n);

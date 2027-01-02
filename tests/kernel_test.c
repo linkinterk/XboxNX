@@ -3952,6 +3952,45 @@ static void hw_tests(void)
  * al volver a abrir, preguntar, borrar o cambiar el nombre enseguida. Con cierres de
  * 20 ms y las reglas de la SD de la Switch, contra lo que tendría que haber. */
 void kio_cierre_lento(unsigned us);
+static void capa_video_tests(void)
+{
+    { /* v0.20.69: la capa de video (como D3DDevice_UpdateOverlay): se ve sin que el juego termine ningún cuadro */
+        const uint32_t vid = 0x01800000u, pan = 0x01C00000u;
+        uint32_t v = 0;
+#define VW(o, val) (v = (val), hw_mmio(&k, 0xFD000000u + (o), 4, true, &v))
+        hw_set_display(&k, 0x12, 2560, pan);
+        memset(k.vm->ram + pan, 0x55, 2560 * 480);
+        for (uint32_t y = 0; y < 240; y++) {
+            for (uint32_t x = 0; x < 320; x += 2) { /* arriba gris claro, abajo rojo */
+                uint8_t *q = k.vm->ram + vid + y * 704 + 64 + x * 2;
+                q[0] = q[2] = y < 120 ? 180 : 81, q[1] = y < 120 ? 128 : 90, q[3] = y < 120 ? 128 : 240;
+            }
+        }
+        unsigned f0 = hw_stats()->flips;
+        struct timespec ts = {0, 150000000};
+        nanosleep(&ts, NULL); /* el juego no está terminando cuadros */
+        VW(0x8704, 0), VW(0x8B00, 0), VW(0x8900, 0);
+        VW(0x8920, vid + 64), VW(0x8930, 0), VW(0x8928, 240u << 16 | 320u);
+        VW(0x8938, 0x80000), VW(0x8940, 0x80000), VW(0x8948, 0), VW(0x8950, 480u << 16 | 640u);
+        VW(0x8958, 0x10000u | 704u), VW(0x8908, 0x07FFFFFFu), VW(0x8700, 1);
+        uint32_t ar, ab, es;
+        memcpy(&ar, k.vm->ram + pan + 100 * 2560 + 300 * 4, 4), memcpy(&ab, k.vm->ram + pan + 400 * 2560 + 639 * 4, 4);
+        memcpy(&es, k.vm->ram + pan, 4);
+        CHECK(hw_stats()->flips == f0 + 1 && hw_stats()->videos >= 1);
+        CHECK((ar & 0xFFFFFF) == 0xBFBFBF && ((ab >> 16) & 0xFF) > 250 && (ab & 0xFFFF) < 0x0202 && es == ar);
+        VW(0x8704, 1); /* EnableOverlay(FALSE) */
+        hw_mmio(&k, 0xFD008700u, 4, false, &v);
+        CHECK(v == 0);
+        /* fuera de la RAM, o sin tamaño: nada */
+        VW(0x8920, 0x03FFF000u), VW(0x8700, 1);
+        VW(0x8928, 0), VW(0x8700, 1);
+        CHECK(hw_stats()->flips == f0 + 1);
+        VW(0x8704, 1);
+        printf("3p la capa de video: se ve sin terminar un cuadro (%06X arriba, %06X abajo)\n", ar & 0xFFFFFF, ab & 0xFFFFFF);
+#undef VW
+    }
+}
+
 static double ahora_ms(void)
 {
     struct timespec t;
@@ -4343,6 +4382,7 @@ int main(int argc, char **argv)
     excepciones_tests();
     sombras_tests();
     hw_tests();
+    capa_video_tests();
     if (argc > 1) {
         io_tests(argv[1]);
     }

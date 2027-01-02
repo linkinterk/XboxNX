@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.69
+
+- **Los videos que se oían con la pantalla en negro.** El Xbox puede poner un video encima de la pantalla sin dibujarlo, en una capa aparte de la gráfica, y XboxNX no la tenía. Así pone sus videos el reproductor que Microsoft daba a los juegos: la intro de GTA San Andreas, por ejemplo. Ahora se ven. **Vale para todos los juegos que lo usan.**
+- **La intro ya no se detiene a la mitad.** Como durante esos videos no salía ninguna imagen, XboxNX creía que el juego se había trabado y se paraba unos 15 segundos a escribir el informe.
+- **Velocidad del procesador automática.** XboxNX ponía el procesador al máximo todo el tiempo. Ahora, si al juego le sobra, la baja de a poco (menos calor y más batería), y en cuanto no alcanza la sube al máximo de una vez. Se elige en Menú → Sistema. Si usas sys-clk u otro programa que la pone más alta, manda él.
+
 ## 0.20.68
 
 - **Sin chasquidos.** Cada vez que el juego le cambiaba el volumen a un sonido, si el chip pasaba justo en ese momento se lo saltaba: un huequito de 0,7 ms. GTA San Andreas lo hace miles de veces por segundo, y se oía como un parlante gargajoso. Ahora el chip espera esos microsegundos. En la prueba, el ruido de más bajó de -17 dB a -81 dB.

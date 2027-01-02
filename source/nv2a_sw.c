@@ -3036,6 +3036,99 @@ static bool gpu_try(const Target *t, const OutVert *ov)
     return ok;
 }
 
+/* ---- v0.20.69: la capa de video ---- */
+typedef struct VideoCtx { const uint8_t *q; uint32_t pitch, w, h; bool uyvy; } VideoCtx;
+static inline uint32_t yuv_px(int y, int u, int v)
+{
+    const int c = 298 * (y - 16) + 128;
+    int r = (c + 409 * v) >> 8, g = (c - 100 * u - 208 * v) >> 8, b = (c + 516 * u) >> 8;
+    r = r < 0 ? 0 : r > 255 ? 255 : r, g = g < 0 ? 0 : g > 255 ? 255 : g, b = b < 0 ? 0 : b > 255 ? 255 : b;
+    return 0xFF000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+}
+static void video_decode(const void *ctx, int face, uint32_t *out)
+{
+    VideoCtx c;
+    (void)face;
+    memcpy(&c, ctx, sizeof(c));
+    const int iy = c.uyvy, iu = !c.uyvy;
+    for (uint32_t y = 0; y < c.h; y++, out += c.w) {
+        const uint8_t *q = c.q + (size_t)y * c.pitch;
+        for (uint32_t x = 0; x < c.w; x++) {
+            const uint8_t *p = q + (x >> 1) * 4;
+            out[x] = yuv_px(p[iy + (x & 1) * 2], p[iu] - 128, p[iu + 2] - 128);
+        }
+    }
+}
+
+/* Sin la gráfica: directo a la pantalla, en la RAM. */
+static void video_cpu(const SwVideo *v, const VideoCtx *c)
+{
+    for (int y = v->y < 0 ? -v->y : 0; y < v->dh && v->y + y < v->scr_h; y++) {
+        int sy = (int)(v->v + ((float)y + 0.5f) * v->vh / (float)v->dh);
+        sy = sy < 0 ? 0 : sy >= v->h ? v->h - 1 : sy;
+        const uint8_t *q = c->q + (size_t)sy * c->pitch;
+        uint8_t *o = S.ram + v->dst + (size_t)(v->y + y) * v->dpitch;
+        for (int x = v->x < 0 ? -v->x : 0; x < v->dw && v->x + x < v->scr_w; x++) {
+            int sx = (int)(v->u + ((float)x + 0.5f) * v->uw / (float)v->dw);
+            sx = sx < 0 ? 0 : sx >= v->w ? v->w - 1 : sx;
+            const uint8_t *p = q + (sx >> 1) * 4;
+            uint32_t a = yuv_px(p[c->uyvy + (sx & 1) * 2], p[!c->uyvy] - 128, p[!c->uyvy + 2] - 128);
+            if (v->dbpp == 4) {
+                memcpy(o + (v->x + x) * 4, &a, 4);
+            } else {
+                uint16_t t = v->r565 ? (uint16_t)((a >> 8 & 0xF800) | (a >> 5 & 0x07E0) | (a >> 3 & 0x1F))
+                                     : (uint16_t)((a >> 9 & 0x7C00) | (a >> 6 & 0x03E0) | (a >> 3 & 0x1F));
+                memcpy(o + (v->x + x) * 2, &t, 2);
+            }
+        }
+    }
+}
+
+bool sw_video(const SwVideo *v)
+{
+    const uint64_t fin = (uint64_t)v->pa + (uint64_t)v->pitch * (uint64_t)(v->h > 0 ? v->h : 0);
+    const uint64_t dfin = (uint64_t)v->dst + (uint64_t)v->dpitch * (uint64_t)(v->scr_h > 0 ? v->scr_h : 0);
+    if (!S.ram || v->w < 2 || v->h < 1 || v->w > 2048 || v->h > 2048 || v->dw < 1 || v->dh < 1 || v->pitch < (uint32_t)v->w * 2 ||
+        fin > S.ram_size || dfin > S.ram_size || v->dpitch < (uint32_t)(v->scr_w * v->dbpp)) {
+        return false;
+    }
+    const VideoCtx c = {S.ram + v->pa, v->pitch, (uint32_t)v->w & ~1u, (uint32_t)v->h, v->uyvy};
+    if (!gpu_enabled() || (v->dbpp == 2 && !gpu_vulkan())) {
+        video_cpu(v, &c);
+        return true;
+    }
+    static GpuDraw d;
+    static OutVert q[4];
+    memset(&d, 0, sizeof(d));
+    memset(q, 0, sizeof(q));
+    for (int i = 0; i < 4; i++) {
+        const int der = i == 1 || i == 2, aba = i >= 2;
+        float *f = (float *)&q[i]; /* pos, col0, col1, tex[0]: como los de un dibujo */
+        f[0] = (float)(v->x + (der ? v->dw : 0)), f[1] = (float)(v->y + (aba ? v->dh : 0)), f[3] = 1;
+        f[4] = f[5] = f[6] = f[7] = 1;
+        f[12] = v->u + (der ? v->uw : 0), f[13] = v->v + (aba ? v->vh : 0), f[15] = 1;
+    }
+    d.prim = 8, d.nverts = 4, d.verts = (const float *)q;
+    d.color_pa = v->dst, d.fmt = 5, d.pitch = v->dpitch / (uint32_t)v->dbpp * 4;
+    d.b8 = v->dbpp == 4 ? 0 : v->r565 ? 3 : 4;
+    d.w = v->scr_w, d.h = v->scr_h, d.x1 = v->scr_w, d.y1 = v->scr_h;
+    d.zmax = 16777215.0f;
+    d.cmask = 0x00010101u;
+    d.epoch = ++g_gpu_epoch; /* la imagen es otra, aunque esté en el mismo lugar */
+    /* un combinador: la textura tal cual */
+    d.cctl = 1, d.c_icw[0] = 0x08200000u, d.a_icw[0] = 0x18200000u, d.c_ocw[0] = d.a_ocw[0] = 0xC00u;
+    d.fcw0 = 0x0000000Cu, d.fcw1 = 0x00001C80u;
+    d.psize = 1;
+    GpuTex *g = &d.tex[0];
+    g->on = true, g->mode = 1, g->addr = v->pa, g->fmt = v->uyvy ? 0x25 : 0x24;
+    g->w = c.w, g->h = c.h, g->linear = true, g->bilinear = true, g->au = g->av = 3, g->aw = 3, g->aniso = 1;
+    g->data = c.q, g->bytes = v->pitch * (uint32_t)v->h;
+    g->decode = video_decode;
+    _Static_assert(sizeof(VideoCtx) <= sizeof(g->ctx), "VideoCtx en GpuTex.ctx");
+    memcpy(g->ctx, &c, sizeof(c));
+    return gpu_draw(&d);
+}
+
 static OutVert *g_xf_out;
 
 /* Los vértices i con i % n == part (cada hilo los suyos). */

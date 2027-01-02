@@ -46,7 +46,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.68"
+#define APP_VER   "0.20.69"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -209,6 +209,8 @@ static void limite_poner(unsigned titulo, unsigned v)
 
 static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
+static bool g_reloj_auto = true; /* v0.20.69: el procesador, solo lo que haga falta */
+static RelojAuto g_relojauto;
 static bool g_cafe_visto;    /* v0.20.63: el aviso del cafecito ya salió (sale una sola vez) */
 static bool g_l3r3;          /* v0.20.62: y L3 + R3 también (y − y L3 captura): si no, son del juego */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
@@ -239,6 +241,7 @@ static void ajustes_guardar(void)
         fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
         fprintf(f, "l3r3_datos=%d\n", g_l3r3 ? 1 : 0); /* v0.20.62 */
         fprintf(f, "cafe_visto=%d\n", g_cafe_visto ? 1 : 0); /* v0.20.63 */
+        fprintf(f, "reloj_auto=%d\n", g_reloj_auto ? 1 : 0); /* v0.20.69 */
         fprintf(f, "sonido_propio=%d\n", sound_propio() ? 1 : 0); /* v0.20.67 */
         for (unsigned i = 0; i < g_nlimites; i++) { /* v0.20.43 */
             if (g_limites[i].v) {
@@ -322,6 +325,8 @@ static void ajustes_leer(void)
             g_ui.touch = g_toque = v != 0;
         } else if (sscanf(line, "l3r3_datos=%u", &v) == 1) {
             g_l3r3 = v != 0;
+        } else if (sscanf(line, "reloj_auto=%u", &v) == 1) {
+            g_reloj_auto = v != 0;
         } else if (sscanf(line, "sonido_propio=%u", &v) == 1) {
             sound_set_propio(v != 0);
         } else if (sscanf(line, "cafe_visto=%u", &v) == 1) {
@@ -915,6 +920,21 @@ static void medida_tick(bool base)
         return;
     }
     g_ui.res_paso = (unsigned)res_auto(&g_resauto, prof_now_ns() / 1000000u, ns, n, hw_stats()->flips, g_ui.wide, base ? RES_BASE : RES_MANO);
+}
+
+/* v0.20.69: con el juego a 30 porque a 60 no llega (lim_auto), al máximo: lo que le
+ * sobre dice cuándo puede volver a 60. */
+static void reloj_tick(void)
+{
+    const unsigned *mhz;
+    const int n = clocks_escalones(&mhz);
+    const bool jugando = g_ui.screen == UI_RUN && g_run.state == RUN_ACTIVE;
+    if (!g_reloj_auto || clocks_otro() || g_limauto.en30 || !jugando) {
+        g_relojauto.listo = false;
+        clocks_cpu(n - 1);
+        return;
+    }
+    clocks_cpu(reloj_auto(&g_relojauto, prof_now_ns() / 1000000u, g_kernel.now_ns, hw_paced_ns(), mhz, n));
 }
 
 static void direct_display(void)
@@ -1877,6 +1897,13 @@ static void menu_build(int act)
             MENU_VAL(r, "%s%s", sv ? "no" : "sí", (int)sv != sv0 && fv ? " (al reabrir XboxNX)" : "");
         }
 #endif
+        r = menu_add("Velocidad del procesador", true, false); /* v0.20.69 */
+        if (HIT) g_reloj_auto = !g_reloj_auto, save = true;
+        {
+            const unsigned *mhz;
+            const int n = clocks_escalones(&mhz);
+            MENU_VAL(r, !g_reloj_auto ? "siempre al máximo (%u MHz)" : clocks_otro() ? "la pone sys-clk u otro" : "automática (ahora %u MHz)", mhz[g_relojauto.listo ? g_relojauto.nivel : n - 1]);
+        }
         MENU_VAL(menu_add("EEPROM", false, false), "%s", kernel_eeprom_info());
         MENU_VAL(menu_add("Gráficos", false, false), "%s", gpu_info());
         MENU_VAL(menu_add("Versión", false, false), act_nueva() ? "%s (hay %s: − en la biblioteca)" : "%s", APP_VER, act_nueva());
@@ -2202,6 +2229,7 @@ int main(int argc, char **argv)
 
     while (appletMainLoop()) {
         clocks_hold(); /* v0.22.9 */
+        reloj_tick();
         padUpdate(&pad);
         u64 k = padGetButtonsDown(&pad);
         bool playing = g_ui.screen == UI_RUN && g_ui.run_screen;

@@ -12,6 +12,12 @@ void clocks_raise(void);
 /* v0.22.9: mirarlos y volverlos a subir si el sistema los bajó (a lo sumo una vez por segundo). */
 void clocks_hold(void);
 void clocks_restore(void);
+/* v0.20.69: los escalones del procesador que usa el reloj automático (de menor a
+ * mayor, en MHz) y cuál poner. clocks_otro: otra cosa (sys-clk, Horizon OC) lo pone
+ * más alto que lo pedido: se le deja. */
+int clocks_escalones(const unsigned **mhz);
+void clocks_cpu(int escalon);
+bool clocks_otro(void);
 /* "CPU 1785 MHz · memoria 1600 MHz · GPU 460 MHz" (para la pantalla) */
 const char *clocks_info(void);
 const char *clocks_short(void); /* v0.22.10: para la pantalla */

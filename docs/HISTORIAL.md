@@ -278,3 +278,12 @@ la suma de las voces pasaba por un recorte a ±1; ahora un limitador que ve 2,7 
 adelante. 3) El volumen se acerca al nuevo (`VOL_PASO`) y cambia muestra por muestra. 4)
 Una voz que se acaba a medio cuadro mezcla lo que alcanzó a sonar.
 `tests/chasquidos_test.c` mide lo que no son los tonos que se tocan.
+
+v0.20.69: la capa de video del NV2A (PVIDEO 8700-8958; `source/hw.c`, `ovl_imagen`;
+`source/nv2a_sw.c`, `sw_video`). XMVDecoder_Play (XDK) decodifica en dos superficies
+YUY2 y las muestra con D3DDevice_UpdateOverlay, sin un solo Present. Cada escritura de
+NV_PVIDEO_BUFFER toma la dirección, el tamaño y el lugar de los registros; si el juego
+no terminó un cuadro en los últimos 100 ms, la imagen se dibuja en la pantalla que
+muestra PCRTC y sale como un cuadro; si los está terminando, va encima de cada uno. Una
+imagen que no cambia en 1 s ya no se pone. Falta la clave de color (FORMAT bit 20): se
+pone encima siempre. El reloj automático: `reloj_auto` (`source/resauto.c`).

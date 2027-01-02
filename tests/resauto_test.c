@@ -158,6 +158,29 @@ int main(void)
         }
         CHECK(l.cambios < 12);
     }
+    { /* v0.20.69: el reloj del procesador: bajo si le sobra, y al máximo cuando hace falta */
+        static const unsigned mhz[] = {1224, 1428, 1581, 1785, 1963};
+        static const struct { double c; int s, quiere; } esc[] = {{8, 60, 0}, {28, 60, 4}, {17, 120, -1}, {45, 30, 4}, {8, 300, 0}, {24, 60, 4}, {31, 60, 4}};
+        RelojAuto r = {0};
+        double t = 1000, juego = 0, libre = 0;
+        for (unsigned e = 0; e < sizeof(esc) / sizeof(esc[0]); e++) { /* c: los ms que tarda un cuadro a 1963 (de 33.4) */
+            double t1 = t + esc[e].s * 1000.0, lento = 0, suma = 0, nn = 0;
+            while (t < t1) {
+                int n = reloj_auto(&r, (uint64_t)t, (uint64_t)(juego * 1e6), (uint64_t)(libre * 1e6), mhz, 5);
+                double c = esc[e].c * 1963 / mhz[n], dura = c > 33.37 ? c : 33.37;
+                t += dura, juego += 33.37, libre += dura - c;
+                lento += dura > 34 && esc[e].c < 33 ? dura : 0;
+                suma += mhz[n], nn++;
+            }
+            printf("  un cuadro en %.0f ms a 1963 MHz: termina a %u, %.0f de media, %.1f s lentos\n", esc[e].c, mhz[r.nivel], suma / nn, lento / 1000);
+            CHECK(lento < 1000);
+            CHECK(esc[e].quiere < 0 || r.nivel == esc[e].quiere);
+        }
+        CHECK(r.cambios < 30);
+        int antes = r.nivel; /* en pausa: se queda */
+        for (int i = 0; i < 100; i++) t += 100, reloj_auto(&r, (uint64_t)t, (uint64_t)(juego * 1e6), (uint64_t)(libre * 1e6), mhz, 5);
+        CHECK(r.nivel == antes);
+    }
     printf(g_mal ? "%d fallas\n" : "todo bien\n", g_mal);
     return g_mal != 0;
 }

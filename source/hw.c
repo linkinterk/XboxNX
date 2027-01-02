@@ -46,6 +46,15 @@
 #define NV_PFIFO_CACHE1_DMA_SUBROUTINE 0x00324Cu
 #define NV_PVIDEO_BUFFER       0x008700u
 #define NV_PVIDEO_STOP         0x008704u
+#define NV_PVIDEO_BASE         0x008900u
+#define NV_PVIDEO_OFFSET       0x008920u
+#define NV_PVIDEO_SIZE_IN      0x008928u
+#define NV_PVIDEO_POINT_IN     0x008930u
+#define NV_PVIDEO_DS_DX        0x008938u
+#define NV_PVIDEO_DT_DY        0x008940u
+#define NV_PVIDEO_POINT_OUT    0x008948u
+#define NV_PVIDEO_SIZE_OUT     0x008950u
+#define NV_PVIDEO_FORMAT       0x008958u
 #define NV_PTIMER_INTR_0       0x009100u
 #define NV_PTIMER_INTR_EN_0    0x009140u
 #define NV_PTIMER_TIME_0       0x009400u
@@ -795,6 +804,36 @@ static void note_screen(void)
     }
 }
 
+/* ---- v0.20.69: la capa de video (PVIDEO) ----
+ * El NV2A puede poner una imagen de video encima de la pantalla sin dibujarla: la
+ * saca directo de la RAM al mostrar. Así pone sus videos el reproductor de la XDK
+ * (XMVDecoder_Play: la intro de GTA San Andreas), sin terminar ni un cuadro
+ * mientras tanto: se oían y la pantalla quedaba negra. Aquí cada imagen se dibuja
+ * encima de la pantalla y se muestra como un cuadro más. Si el juego también está
+ * terminando cuadros, va encima de cada uno. */
+#define OVL_VIVA_NS 1000000000ull   /* una imagen que no cambia en este rato ya no se pone */
+#define OVL_CUADROS_NS 100000000ull /* si terminó un cuadro hace menos que esto, sale con los suyos */
+static struct { pthread_mutex_t m; bool on; SwVideo v; uint64_t t; } g_ovl = {.m = PTHREAD_MUTEX_INITIALIZER};
+static uint64_t g_flip_ns; /* cuándo terminó el juego su último cuadro; con __atomic */
+
+static bool ovl_dibuja(uint32_t pantalla)
+{
+    pthread_mutex_lock(&g_ovl.m);
+    SwVideo v = g_ovl.v;
+    const bool hay = g_ovl.on && prof_now_ns() - g_ovl.t < OVL_VIVA_NS;
+    pthread_mutex_unlock(&g_ovl.m);
+    if (!hay || !g_hw.av_pitch || !pantalla) {
+        return false;
+    }
+    v.dst = pantalla & (VM_RAM_SIZE - 1);
+    v.dpitch = g_hw.av_pitch;
+    v.dbpp = g_hw.av_format == 0x10 || g_hw.av_format == 0x11 || g_hw.av_format == 0x1C ? 2 : 4;
+    v.r565 = g_hw.av_format == 0x11;
+    v.scr_w = (int)(v.dpitch / (uint32_t)v.dbpp);
+    v.scr_h = v.scr_w >= 1920 ? 1080 : v.scr_w >= 1280 ? 720 : 480;
+    return sw_video(&v);
+}
+
 static void draw_method(uint32_t m, uint32_t v)
 {
     HwDraws *d = &g_hw.cur;
@@ -1127,6 +1166,7 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
     case NV097_FLIP_INCREMENT_WRITE: {
         surf_inc(SURF_WRITE, SURF_MODULO);
         g_hw.st.flips++;
+        __atomic_store_n(&g_flip_ns, prof_now_ns(), __ATOMIC_RELAXED);
         if (hw_flip_hook) {
             hw_flip_hook();
         }
@@ -1148,6 +1188,7 @@ static int pb_method(Kernel *k, unsigned subch, uint32_t m, uint32_t v)
             {
                 int zf = g_zone;
                 g_zone = Z_FLIP;
+                ovl_dibuja(g_last_drawn);
                 gpu_flush_surface_async(g_last_drawn); /* 4c: el cuadro terminado, a la RAM (para la pantalla; sin esperar a la GPU) */
                 g_zone = zf;
             }
@@ -1556,6 +1597,50 @@ static uint32_t nv_read(Kernel *k, uint32_t off, int size)
     return size == 4 ? v : (v >> shift) & (size == 1 ? 0xFFu : 0xFFFFu);
 }
 
+/* v0.20.69: el juego puso otra imagen en la capa de video (en su hilo) */
+static void ovl_imagen(Kernel *k)
+{
+    const uint32_t f = nv_ld(NV_PVIDEO_FORMAT), in = nv_ld(NV_PVIDEO_SIZE_IN), out = nv_ld(NV_PVIDEO_SIZE_OUT);
+    const uint32_t pi = nv_ld(NV_PVIDEO_POINT_IN), po = nv_ld(NV_PVIDEO_POINT_OUT);
+    SwVideo v = {0};
+    v.pa = (nv_ld(NV_PVIDEO_BASE) + nv_ld(NV_PVIDEO_OFFSET)) & (VM_RAM_SIZE - 1);
+    v.pitch = f & 0x1FFF;
+    v.uyvy = (f >> 16 & 3) != 1;
+    v.w = (int)(in & 0x7FF), v.h = (int)(in >> 16 & 0x7FF);
+    v.u = (float)(pi & 0x7FFF) / 16.0f, v.v = (float)(pi >> 16 & 0xFFFE) / 16.0f;
+    v.x = (int)(po & 0xFFF), v.y = (int)(po >> 16 & 0xFFF);
+    v.dw = (int)(out & 0xFFF), v.dh = (int)(out >> 16 & 0xFFF);
+    v.uw = (float)v.w - v.u, v.vh = (float)v.h - v.v; /* SIZE_IN cuenta desde la dirección alineada */
+    pthread_mutex_lock(&g_ovl.m);
+    g_ovl.v = v, g_ovl.on = true, g_ovl.t = prof_now_ns();
+    pthread_mutex_unlock(&g_ovl.m);
+    g_hw.st.videos++;
+    if (prof_now_ns() - __atomic_load_n(&g_flip_ns, __ATOMIC_RELAXED) < OVL_CUADROS_NS) {
+        return; /* sale con el cuadro que sigue */
+    }
+    hw_pfifo_hold(true);
+    uint32_t pantalla = nv_ld(NV_PCRTC_START) & (VM_RAM_SIZE - 1);
+    if (!pantalla) {
+        pantalla = g_hw.last_target;
+    }
+    if (ovl_dibuja(pantalla)) { /* un cuadro entero, como en FLIP_INCREMENT_WRITE */
+        g_hw.cur.draws++;
+        g_hw.st.flips++;
+        if (hw_flip_hook) {
+            hw_flip_hook();
+        }
+        cap_flip(k);
+        g_last_drawn = g_hw.last_target = pantalla;
+        gpu_flush_surface_async(pantalla);
+        gpu_end_frame();
+        sw_frame_end();
+        g_hw.st.last = g_hw.cur;
+        g_hw.st.total_draws += g_hw.cur.draws;
+        memset(&g_hw.cur, 0, sizeof(g_hw.cur));
+    }
+    hw_pfifo_hold(false);
+}
+
 static void nv_write(Kernel *k, uint32_t off, int size, uint32_t value)
 {
     if (size == 1 && off >= NV_USER_DAC_READ_INDEX && off <= NV_USER_DAC_DATA) {
@@ -1633,6 +1718,15 @@ static void nv_write(Kernel *k, uint32_t off, int size, uint32_t value)
         nv_st(off, value);
         if (value & 1) {
             nv_st(NV_PVIDEO_BUFFER, 0);
+            pthread_mutex_lock(&g_ovl.m);
+            g_ovl.on = false;
+            pthread_mutex_unlock(&g_ovl.m);
+        }
+        return;
+    case NV_PVIDEO_BUFFER:
+        nv_st(off, value);
+        if (value & 0x11) {
+            ovl_imagen(k);
         }
         return;
     default:

@@ -1335,6 +1335,11 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 apu_picos(&pk);
                 fprintf(f, "Sonido, los picos: %.1f s con el volumen bajado para que quepa (el más alto, %.2f veces el máximo) · huecos en una voz: %u · veces que se esperó a que el juego la soltara: %u\n",
                         pk.bajados / 1500.0, pk.pico / 100.0, pk.huecos, pk.esperas);
+                static unsigned p_vid; /* v0.20.69 */
+                if (hw_stats()->videos != p_vid) {
+                    fprintf(f, "Capa de video: %u imágenes\n", RDELTA(hw_stats()->videos, p_vid));
+                    p_vid = hw_stats()->videos;
+                }
                 p_dm = apu_stats()->de_mas, p_yh = apu_stats()->ya_hechos;
                 p = q;
             }

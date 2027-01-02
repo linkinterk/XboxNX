@@ -154,3 +154,46 @@ bool det_auto(DetAuto *a, uint64_t ahora, uint64_t gpu_ns, uint32_t gpu_n, unsig
     }
     return !a->apagado;
 }
+
+int reloj_auto(RelojAuto *a, uint64_t ahora, uint64_t juego, uint64_t libre, const unsigned *mhz, int n)
+{
+    if (!a->listo) {
+        a->listo = true;
+        a->nivel = n - 1;
+        a->espera = 10000;
+        a->desde = ahora;
+        a->t = 0;
+    }
+    const uint64_t dt = ahora - a->t;
+    if (a->t && dt < 250) {
+        return a->nivel;
+    }
+    const bool vale = a->t && dt < 2000 && juego > a->juego_ns && libre >= a->libre_ns;
+    const double vel = vale ? (double)(juego - a->juego_ns) / 1e6 / (double)dt : 0;
+    const double uso = vale ? 1 - (double)(libre - a->libre_ns) / 1e6 / (double)dt : 0;
+    a->t = ahora, a->juego_ns = juego, a->libre_ns = libre;
+    if (!vale) { /* en pausa, o recién empieza */
+        a->mal = a->bien = 0;
+        return a->nivel;
+    }
+    a->mal = uso > 0.88 || vel < 0.97 ? a->mal + 1 : 0;
+    if (a->nivel < n - 1 && (a->mal >= 2 || uso > 0.97 || vel < 0.9)) {
+        a->nivel = n - 1;
+        a->cambios++;
+        a->espera = a->espera < 120000 ? a->espera * 2 : 240000;
+        a->desde = ahora, a->mal = a->bien = 0;
+        return a->nivel;
+    }
+    if (ahora - a->desde > 180000 && a->espera > 10000) {
+        a->espera = 10000;
+    }
+    const bool cabe = a->nivel > 0 && !a->mal && uso * mhz[a->nivel] / mhz[a->nivel - 1] < 0.72;
+    /* para el primero, lo que toca esperar; los que siguen, solo los 3 segundos */
+    a->bien = cabe && (a->nivel < n - 1 || ahora - a->desde > a->espera) ? a->bien + 1 : 0;
+    if (a->bien >= 12) {
+        a->nivel--;
+        a->bien = 0;
+        a->cambios++;
+    }
+    return a->nivel;
+}

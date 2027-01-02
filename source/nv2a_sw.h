@@ -73,6 +73,20 @@ uint32_t sw_zpass_result(void);
 /* v0.22.0: el cuadro terminó (después de gpu_end_frame); y cuántos dibujos
  * usaron vértices ya armados en su cuadro */
 void sw_frame_end(void);
+
+/* v0.20.69: la capa de video del NV2A (PVIDEO): una imagen YUY2 o UYVY de la RAM,
+ * estirada, encima de la pantalla. false: no se pudo. */
+typedef struct SwVideo {
+    uint32_t pa, pitch;        /* la imagen del video */
+    int w, h;
+    bool uyvy;
+    float u, v, uw, vh;        /* qué parte se ve (en puntos de la imagen) */
+    int x, y, dw, dh;          /* y dónde, en la pantalla */
+    uint32_t dst, dpitch;      /* la pantalla, en la RAM del Xbox */
+    int dbpp, scr_w, scr_h;    /* 4, o 2 (r565: 565; si no, 555) */
+    bool r565;
+} SwVideo;
+bool sw_video(const SwVideo *v);
 unsigned sw_pk_reused(void);
 /* v0.20.26: modelos que se dibujaron como en el cuadro anterior, sin convertirlos; los que se guardaron y los que cambiaron */
 unsigned sw_fijos(unsigned *puestos, unsigned *cambiados);
