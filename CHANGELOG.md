@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.71
+
+- **GTA San Andreas, los triángulos claros y oscuros del suelo.** La sombra del jugador se dibuja primero en una textura chica, con un marco negro alrededor, y después se pega sobre los triángulos del suelo. El marco quedaba abierto en una esquina, y el color de ese único punto se estiraba por un pedazo entero del suelo. Ahora cierra.
+- **La sombra del jugador salía hueca:** solo el contorno. XboxNX leía una transparencia que ese formato de textura no tiene. Arreglado para todo lo que un juego dibuja y después usa como textura.
+- **La primera fila y la primera columna de la imagen** se quedaban sin pintar en los efectos de pantalla completa: una línea oscura o con basura arriba y a la izquierda. Ya no. Vale para todos los juegos.
+- **Las sombras de los objetos** (postes, palmeras) se dibujan en dos pasadas que tienen que coincidir. Ahora las dos usan siempre los puntos del mismo cuadro.
+
 ## 0.20.70
 
 - **GTA San Andreas, las partes cargadas.** El registro mostró que bajaba a 20–25 FPS por el procesador, y que una cuarta parte se iba en un solo bucle: el que copia los puntos de las sombras. Los copia con una instrucción del Xbox (`movsd`) que XboxNX no traducía: cada una salía del código rápido y volvía. Ahora es código directo: ese bucle, en la prueba, va unas 40 veces más rápido.

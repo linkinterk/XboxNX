@@ -2538,6 +2538,12 @@ void sw_frame_end(void)
     }
 }
 
+/* las operaciones del esténcil que cuentan (sumar y restar, con tope o dando la vuelta) */
+static bool cuenta_st(uint32_t op)
+{
+    return op == 0x1E02 || op == 0x1E03 || op == 0x8507 || op == 0x8508;
+}
+
 static bool pk_build(GpuDraw *d)
 {
     unsigned prim = S.prim, n = g_nidx;
@@ -2566,8 +2572,12 @@ static bool pk_build(GpuDraw *d)
     d->vs_fijo = false;
     float *out = NULL;
     if (g_pka.on && indexed) {
+        /* v0.20.71: los volúmenes de sombra (GTA: San Andreas) se dibujan dos veces, una
+         * suma y la otra resta, cada una de su copia: si una va con los vértices de hace un
+         * cuadro, la cuenta no da y queda un triángulo oscuro. Estos se miran enteros. */
+        bool cuenta = S.st_en && !S.dmask && (cuenta_st(S.st_zfail) || cuenta_st(S.st_zpass));
         key[0] = pk_mix((uint64_t)g_vs_mask << 32 | nv, mn);
-        key[1] = pk_mix(0x243F6A8885A308D3ull ^ nv, (uint64_t)mn << 16 | g_vs_mask);
+        key[1] = pk_mix(0x243F6A8885A308D3ull ^ nv, (uint64_t)mn << 16 | g_vs_mask) ^ cuenta;
         for (unsigned a = 0; a < 16; a++) {
             if (!(g_vs_mask & (1u << a))) {
                 continue;
@@ -2582,7 +2592,9 @@ static bool pk_build(GpuDraw *d)
                 if (!p0) {
                     return false;
                 }
-                sample = pk_sample(sample, p0, (size_t)(range - 1) * (fmt >> 8) + nb);
+                if (!cuenta) {
+                    sample = pk_sample(sample, p0, (size_t)(range - 1) * (fmt >> 8) + nb);
+                }
                 tramo[nt][0] = (uint32_t)w[0] + mn * (fmt >> 8);
                 tramo[nt][1] = tramo[nt][0] + (range - 1) * (fmt >> 8) + nb;
                 nt++;
@@ -2593,6 +2605,9 @@ static bool pk_build(GpuDraw *d)
             for (int q = 0; q < 2; q++) {
                 key[q] = pk_mix(pk_mix(key[q], w[0]), w[1]);
             }
+        }
+        if (cuenta) {
+            sample = fijo_hash(tramo, nt);
         }
         PkEnt *e = &g_pka.ent[key[0] % PKC_N];
         size_t bytes = (size_t)nv * k * 16;

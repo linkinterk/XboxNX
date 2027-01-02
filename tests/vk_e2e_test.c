@@ -885,6 +885,66 @@ static void capa_video(void)
     printf("la capa de video con la gráfica: bien\n");
 }
 
+/* v0.20.71: la sombra de GTA: San Andreas. D3D suma 0.53125 a cada punto y el NV2A,
+ * con 4 bits de fracción, lo toma como 0.5: un rectángulo desde 0 tapa la primera fila
+ * y la primera columna; un marco de líneas cierra en las cuatro esquinas; y lo dibujado
+ * con alfa 0 vale 1 si el juego lo lee como X8R8G8B8. */
+static void bordes(bool en_gpu)
+{
+    enum { VP = 0x00900000 };
+    sw_set_vs_gpu(en_gpu);
+    static uint32_t b[W * H];
+    const float m = 0.53125f;
+    static const float c[4][4] = {{1, 1, 1, 1}, {0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}};
+    for (int caso = 0; caso < 2; caso++) {
+        const float x1 = caso ? 31 : W, y1 = caso ? 31 : H;
+        const float P[5][2] = {{0, 0}, {x1, 0}, {x1, y1}, {0, y1}, {0, 0}};
+        float *v = (float *)(void *)(ram + VP);
+        for (int i = 0; i < 5; i++, v += 8) {
+            v[0] = P[i][0] + m, v[1] = P[i][1] + m, v[2] = 1000, v[3] = 1, v[4] = v[5] = v[6] = v[7] = 1;
+        }
+        for (int f = 0; f < 4; f++) { /* su pipeline puede estar en camino */
+            gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0xFF203040u, 0xF);
+            for (int i = 0; i < 4; i++) {
+                sw_method(0x1EA4, (uint32_t)i);
+                for (int q = 0; q < 4; q++) sw_method(0x0B80 + (uint32_t)q * 4, fb(c[i][q]));
+            }
+            sw_method(0x1720, VP), sw_method(0x172C, VP + 16);
+            sw_method(0x17FC, caso ? 4 : 8);
+            sw_method(0x1800, 0 | 1 << 16), sw_method(0x1800, 2 | 3 << 16);
+            if (caso) sw_method(0x1808, 4);
+            sw_method(0x17FC, 0);
+            gpu_flush_surface(FA), gpu_end_frame(), sw_frame_end();
+        }
+        memcpy(b, ram + FA, sizeof b);
+        unsigned falta = 0, sobra = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            bool toca = caso ? x < 32 && y < 32 && (!x || !y || x == 31 || y == 31) : true, si = (b[y * W + x] & 0xFFFFFF) == 0xFFFFFF;
+            falta += toca && !si, sobra += !toca && si;
+        }
+        printf("%s: %u puntos sin pintar, %u de más\n", caso ? "marco de líneas" : "rectángulo de pantalla completa", falta, sobra);
+        CHECK(!falta && !sobra);
+    }
+    sw_method(0x1720, VB), sw_method(0x172C, VB + 16);
+    const uint32_t otra = 0x02C00000u;
+    unsigned mal = 0;
+    for (int f = 0; f < 8; f++) { /* f & 1: la pantalla, o la otra superficie, como X8R8G8B8 */
+        const bool x8 = f & 1, pant = f & 2;
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0x00FF8040u, 0xF);
+        g_fmt = x8 && pant ? 0x1E : 0x12;
+        quad(otra, FA, 0, 0, W, H, 0, false);
+        gpu_clear_color(FA, W * 4, H, 0, 0, W, H, 0x80000000u, 0xF);
+        g_fmt = x8 && !pant ? 0x1E : 0x12;
+        quad(FA, otra, 0, 0, W, H, 0, false);
+        gpu_flush_surface(FA), gpu_end_frame(), sw_frame_end();
+        const uint32_t r = ((uint32_t *)(void *)(ram + FA))[100 * W + 100], es = x8 ? 0xFFFF8040u : 0x00FF8040u;
+        if (r != es) printf("  sin alfa %d: %08X y no %08X\n", f, r, es), mal++;
+    }
+    CHECK(!mal);
+    g_fmt = 0;
+    printf("lo dibujado, leído sin alfa: bien\n");
+}
+
 int main(int argc, char **argv)
 {
     static uint32_t a[W * H], b[W * H];
@@ -994,6 +1054,8 @@ int main(int argc, char **argv)
         CHECK(z_ref > W * H / 2 && z_lit == z_ref);
     }
     capa_video();
+    bordes(false);
+    bordes(true);
     pantalla16();
     suavizado();
     doble_ancho();

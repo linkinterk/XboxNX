@@ -68,6 +68,7 @@ typedef struct {
     int      sbump;                 /* h2nx: the bump-environment stages' input is signed bytes + 128 */
     VkrUniforms u;
     VkrTex  *tex[4];                /* NULL = white */
+    uint8_t  tex_one[4];            /* XboxNX v0.20.71: a drawn surface read in a format without alpha: 1 */
     uint32_t addr_w[4];             /* XboxNX: volumes */
     uint32_t addr_u[4], addr_v[4];  /* 1 wrap 2 mirror 3 clamp 4 border 5 clamp-to-edge */
     uint32_t border[4];             /* h2nx: border mode's colour, 0xAARRGGBB (SET_TEXTURE_BORDER_COLOR) */

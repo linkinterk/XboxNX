@@ -175,6 +175,7 @@ struct VkrTex {
     int32_t block;                  /* texture pool block it lives in, -1 none (tex_mem_alloc) */
     VkDeviceSize mem_off, mem_size;
     uint32_t up_off, up_serial;     /* its upload: where in the staging buffer, upload_serial + 1 then */
+    VkImageView one;                /* XboxNX v0.20.71: drawn surfaces, read with alpha 1 (tex_one) */
 };
 
 /* h2nx: vertex spans kept in each frame slot's buffer between its uses
@@ -473,6 +474,7 @@ struct VkrContext {
     uint32_t mcopy_n, mcopy_reused;
     /* XboxNX v0.20.25: see self_live */
     struct VkrTex *live_tex;
+    struct VkrTex main_one;         /* the main target's view with alpha 1, for live_tex */
     int live;                       /* the target's image is in GENERAL: drawn into and sampled */
     uint32_t live_flip, live_n;     /* copies taken in this frame */
     VkImage resolved;
@@ -3218,12 +3220,21 @@ fail:
     return NULL;
 }
 
+static void tex_one_free(VkrContext *c, VkrTex *t)
+{
+    if (t && t->one)
+        vkDestroyImageView(c->dev, t->one, NULL);
+    if (t)
+        t->one = VK_NULL_HANDLE;
+}
+
 static void free_target(VkrContext *c)
 {
     int f;
     if (!c->color && !c->depth) return; /* XboxNX: the colour may have been taken (vkr_set_display_xy) */
     wait_all_free(c);
     vkDeviceWaitIdle(c->dev);
+    tex_one_free(c, &c->main_one);
     vkDestroyImageView(c->dev, c->color_view, NULL);
     vkDestroyImageView(c->dev, c->depth_view, NULL);
     vkDestroyImageView(c->dev, c->depth_sview, NULL);
@@ -3663,6 +3674,7 @@ void vkr_destroy(VkrContext *c)
         vkDestroyImageView(c->dev, c->off[i].depth_view, NULL);
         vkDestroyImage(c->dev, c->off[i].depth, NULL);
         vkFreeMemory(c->dev, c->off[i].depth_mem, NULL);
+        tex_one_free(c, c->off[i].tex);
         free(c->off[i].tex);
         off_tex8_free(c, &c->off[i]);
     }
@@ -3672,10 +3684,13 @@ void vkr_destroy(VkrContext *c)
             vkDestroyImageView(c->dev, c->ocopy[i].view, NULL);
             vkDestroyImage(c->dev, c->ocopy[i].img, NULL);
             vkFreeMemory(c->dev, c->ocopy[i].mem, NULL);
+            tex_one_free(c, c->ocopy[i].tex);
             free(c->ocopy[i].tex);
         }
     for (int i = 0; i < 4; i++)
         cubo_free(c, &c->cubo[i]);
+    tex_one_free(c, c->mcopy_tex);
+    tex_one_free(c, &c->main_one);
     if (c->mcopy) {
         vkDestroyImageView(c->dev, c->mcopy_view, NULL);
         vkDestroyImage(c->dev, c->mcopy, NULL);
@@ -5076,6 +5091,7 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
             vkDestroyImageView(c->dev, o->depth_view, NULL);
             vkDestroyImage(c->dev, o->depth, NULL);
             vkFreeMemory(c->dev, o->depth_mem, NULL);
+            tex_one_free(c, o->tex);
             free(o->tex);
             off_tex8_free(c, o);
         }
@@ -5189,6 +5205,7 @@ VkrTex *vkr_main_tex(VkrContext *c)
     end_pass(c);
     if (c->mcopy && (c->mcopy_w != sw || c->mcopy_h != sh)) {
         vkDeviceWaitIdle(c->dev);
+        tex_one_free(c, c->mcopy_tex);
         vkDestroyImageView(c->dev, c->mcopy_view, NULL);
         vkDestroyImage(c->dev, c->mcopy, NULL);
         vkFreeMemory(c->dev, c->mcopy_mem, NULL);
@@ -6135,6 +6152,42 @@ static void ubo_commit(VkrContext *c, const VkrDrawState *st, uint32_t ub, int f
     c->ubo_serial = c->upload_serial;
 }
 
+/* XBOXNX_MEDIO_PX=0: as before v0.20.71 (tests) */
+static int vkr_mide_px(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("XBOXNX_MEDIO_PX");
+        on = !(e && *e == '0');
+    }
+    return on;
+}
+
+/* XboxNX v0.20.71: a drawn surface that the title reads as X8R8G8B8 or another
+ * format without alpha: its alpha is 1 whatever was written there. GTA: San
+ * Andreas draws the player's shadow with alpha 0 and then passes it through an
+ * alpha test: only its outline was left. */
+static VkImageView tex_one(VkrContext *c, VkrTex *t)
+{
+    static const VkComponentMapping m = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B,
+                                         VK_COMPONENT_SWIZZLE_ONE};
+    if (t == c->live_tex) {             /* the target itself: its view stays with it */
+        if (c->cur_off >= 0) {
+            t = c->off[c->cur_off].tex;
+        } else {
+            if (c->main_one.one && (c->main_one.img != c->color || c->main_one.view != c->color_view)) {
+                vkDeviceWaitIdle(c->dev);
+                tex_one_free(c, &c->main_one);
+            }
+            t = &c->main_one;
+            t->img = c->color; t->view = c->color_view;
+        }
+    }
+    if (!t->one && !zeta_view(c, t->img, VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, &m, &t->one))
+        return t->view;
+    return t->one;
+}
+
 /* Everything a draw sets before vkCmdDrawIndexed, filtered. pcu: the GPU
  * vertex program's bases (vkr_draw_vsh), NULL for CPU-transformed vertices. */
 static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pipe,
@@ -6170,15 +6223,31 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
         vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         b->pipe = pipe;
     }
+    /* XboxNX v0.20.71: the NV2A keeps 4 bits of a pixel's fraction, so D3D's
+     * 0.53125 (half a pixel and a bit, in every vertex program) is its 0.5: a
+     * quad from 0 to 64 covers pixels 0 to 63. Here the fraction is finer and
+     * 0.5 < 0.53125 left out the first row and column of every full-screen
+     * quad: in GTA: San Andreas they stayed as they were in the texture of the
+     * player's shadow, whose edge is stretched over the ground (whole
+     * triangles, light and dark). Everything goes 10/256 of a pixel up and to
+     * the left: a hair under 0.5, and a 1:1 copy reads its own texel. The
+     * viewport is a pixel larger and the positions scaled to match, so that
+     * the last row and column stay inside it. */
+    const int mide_px = vkr_mide_px() && c->sw && c->sh && !st->keep_edges && st->hud_shift == 0.0f;
+    const float px_x0 = -10.0f / 256.0f * c->scale_x, px_y0 = -10.0f / 256.0f * c->scale;
     {   /* h2nx: the viewport (begin_pass set the whole target) */
         float vx = 0.0f, vw = (float)c->sw;
         if (st->squeeze > 0.0f && c->w) {
             vw = (float)c->sw * st->squeeze;
             vx = st->squeeze_cx * (1.0f - st->squeeze) * (float)c->sw / (float)c->w;
         }
+        if (mide_px) {
+            vx += px_x0;
+            vw *= 1.0f + 1.0f / (float)c->sw;
+        }
         float vz = near_draw(st) ? NEAR_RANGE : 1.0f;
-        if (b->have_vp ? b->vp_x != vx || b->vp_w != vw || b->vp_z != vz : st->squeeze > 0.0f || vz != 1.0f || !vkr_dedup(c)) {
-            VkViewport vp = {vx, 0, vw, (float)c->sh, 0.0f, vz};
+        if (b->have_vp ? b->vp_x != vx || b->vp_w != vw || b->vp_z != vz : st->squeeze > 0.0f || vz != 1.0f || mide_px || !vkr_dedup(c)) {
+            VkViewport vp = {vx, mide_px ? px_y0 : 0.0f, vw, (float)c->sh + (mide_px ? 1.0f : 0.0f), 0.0f, vz};
             vkCmdSetViewport(c->cmd, 0, 1, &vp);
             b->have_vp = 1; b->vp_x = vx; b->vp_w = vw; b->vp_z = vz;
         }
@@ -6204,6 +6273,9 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
         vkCmdSetDepthBias(c->cmd, units, 0.0f, st->zbias_slope * (c->scale > 1.0f ? c->scale : 1.0f));
     }
     pcv[0] = (st->aa_x > 0.0f ? st->aa_x : 1.0f) / (float)c->w; pcv[1] = (st->aa_y > 0.0f ? st->aa_y : 1.0f) / (float)c->h;
+    if (mide_px) {
+        pcv[0] *= (float)c->sw / ((float)c->sw + 1.0f); pcv[1] *= (float)c->sh / ((float)c->sh + 1.0f);
+    }
     pcv[2] = st->w_buffer && !wbuf_in_frag() ? -(near_draw(st) ? st->wclip_min * 0.99f : wbuf_near())   /* < 0: W-buffered, -K (1 - K/w) */
                                              : 1.0f / c->zmax;
     pcv[3] = st->u.fog_enable ? st->u.fog_param[2] : 0.0f;
@@ -6262,7 +6334,7 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
          * white 2D texture to its 2D one, and the other way round */
         di[k].sampler = get_sampler(c, st->addr_u[k], st->addr_v[k], 0, st->linear[k], st->border[k]);
         int is_vol = (t->flags & VKR_TEX_3D) != 0;
-        di[k].imageView = is_cube || is_vol ? c->white->view : t->view;
+        di[k].imageView = is_cube || is_vol ? c->white->view : st->tex_one[k] ? tex_one(c, t) : t->view;
         di[k].imageLayout = c->live && t == c->live_tex ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         dc[k].sampler = is_vol ? get_sampler(c, st->addr_u[k], st->addr_v[k], st->addr_w[k], st->linear[k], st->border[k])
                                : get_sampler(c, 3, 3, 0, st->linear[k], 0);   /* clamped: a cube's edges are seamless */

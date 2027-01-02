@@ -650,14 +650,17 @@ static void sgn_offset(uint32_t *px, size_t n, unsigned m)
     }
 }
 
+static bool s_tex_uno; /* v0.20.71: es algo dibujado y el formato que pide el juego no tiene alfa (vale 1) */
 static uint32_t s_tex_w, s_tex_h; /* v0.20.39: la medida de lo que dio, si es algo dibujado (0: la del juego) */
 static VkrTex *texture_for(const GpuTex *t)
 {
     s_tex_w = s_tex_h = 0;
+    s_tex_uno = false;
     if (!t->w || !t->h || t->w > 4096 || t->h > 4096) {
         return NULL;
     }
     bool lost = false;
+    const bool sin_alfa = t->fmt == 0x03 || t->fmt == 0x05 || t->fmt == 0x07 || t->fmt == 0x11 || t->fmt == 0x1C || t->fmt == 0x1E;
     { /* v0.20.17: ¿sigue siendo la superficie que se dibujó? Una vez por cuadro */
         Marca *k = marca(t->addr, false);
         if (k && k->frame != s_frame) {
@@ -675,6 +678,7 @@ static VkrTex *texture_for(const GpuTex *t)
     if (!t->cube && t->linear && is_main(t->addr) && s_w) {
         VkrTex *mt = vkr_main_tex(V);
         if (mt) {
+            s_tex_uno = sin_alfa;
             g_st->swz_direct++;
             return mt;
         }
@@ -720,6 +724,7 @@ static VkrTex *texture_for(const GpuTex *t)
             }
             if (ot) {
                 s_tex_w = ow, s_tex_h = oh;
+                s_tex_uno = sin_alfa;
                 g_st->swz_direct++;
                 return ot;
             }
@@ -1049,6 +1054,7 @@ static void fill_state(VkrDrawState *st, const GpuDraw *d)
         }
         VkrTex *vt = texture_for(t);
         st->tex[k] = vt;
+        st->tex_one[k] = s_tex_uno;
         st->addr_u[k] = t->au ? t->au : 1;
         st->addr_v[k] = t->av ? t->av : 1;
         st->addr_w[k] = t->aw ? t->aw : 1;
@@ -1376,6 +1382,25 @@ static void se_lee_log(const GpuDraw *d, const VsProg *p, const float *pk, uint3
     veces += ++van == 14; /* y ya está, en este cuadro */
 }
 
+/* v0.20.71: el NV2A pinta el punto donde empieza cada línea; aquí, en una esquina,
+ * ninguna de las dos llega. El marco negro de la sombra de GTA: San Andreas quedaba
+ * abierto en una, y ese punto, estirado, tapaba un pedazo entero del suelo. Deja st y
+ * s_idx para dibujar esos puntos; 0: no hace falta. */
+static uint32_t puntas(VkrDrawState *st, const GpuDraw *d, uint32_t nidx)
+{
+    if (st->topology != VKR_TOPO_LINES || (d->prim != 3 && d->prim != 4) || nidx > 128 || d->blend || d->stest || d->query) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < nidx / 2; i++) {
+        s_idx[i] = s_idx[2 * i];
+    }
+    st->topology = VKR_TOPO_POINTS;
+    st->point_size = 1.0f;
+    st->point_params = 0;
+    st->point_sprite = 0;
+    return nidx / 2;
+}
+
 bool gvk_draw(const GpuDraw *d)
 {
     if (!V || !g_ram || d->fmt < 4 || d->fmt > 8 || d->w <= 0 || d->h <= 0) {
@@ -1453,6 +1478,10 @@ bool gvk_draw(const GpuDraw *d)
         if (ok) {
             g_st->draws++;
             g_st->vs_draws++;
+            uint32_t np = puntas(&st, d, nidx);
+            if (np) {
+                (void)vs_draw(d, p, &st, pk, n, np);
+            }
             return true;
         }
         g_st->vs_wait++; /* su pipeline se está compilando */
@@ -1495,6 +1524,10 @@ bool gvk_draw(const GpuDraw *d)
         vkr_zpass(V, 1);
     }
     int ok = vkr_draw(V, s_v, n, s_idx, nidx, &st);
+    uint32_t np = ok ? puntas(&st, d, nidx) : 0;
+    if (np) {
+        (void)vkr_draw(V, s_v, n, s_idx, np, &st);
+    }
     if (d->query) {
         vkr_zpass(V, 0);
     }

@@ -294,3 +294,11 @@ que sigue; si solo es la que sigue y no se llega a ella, también vale). DF, una
 que no está o una con código traducido van por `string_op`, una por una, así que una
 falla deja los registros como en la consola. `tests/movs_test.c` las compara con el
 intérprete. En GTA San Andreas eran el 24 % del tiempo de las partes lentas (25E264).
+
+v0.20.71: el borde de las superficies (GTA: San Andreas, captura de la calle sacada del anillo del push buffer). (1) D3D suma
+0.53125 a cada vértice y el NV2A, con 4 bits de fracción, lo toma como 0.5: `bind_draw_state` corre todo 10/256 de píxel
+(viewport un píxel más grande, `XBOXNX_MEDIO_PX=0` lo quita); antes, 1119 puntos sin pintar en un rectángulo de 640x480.
+(2) `puntas` (`source/gpu_vk.c`): las tiras y lazos de líneas opacos pintan también el punto donde empieza cada línea: el marco de
+32x32 quedaba abierto en (0,0). (3) `tex_one` (`source/vk/vkr.c`): lo dibujado y leído como X8R8G8B8, R5G6B5 o X1R5G5B5 tiene alfa 1.
+(4) `pk_build`: los volúmenes de sombra (esténcil que suma o resta, sin escribir profundidad) se miran enteros y no por muestras.
+Prueba: `bordes` en `tests/vk_e2e_test.c`.
