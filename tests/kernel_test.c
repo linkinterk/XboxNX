@@ -2136,7 +2136,8 @@ static void dpc_espera_tests(void)
         push(T);
         kcall("KeQuerySystemTime");
         b1(0xA1); d4(T);                             /* mov eax, [hora] */
-        b1(0x3B); b1(0x05); d4(SCRATCH + 0x530);     /* cmp eax, [límite] */
+        b1(0x2B); b1(0x05); d4(SCRATCH + 0x52C);     /* sub eax, [al empezar] (los 32 bits dan la vuelta cada 7 minutos) */
+        b1(0x3D); d4(5000000);                       /* cmp eax, medio segundo */
         b1(0x73); b1(0x0A);                          /* jae afuera */
         b1(0x83); b1(0x3D); d4(SCRATCH + 0x500); b1(0x02); /* cmp dword [contador], 2 */
         b1(0x72); b1((uint8_t)(lazo - (here() + 1))); /* jb lazo */
@@ -2165,8 +2166,6 @@ static void dpc_espera_tests(void)
         kcall("KeQuerySystemTime");
         b1(0xA1); d4(T);
         store_eax(SCRATCH + 0x52C);
-        b1(0x05); d4(5000000);                       /* add eax, medio segundo */
-        store_eax(SCRATCH + 0x530);
         push(0); push(0); push(DPC);
         kcall("KeInsertQueueDpc");
         push(0); push(0); push(0); push(0); push(EV);

@@ -275,7 +275,7 @@ int main(int argc, char **argv)
             save(argv[3], "2e_controles");
             seccion(&s, 2, 0, pa, 11, "El formato que ve el juego cambia al arrancarlo otra vez. 2x y 3x se ven mejor pero pueden bajar los FPS.");
             save(argv[3], "2f_pantalla");
-            seccion(&s, 3, 0, au, 2, "");
+            seccion(&s, 3, 0, au, 3, "Si en una escena lenta las voces se adelantan a la imagen, cámbialo.");
             save(argv[3], "2g_audio");
             seccion(&s, 4, 0, re, 4, "Vale al volver a abrir el juego. Tus partidas son las mismas con Insignia o sin él.");
             save(argv[3], "2h_red");
