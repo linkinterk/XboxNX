@@ -48,7 +48,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.74"
+#define APP_VER   "0.20.75"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -224,6 +224,7 @@ static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
 static bool g_reloj_auto = true; /* v0.20.69: el procesador, solo lo que haga falta */
 static RelojAuto g_relojauto;
+static bool g_aire; /* v0.20.75: el aire caliente de GTA: San Andreas (solo en ajustes.txt) */
 static bool g_cafe_visto;    /* v0.20.63: el aviso del cafecito ya salió (sale una sola vez) */
 static bool g_l3r3;          /* v0.20.62: y L3 + R3 también (y − y L3 captura): si no, son del juego */
 static bool g_fps_on = true; /* v0.20.0: el contador sobre el juego en pantalla directa */
@@ -263,6 +264,7 @@ static void ajustes_guardar(void)
         fprintf(f, "l3r3_datos=%d\n", g_l3r3 ? 1 : 0); /* v0.20.62 */
         fprintf(f, "cafe_visto=%d\n", g_cafe_visto ? 1 : 0); /* v0.20.63 */
         fprintf(f, "reloj_auto=%d\n", g_reloj_auto ? 1 : 0); /* v0.20.69 */
+        fprintf(f, "aire_caliente=%d\n", g_aire ? 1 : 0); /* v0.20.75 */
         fprintf(f, "sonido_propio=%d\n", sound_propio() ? 1 : 0); /* v0.20.67 */
         for (unsigned i = 0; i < g_nlimites; i++) { /* v0.20.43 */
             if (g_limites[i].v) {
@@ -352,6 +354,8 @@ static void ajustes_leer(void)
             g_ui.touch = g_toque = v != 0;
         } else if (sscanf(line, "l3r3_datos=%u", &v) == 1) {
             g_l3r3 = v != 0;
+        } else if (sscanf(line, "aire_caliente=%u", &v) == 1) { /* v0.20.75 */
+            g_aire = v != 0;
         } else if (sscanf(line, "reloj_auto=%u", &v) == 1) {
             g_reloj_auto = v != 0;
         } else if (sscanf(line, "sonido_propio=%u", &v) == 1) {
@@ -446,6 +450,7 @@ static void start_run(void)
     limite_aplicar();
     hd_aplicar(); /* v0.20.74 */
     hd_juego(g_game.xbe.title_id, NULL);
+    g_gpu_sin_aire = !g_aire && g_game.xbe.title_id >> 16 == 0x5454u; /* v0.20.75: GTA: San Andreas (y sus otras ediciones) */
     hw_gamma_hook = gfx_set_rampa; /* v0.20.47 */
     memset(&g_resauto, 0, sizeof(g_resauto)); /* v0.20.51: cada juego, desde la del Xbox */
     memset(&g_detauto, 0, sizeof(g_detauto));

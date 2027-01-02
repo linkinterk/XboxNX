@@ -38,6 +38,10 @@ Halo 2 en una Switch OLED con CPU a 1963 MHz, memoria a 1600 MHz y GPU a 768 MHz
 **entre 26 y 30 FPS en combate**, con bajadas a unos 19–24 en los momentos más
 cargados. Son relojes por encima de los de fábrica; con los normales irá más lento.
 
+El procesador sube solo cuando hace falta: en los juegos que lo dejan descansar, XboxNX
+baja la velocidad poco a poco (menos calor y menos ventilador), también si usas sys-clk
+u Horizon OC. Se ve y se apaga en Menú → Sistema.
+
 ## Instalar
 
 Hace falta una Switch con Atmosphère y el Homebrew Menu.

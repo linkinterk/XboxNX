@@ -5032,8 +5032,9 @@ int vkr_offscreen_use(VkrContext *c, uint32_t key, uint32_t w, uint32_t h, uint3
          * resolution: Halo 2's lighting buffer, whose depth the frame's
          * passes are tested against (EQUAL). Smaller ones (shadows, the
          * glow) at the guest's. */
-        sy = frame ? (c->cur_off >= 0 ? c->main.scale : c->scale) : scale;
-        sx = frame ? (c->cur_off >= 0 ? c->main.scale_x : c->scale_x) : scale;
+        const int suya = frame || scale < 0;    /* XboxNX v0.20.75: scale -1: a copy of the frame, as fine as it */
+        sy = suya ? (c->cur_off >= 0 ? c->main.scale : c->scale) : scale;
+        sx = suya ? (c->cur_off >= 0 ? c->main.scale_x : c->scale_x) : scale;
     }
 #define OFF_IS(k_) (c->off[k_].key == key && c->off[k_].scale == sy && c->off[k_].scale_x == sx)
     if (c->cur_off >= 0 && OFF_IS(c->cur_off) && c->off[c->cur_off].w == w && c->off[c->cur_off].h == h)

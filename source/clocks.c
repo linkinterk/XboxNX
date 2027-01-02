@@ -75,6 +75,55 @@ static void describe(const char *pre)
              (unsigned)(get_hz(k_mod[2]) / 1000000));
 }
 
+/* v0.20.75: con un perfil de sys-clk o de Horizon OC para el procesador, cada vez que
+ * el reloj automático lo bajaba, lo volvían a subir: se quedaba al máximo (y el
+ * ventilador) aunque al juego le sobrara. Los dos dejan que un programa pida un valor
+ * temporal por encima del perfil, el mismo que se elige a mano en su menú (su orden 8,
+ * SetOverride; 0 lo quita). Solo se usa si hace falta, para bajar, y se quita al salir. */
+static Service g_oc;
+static int g_oc_hay = -1; /* -1 sin mirar, 0 no está (o no contesta), 1 sí */
+static bool g_oc_usa;
+
+static bool oc_abre(void)
+{
+    static const char *const k_nom[2] = {"hoc:clk", "sys:clk"};
+    for (int i = 0; g_oc_hay < 0 && i < 2; i++) {
+        /* pedir un servicio que no existe no vuelve nunca: se mira igual que su propio
+         * menú, registrando el nombre (si se puede, es que no estaba) */
+        const SmServiceName n = smEncodeName(k_nom[i]);
+        Handle h;
+        const Result r = smRegisterService(&h, n, false, 1);
+        if (R_SUCCEEDED(r)) {
+            smUnregisterService(n);
+            svcCloseHandle(h);
+            continue;
+        }
+        if (r != MAKERESULT(21, 4)) { /* solo "ya está registrado" dice que existe */
+            continue;
+        }
+        u32 v = 0;
+        if (R_SUCCEEDED(smGetServiceWrapper(&g_oc, n))) {
+            if (R_SUCCEEDED(serviceDispatchOut(&g_oc, 0, v)) && v) {
+                g_oc_hay = 1;
+                return true;
+            }
+            serviceClose(&g_oc);
+        }
+    }
+    if (g_oc_hay < 0) {
+        g_oc_hay = 0;
+    }
+    return g_oc_hay == 1;
+}
+
+static bool oc_cpu(u32 hz)
+{
+    const struct {
+        u32 modulo, hz; /* 0: el procesador */
+    } q = {0, hz};
+    return oc_abre() && R_SUCCEEDED(serviceDispatchIn(&g_oc, 8, q));
+}
+
 /* v0.20.69: el reloj automático (resauto.c): los de serie, de menor a mayor */
 static const unsigned k_cpu_mhz[] = {1224, 1428, 1581, 1785, 1963};
 static u32 g_cpu_want; /* 0: el máximo */
@@ -100,6 +149,9 @@ void clocks_cpu(int escalon)
     }
     g_cpu_want = hz;
     g_altos = 0;
+    if (g_oc_usa) {
+        oc_cpu(hz); /* al máximo, 0: otra vez su perfil */
+    }
     set_hz(k_mod[0], hz ? hz : is_mariko() ? CPU_MARIKO_HZ : CPU_HZ);
     clkrstExit();
 }
@@ -155,8 +207,19 @@ void clocks_hold(void)
     u32 hz[3];
     for (int i = 0; i < 3; i++) {
         hz[i] = get_hz(k_mod[i]);
-        if (!i && g_cpu_want && hz[i] > want[i] + 50000000u) { /* alguien lo sube: que mande él */
-            g_otro = g_otro || ++g_altos > 3;
+        if (!i && g_cpu_want && hz[i] > want[i] + 50000000u) { /* alguien lo sube */
+            if (!g_oc_usa && oc_cpu(g_cpu_want)) {
+                g_oc_usa = true;
+                g_altos = 0;
+            } else if (++g_altos > 3 && !g_otro) { /* ni así: que mande él */
+                g_otro = true;
+                if (g_oc_usa) {
+                    oc_cpu(0);
+                    g_oc_usa = false;
+                }
+            }
+        } else if (!i) {
+            g_altos = 0;
         }
         if (!hz[i] || hz[i] + 20000000u >= want[i]) { /* el sistema redondea un poco */
             lows[i] = 0;
@@ -192,6 +255,11 @@ void clocks_hold(void)
              (unsigned)(hz[1] / 1000000), (unsigned)(hz[2] / 1000000), dock ? " · en la base" : "", mean[0], mean[1], mean[2]);
     snprintf(g_short, sizeof(g_short), "CPU %u · GPU %u MHz%s", mean[0], mean[2],
              give_up[0] || give_up[1] || give_up[2] ? " (gobernador: apágalo)" : "");
+    if (g_cpu_want || g_otro) { /* v0.20.75 */
+        size_t o = strlen(g_info);
+        snprintf(g_info + o, sizeof(g_info) - o, g_otro ? " · otro programa lo deja alto" : " · automático, pide %u%s", g_cpu_want / 1000000u,
+                 g_oc_usa ? " (por sys-clk)" : "");
+    }
     if (total) {
         size_t o = strlen(g_info);
         snprintf(g_info + o, sizeof(g_info) - o, " (vueltos a subir %u veces%s", total,
@@ -204,6 +272,14 @@ void clocks_hold(void)
 
 void clocks_restore(void)
 {
+    if (g_oc_hay == 1) { /* v0.20.75 */
+        if (g_oc_usa) {
+            oc_cpu(0);
+            g_oc_usa = false;
+        }
+        serviceClose(&g_oc);
+        g_oc_hay = -1;
+    }
     if (!g_raised || R_FAILED(clkrstInitialize())) {
         return;
     }

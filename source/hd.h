@@ -47,6 +47,11 @@ typedef struct HdStats {
 void hd_stats(HdStats *s);
 
 /* piezas sueltas (y para las pruebas) */
+typedef struct HdGasto {
+    uint64_t t;
+    int64_t tiene;
+} HdGasto;
+uint64_t hd_reposo(HdGasto *g, uint64_t ahora, uint64_t gasto);
 void hd_agranda(const uint32_t *px, uint32_t w, uint32_t h, unsigned rep, uint32_t *out); /* al doble */
 uint8_t *hd_bc7(const uint32_t *px, uint32_t w, uint32_t h, uint32_t *mips, size_t *size);
 void hd_bc7_bloque(const uint32_t px[16], uint8_t out[16]);

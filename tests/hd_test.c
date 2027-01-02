@@ -298,6 +298,20 @@ int main(int argc, char **argv)
     }
     hd_juego(0, dir);
     CHECK(!hd_lista(&t) && !hd_hueco(8, 8));
+    { /* v0.20.75: con trabajo de sobra, lo ahorrado de una vez y después un sexto del tiempo */
+        HdGasto g = {0, 0};
+        uint64_t ahora = 5000000000ull, hecho = 0, sin = 0;
+        const uint64_t cada = 78000000u, ini = ahora;
+        while (ahora - ini < 120000000000ull) {
+            ahora += cada, hecho += cada;
+            const uint64_t d = hd_reposo(&g, ahora, cada);
+            sin += !d && ahora - ini < 4000000000ull;
+            ahora += d;
+        }
+        CHECK(sin >= 38 && hecho < 24500000000ull && hecho > 20000000000ull);
+        ahora += 60000000000ull; /* quieto un minuto: otra vez los 3 segundos, no más */
+        CHECK(!hd_reposo(&g, ahora, 3000000000ull) && hd_reposo(&g, ahora, cada) == cada * 6);
+    }
     HdStats s;
     hd_stats(&s);
     hd_exit();

@@ -493,6 +493,25 @@ static uint32_t part_size(void)
     return n;
 }
 
+/* v0.20.75: las superficies con swizzle donde el juego copia la pantalla para mezclarla
+ * después con ella misma (GTA: San Andreas, sus efectos de cámara). Guardaban la imagen
+ * a 640x480, y lo que se mezcla es el 40 %: a 1080p todo quedaba lavado y con los bordes
+ * dobles. Van con los puntos de la pantalla. */
+static struct {
+    uint32_t pa, w, h;
+} s_copia[8];
+static unsigned s_ncopia;
+
+static bool es_copia(uint32_t pa, uint32_t w, uint32_t h)
+{
+    for (unsigned i = 0; i < 8 && i < s_ncopia; i++) {
+        if (s_copia[i].pa == pa && s_copia[i].w == w && s_copia[i].h == h) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint32_t s_off_pa, s_off_frame; /* la última superficie puesta */
 /* kind (v0.20.39): 0 de 32 bits (o de 16 con swizzle), 1 B8, 2 G8B8, 3 y 4 de 16 lineal (565, 555) */
 static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int w, int h, uint32_t zeta, float zmax)
@@ -533,7 +552,8 @@ static bool use_target(uint32_t pa, uint32_t pitch, bool swz, unsigned kind, int
         if (full_w < (uint32_t)w || full_w > 4096) {
             full_w = 0;
         }
-        if (!vkr_offscreen_use(V, pa, (uint32_t)w, (uint32_t)h, full_w, 1.0f, zmax)) {
+        const float fina = swz && s_ncopia && es_copia(pa, (uint32_t)w, (uint32_t)h) ? -1.0f : 1.0f;
+        if (!vkr_offscreen_use(V, pa, (uint32_t)w, (uint32_t)h, full_w, fina, zmax)) {
             return false;
         }
         vkr_offscreen_b8(V, kind > 3 ? 3 : kind);
@@ -1480,6 +1500,38 @@ static uint32_t puntas(VkrDrawState *st, const GpuDraw *d, uint32_t nidx)
     return nidx / 2;
 }
 
+/* v0.20.75: dos efectos de cámara de GTA: San Andreas, hechos con la pantalla copiada, que
+ * en una tele a 480 líneas casi no se notaban y aquí se ven como vapor o un reflejo
+ * alrededor de la gente y de los árboles (g_gpu_sin_aire, aire_caliente en ajustes.txt):
+ *   - el aire caliente (a mediodía, en Los Santos y en el desierto): 180 pedacitos de la
+ *     imagen, corridos y a medio transparentar, encima de todo;
+ *   - el suavizado: la misma imagen dos veces más, corrida 1,6 y 3,2 puntos, al 23 %.
+ * El de la velocidad (corre mucho más la imagen) se queda. */
+static bool aire_caliente(const GpuDraw *d)
+{
+    const GpuTex *t = &d->tex[0];
+    if (!g_gpu_sin_aire || !s_ncopia || !d->blend || d->dtest || d->swz || d->sfac != 0x302 || d->dfac != 0x303 || !t->on || t->linear ||
+        t->cube || !es_copia(t->addr, t->w, t->h)) {
+        return false;
+    }
+    if (d->prim == 5) {
+        return (d->vs_idx ? d->vs_nidx : d->nverts) >= 240;
+    }
+    const float *v = d->vs_pk ? d->vs_pk : d->vs_in; /* posición, color y coordenada, de 4 en 4 */
+    const unsigned paso = d->vs_pk ? 12 : 64;
+    if (d->vs_mask != 7 || d->vs_idx || d->nverts != 4 || (d->vs_pk && d->vs_pk_n != 4) || !v) {
+        return false;
+    }
+    float ancho = 0, alto = 0;
+    for (unsigned i = 0; i < 4; i++, v += paso) {
+        if (fabsf(v[8] * (float)t->w - v[0]) > 5.0f || fabsf(v[9] * (float)t->h - v[1]) > 5.0f) {
+            return false;
+        }
+        ancho = fmaxf(ancho, v[0]), alto = fmaxf(alto, v[1]);
+    }
+    return ancho >= (float)s_w && alto >= (float)s_h;
+}
+
 bool gvk_draw(const GpuDraw *d)
 {
     if (!V || !g_ram || d->fmt < 4 || d->fmt > 8 || d->w <= 0 || d->h <= 0) {
@@ -1497,6 +1549,17 @@ bool gvk_draw(const GpuDraw *d)
     }
     s_epoch = d->epoch + (g_st->splits << 20);
     int w = d->w, h = d->swz ? d->swz_h : d->h;
+    const GpuTex *t0 = &d->tex[0];
+    if (d->swz && t0->on && t0->linear && !t0->cube && !d->b8 && !d->blend && s_w && w >= (int)s_w && h >= (int)s_h && is_main(t0->addr) &&
+        !es_copia(d->color_pa, (uint32_t)w, (uint32_t)h)) {
+        s_copia[s_ncopia % 8].pa = d->color_pa;
+        s_copia[s_ncopia % 8].w = (uint32_t)w;
+        s_copia[s_ncopia++ % 8].h = (uint32_t)h;
+    }
+    if (aire_caliente(d)) {
+        g_st->aire++;
+        return true;
+    }
     if (!use_target(d->color_pa, d->pitch, d->swz, d->b8, w, h, d->zfmt ? d->zeta_pa : 0, d->zmax > 0 ? d->zmax : 16777215.0f)) {
         g_st->fallbacks++;
         return false;
@@ -1780,7 +1843,7 @@ static void show_main(uint32_t pa, uint32_t turno)
     cambia_medida();
     vkr_set_aniso(V, s_detalle); /* v0.20.56 */
     {
-        static const float f[3][4] = {{0, 0, 0, 0}, {0.4f, 0.5f, 0.12f, 0.75f}, {0.75f, 0.9f, 0.28f, 1.0f}}; /* nitidez, relieve, color, bordes */
+        static const float f[3][4] = {{0, 0, 0, 0}, {0.4f, 0, 0.12f, 0.75f}, {0.75f, 0, 0.28f, 1.0f}}; /* nitidez, nada, color, bordes */
         vkr_set_filter(V, f[s_filtro < 3 ? s_filtro : 1]);
     }
 }
@@ -1934,6 +1997,8 @@ void gvk_reset(void)
         collect();
         vkr_tex_purge(V);
         vkr_offscreen_done(V);
+        s_ncopia = 0;
+        memset(s_copia, 0, sizeof s_copia);
         vkr_offscreen_forget(V, 0xFFFFFFFFu); /* v0.20.51: ni lo que dibujó en sus superficies: esa memoria ya es de otra cosa */
     }
     memset(s_marca, 0, sizeof s_marca);

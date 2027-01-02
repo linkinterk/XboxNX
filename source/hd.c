@@ -312,7 +312,7 @@ void hd_bc7_bloque(const uint32_t px[16], uint8_t out[16])
     unsigned pa = 0, pb = 0, mpa = 0, mpb = 0;
     uint32_t mejor = ~0u;
     for (int vez = 0; vez < 2; vez++) {
-        int ra[4], rb[4];
+        int ra[4] = {0}, rb[4] = {0};
         punta(e0, opaco, qa, &pa, ra);
         punta(e1, opaco, qb, &pb, rb);
         const uint32_t err = elige(v, ra, rb, idx);
@@ -767,7 +767,7 @@ uint8_t *hd_png_hace(const uint32_t *px, uint32_t w, uint32_t h, size_t *n)
 
 /* ------------------------------------------------------------ el hilo */
 
-#define COLA 32
+#define COLA 12 /* v0.20.75: eran 32; más no, que para cuando les toque ya no se ven */
 #define COLA_BYTES (24u << 20)
 #define LISTAS 16
 
@@ -992,8 +992,40 @@ static void hace(Pedido *q, unsigned modo)
     free(t.data);
 }
 
+/* v0.20.75: cuánto trabaja. GTA: San Andreas carga texturas nuevas mientras uno se mueve,
+ * y el hilo se llevaba dos tercios de un núcleo sin parar: más calor y más ventilador
+ * para lo que se ve medio segundo. Ahora, un sexto de un núcleo, con hasta 3 segundos
+ * ahorrados para llegar a un lugar nuevo. Da cuánto hay que esperar. */
+uint64_t hd_reposo(HdGasto *g, uint64_t ahora, uint64_t gasto)
+{
+    const int64_t tope = 3000000000ll;
+    if (!g->t) {
+        g->tiene = tope;
+    } else {
+        g->tiene += (int64_t)(ahora - g->t) / 6;
+        g->tiene = g->tiene > tope ? tope : g->tiene;
+    }
+    g->t = ahora;
+    g->tiene -= (int64_t)gasto;
+    return g->tiene < 0 ? (uint64_t)-g->tiene * 6 : 0;
+}
+
+static void descansa(uint64_t ns)
+{
+#ifdef __SWITCH__
+    while (ns && !__atomic_load_n(&H.quit, __ATOMIC_ACQUIRE)) { /* de a poco: al salir no se espera */
+        const uint64_t n = ns < 20000000u ? ns : 20000000u;
+        svcSleepThread((s64)n);
+        ns -= n;
+    }
+#else
+    (void)ns; /* en las pruebas, todo lo rápido que pueda */
+#endif
+}
+
 static void bucle(void)
 {
+    HdGasto gasto = {0, 0};
     hm_lock(&H.m);
     while (!H.quit) {
         if (!H.qn || H.ln >= LISTAS) {
@@ -1011,8 +1043,10 @@ static void bucle(void)
             hace(&q, modo);
         }
         free(q.px);
+        const uint64_t t1 = prof_now_ns();
+        descansa(hd_reposo(&gasto, t1, t1 - t0));
         hm_lock(&H.m);
-        H.st.ns += prof_now_ns() - t0;
+        H.st.ns += t1 - t0;
     }
     hm_unlock(&H.m);
 }

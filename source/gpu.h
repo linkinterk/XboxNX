@@ -134,6 +134,8 @@ typedef struct GpuDraw {
  * sabe que lo de antes se dibujó, y puede escribir otra cosa en la memoria de
  * una textura sin esperar al cuadro que sigue. */
 extern unsigned g_gpu_epoch;
+/* v0.20.75: sin el aire caliente de GTA: San Andreas (gpu_vk.c) */
+extern bool g_gpu_sin_aire;
 
 /* nwin: el NWindow de la Switch (NULL en la PC: sin ventana). */
 bool gpu_init(void *nwin);
@@ -243,6 +245,7 @@ typedef struct GpuStats {
     uint64_t surf_alias; /* v0.18.70: superficies nuevas en una dirección donde ya había otra de otro ancho */
     uint32_t sfl_chg_pa, sfl_chg_old, sfl_chg_new; /* un ejemplo de [3]: pitch/4 << 16 | alto (y swizzle en el bit 15) */
     uint64_t swz_direct; /* v0.18.65: texturas con swizzle tomadas directo de una superficie */
+    unsigned aire; /* v0.20.75: dibujos del aire caliente que no se hicieron (g_gpu_sin_aire) */
     uint32_t sfl_tex_addr, sfl_tex_fmt, sfl_tex_wh, sfl_surf_pa, sfl_surf_wh, sfl_surf_pitch;
     bool sfl_tex_linear;
     int rp_cs;            /* el cuadro con compute shader: 0 sin probar, 1 se usa, 2 no dio lo mismo, 3 no hay */

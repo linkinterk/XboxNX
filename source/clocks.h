@@ -13,8 +13,8 @@ void clocks_raise(void);
 void clocks_hold(void);
 void clocks_restore(void);
 /* v0.20.69: los escalones del procesador que usa el reloj automático (de menor a
- * mayor, en MHz) y cuál poner. clocks_otro: otra cosa (sys-clk, Horizon OC) lo pone
- * más alto que lo pedido: se le deja. */
+ * mayor, en MHz) y cuál poner. v0.20.75: si sys-clk u Horizon OC lo tienen más alto,
+ * se les pide a ellos (un valor temporal). clocks_otro: ni así baja: se deja. */
 int clocks_escalones(const unsigned **mhz);
 void clocks_cpu(int escalon);
 bool clocks_otro(void);

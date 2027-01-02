@@ -323,3 +323,12 @@ signo. En el hilo (prioridad 0x3B, núcleos 1 y 2): PNG del paquete, o agrandar 
 los bordes (la idea de EASU), realce sin pasarse de los vecinos (CAS) y un grano tan fuerte como lo rugoso que ya es; después BC7 en modo 6 con sus
 niveles. Una textura de 256x256 agrandada ocupa lo mismo que antes sin comprimir. Filtro: `shaders/present_hd.frag`, otro pipeline del paso final
 (`vkr_set_filter`); apagado, el de siempre. Replay: `HD="1,545400A4,carpeta"` y `XBOXNX_HD_YA=1`.
+
+v0.20.75: GTA: San Andreas copia la pantalla (lineal, 0x1E) a una superficie con swizzle de 1024x512 y la mezcla con ella misma: el tinte
+(sumando, dos pasadas; se queda), el suavizado (dos tiras de pantalla entera con alfa 60/255, corridas 1,6 y 3,2 puntos) y el aire caliente (180
+cuadritos de 47x18). `s_copia`/`es_copia` en `source/gpu_vk.c`: esa superficie va a la escala de la pantalla (`vkr_offscreen_use` con escala -1).
+`aire_caliente()` salta los dos últimos si `g_gpu_sin_aire` (títulos 5454xxxx y sin `aire_caliente=1`); cuántas veces, en resumen.txt. Replay:
+`SIN_AIRE=1`. El filtro perdió el relieve (un halo que seguía a las siluetas). Reloj: si tras bajarlo por clkrst vuelve a estar alto, `oc_cpu`
+(`source/clocks.c`) lo pide por `hoc:clk` o `sys:clk`, orden 8 (SetOverride: módulo 0, Hz; 0 lo quita); que el servicio existe se sabe como en su propio
+cliente, con `smRegisterService`, y solo vale "ya registrado" (pedir uno que no está no vuelve). Con 4 segundos alto igual: `clocks_otro`. HD: `hd_reposo`,
+un sexto del tiempo con hasta 3 s ahorrados, y cola de 12. Prueba: `tests/hd_test.c`.

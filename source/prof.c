@@ -93,6 +93,7 @@ uint64_t prof_now_ns(void) { return now(); }
 
 volatile int g_zone;
 unsigned g_gpu_epoch; /* gpu.h */
+_Bool g_gpu_sin_aire;
 
 const char *zone_name(int z)
 {

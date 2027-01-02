@@ -1,9 +1,11 @@
 #version 450
 /* XboxNX v0.20.74: la imagen final con el filtro. Lo mismo que present.frag (dónde va la
  * imagen, la curva de brillo, el contador), y antes: bordes en escalera suavizados,
- * nitidez según el contraste (la idea de CAS, FidelityFX, AMD, MIT), un poco de relieve
- * entre zonas y de color en lo apagado, y un grano que no se ve y que quita las franjas
- * de los degradados (la pantalla del Xbox era de 16 o 24 bits). */
+ * nitidez según el contraste (la idea de CAS, FidelityFX, AMD, MIT), un poco de color en
+ * lo apagado, y un grano que no se ve y que quita las franjas de los degradados (la
+ * pantalla del Xbox era de 16 o 24 bits). v0.20.75: sin el relieve entre zonas: comparaba
+ * cada punto con los de alrededor, y a la gente y a los árboles los seguía una orilla más
+ * clara o más oscura, como un reflejo. */
 layout(set = 0, binding = 0) uniform sampler2D img;
 layout(set = 0, binding = 1) uniform sampler2D ramp;
 layout(set = 0, binding = 2) uniform sampler2D ov;
@@ -11,7 +13,7 @@ layout(push_constant) uniform PC {
     vec4 rect;
     vec2 ov_size;
     float gamma_on, ov_on;
-    vec4 filtro; /* nitidez, relieve, color, bordes */
+    vec4 filtro; /* nitidez, nada, color, bordes */
 };
 layout(location = 0) out vec4 o;
 
@@ -49,18 +51,6 @@ vec3 filtra(vec2 uv)
     vec3 r = clamp((b + (n + s + w + e) * am) / (1.0 + 4.0 * am), lo - 0.03, hi + 0.03);
 
     float azar = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    /* relieve: lo que se aparta del promedio de una zona más ancha (4 puntos en cruz) */
-    if (filtro.y > 0.0) {
-        float R = float(textureSize(img, 0).y) / 90.0, t = azar * 1.5708; /* girada en cada punto: sin copias del borde */
-        vec2 u = px * R * vec2(cos(t), sin(t)), v = px * R * vec2(-sin(t), cos(t)) * 0.6;
-        float z = luz(textureLod(img, uv + u, 0.0).rgb + textureLod(img, uv - u, 0.0).rgb +
-                      textureLod(img, uv + v, 0.0).rgb + textureLod(img, uv - v, 0.0).rgb);
-        float l = luz(r), d = l - z / 4.0;
-        d *= exp(-d * d * 90.0); /* junto a un salto grande, nada: sería un halo */
-        float medio = 4.0 * l * (1.0 - l); /* en lo muy oscuro y lo muy claro, nada */
-        r *= max(1.0 + filtro.y * d * medio / max(l, 0.05), 0.0);
-    }
-
     /* color: más a lo apagado que a lo que ya es vivo */
     float l = luz(r), sat = max(r.r, max(r.g, r.b)) - min(r.r, min(r.g, r.b));
     r = mix(vec3(l), r, 1.0 + filtro.z * (1.0 - clamp(sat, 0.0, 1.0)));

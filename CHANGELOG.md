@@ -2,6 +2,16 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.75
+
+- **GTA San Andreas, sin el "vapor" alrededor de la gente y de los árboles.** Son dos efectos del propio juego, hechos con copias de la pantalla: el aire caliente (pedacitos de la imagen que se mueven encima de todo) y un suavizado que la dibuja dos veces más, un poco corrida. En una tele de antes casi no se notaban; a 1080p se veían como un reflejo. Ya no se dibujan. Si los quieres de vuelta: `aire_caliente=1` en `switch/XboxNX/ajustes.txt`.
+- **GTA San Andreas, más nítido.** Esas copias de la pantalla se guardaban a 640x480 aunque el juego se dibujara a 1080p. Ahora van con la misma resolución, en cualquier juego que haga lo mismo.
+- **El filtro de imagen, sin relieve.** Dejaba una orilla más clara o más oscura alrededor de la gente. Quedan los bordes suaves, la nitidez y el color.
+- **Menos ventilador: el reloj automático baja también con sys-clk u Horizon OC.** Si tenían el procesador fijo en lo más alto, lo volvían a subir cada vez, y se quedaba al máximo aunque al juego le sobrara. Ahora XboxNX les pide a ellos un valor temporal, el mismo que se elige a mano en su menú, y lo quita al salir. Si no lo aceptan, sigue mandando el tuyo.
+- **Las texturas HD gastan mucho menos.** En GTA, que carga texturas nuevas todo el tiempo, ocupaban dos tercios de un núcleo sin parar. Ahora, un sexto como mucho, con una reserva para cuando llegas a un lugar nuevo. Algunas tardan más en aparecer.
+
+*GTA San Andreas: no more "heat haze" ghosting around people and trees, and a sharper picture. The automatic CPU clock now also works alongside sys-clk and Horizon OC (less heat and fan noise), and HD textures use far less CPU.*
+
 ## 0.20.74
 
 - **Texturas HD.** XboxNX agranda solo las texturas del juego mientras juegas, en un hilo aparte: bordes lisos, y más detalle en paredes, calles, caras y ropa. En la gráfica ocupan casi lo mismo que antes, porque van comprimidas. Cada una aparece unos segundos después de verla por primera vez. Viene encendido: Menú → Pantalla → Texturas.

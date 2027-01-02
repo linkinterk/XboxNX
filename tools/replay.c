@@ -123,6 +123,7 @@ int main(int argc, char **argv)
         }
         gpu_set_ram(g_ram, RAM);
         gpu_enable(true);
+        g_gpu_sin_aire = getenv("SIN_AIRE") != NULL; /* v0.20.75 */
         if (getenv("PANTALLA")) { /* v0.20.49: el ancho de AvSetDisplayMode */
             gpu_display_mode((uint32_t)atoi(getenv("PANTALLA")), false);
         }

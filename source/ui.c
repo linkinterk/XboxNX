@@ -1373,6 +1373,9 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             fprintf(f, "Vulkan · se dibuja a %.0fx%.0f%s · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir) · "
                        "vblank adelantado a la gráfica: %u veces (%.0f ms del juego)\n",
                     640 * sx, 480 * sy, s->detalle ? ", texturas nítidas" : "", a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad, ad, (double)an / 1e6);
+            if (gpu_stats()->aire) { /* v0.20.75 */
+                fprintf(f, "Efectos de cámara que no se dibujan (aire caliente y suavizado): %u veces\n", gpu_stats()->aire);
+            }
             if (hd_modo_actual()) { /* v0.20.74 */
                 HdStats q;
                 hd_stats(&q);
