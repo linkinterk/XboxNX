@@ -1446,6 +1446,14 @@ static bool vs_cpu(const GpuDraw *d, const VsProg *p, const float *pk, uint32_t 
     return true;
 }
 
+/* v0.20.77: ver rafaga() */
+#ifndef RAFAGA
+#define RAFAGA 2000u
+#define RAFAGA_CADA 300u /* cuadros, entre una y otra */
+#endif
+static uint32_t s_raf_base, s_raf_ant = ~0u, s_raf_fin;
+static uint64_t s_raf_t; /* 0: no */
+
 /* v0.20.25: un cuadro con cientos de dibujos que leen lo que están dibujando
  * (Conker, al empezar un nivel): qué son, para vulkan.txt. Unos pocos seguidos,
  * tres veces por sesión. */
@@ -1455,10 +1463,17 @@ static void se_lee_log(const GpuDraw *d, const VsProg *p, const float *pk, uint3
     if (cual != s_frame) {
         cual = s_frame, antes = g_vkr_perf.live, van = 0;
     }
-    if (veces >= 3 || van >= 14 || g_vkr_perf.live - antes < 100 || (p && !pk)) {
+    static unsigned raf_van;
+    const uint32_t rn = (uint32_t)g_st->draws - s_raf_base;
+    const bool raf = raf_van < 30 && s_raf_ant < 300 && rn > RAFAGA / 2 && rn % 41 == 0 && !(p && !pk); /* v0.20.77: una muestra */
+    if (!raf && (veces >= 3 || van >= 14 || g_vkr_perf.live - antes < 100 || (p && !pk))) {
         return;
     }
-    if (!van) {
+    if (raf) {
+        if (!raf_van++) {
+            vk_say("[VK] cuadro %u: más de %u dibujos de golpe; algunos:\n", (unsigned)s_frame, RAFAGA / 2);
+        }
+    } else if (!van) {
         vk_say("[VK] cuadro %u: muchos dibujos leen su propio destino; algunos seguidos:\n", (unsigned)s_frame);
     }
     const float *v = p ? (n <= 256 && vs_cpu(d, p, pk, n) ? s_tv : NULL) : d->verts;
@@ -1478,7 +1493,9 @@ static void se_lee_log(const GpuDraw *d, const VsProg *p, const float *pk, uint3
     }
     vk_say("[VK]   en %08X %dx%d prim %u, %u vértices, %.0f,%.0f a %.0f,%.0f, mezcla %d %X/%X, z %d%d, programa %016llX,%s\n", d->color_pa, d->w, d->h,
            d->prim, n, x0, y0, x1, y1, d->blend, d->sfac, d->dfac, d->dtest, d->dmask, (unsigned long long)d->vs_key, t);
-    veces += ++van == 14; /* y ya está, en este cuadro */
+    if (!raf) {
+        veces += ++van == 14; /* y ya está, en este cuadro */
+    }
 }
 
 /* v0.20.71: el NV2A pinta el punto donde empieza cada línea; aquí, en una esquina,
@@ -1800,11 +1817,29 @@ static void read_main(uint32_t pa, uint32_t turno)
     to_ram(pa, s_pitch, s_b16, s_pix, turno);
 }
 
+/* v0.20.77: de casi nada a miles de dibujos por cuadro: el juego prepara sus materiales
+ * dibujándolos todos. Doom 3, al pulsar Start y en cada nivel: 11000 dibujos en cuatro
+ * cuadros, encimados, que a 1080p eran 3 segundos de gráfica. Los que siguen al primero
+ * van a la resolución del Xbox, 7 veces menos puntos, hasta que se calma o pasan 4 s. */
+static void rafaga(void)
+{
+    const uint32_t d = (uint32_t)g_st->draws, n = d - s_raf_base;
+    s_raf_base = d;
+    if (!s_raf_t && n > RAFAGA && s_raf_ant < 300 && s_frame - s_raf_fin >= RAFAGA_CADA) {
+        s_raf_t = ns_now();
+        vk_say("[VK] cuadro %u: %u dibujos de golpe: por un rato, a 640x480\n", (unsigned)s_frame, n);
+    } else if (s_raf_t && (n < 1000 || ns_now() - s_raf_t > 4000000000ull)) {
+        s_raf_t = 0;
+        s_raf_fin = s_frame;
+    }
+    s_raf_ant = n;
+}
+
 /* Entre cuadros: la resolución y el tamaño de la ventana (rehace el destino, con lo que tenía). */
 static void cambia_medida(void)
 {
     float sx, sy;
-    res_escala((int)s_want_paso, s_fill, &sx, &sy);
+    res_escala(s_raf_t ? 0 : (int)s_want_paso, s_fill, &sx, &sy);
     if (a_w == s_win_w && a_h == s_win_h && a_sx == sx && a_sy == sy) {
         return;
     }
@@ -1840,6 +1875,7 @@ static void show_main(uint32_t pa, uint32_t turno)
         vk_say("[VK] pantalla directa\n");
     }
     /* entre cuadros: la escala y el tamaño de la ventana (rehace el destino) */
+    rafaga();
     cambia_medida();
     vkr_set_aniso(V, s_detalle); /* v0.20.56 */
     {
@@ -1872,6 +1908,7 @@ void gvk_flush_surface_async(uint32_t pa, uint32_t turno)
         } else {
             read_main(pa, turno);
 #ifndef __SWITCH__
+            rafaga();
             cambia_medida(); /* pruebas en la PC (tools/replay.c, PASO) */
 #endif
         }

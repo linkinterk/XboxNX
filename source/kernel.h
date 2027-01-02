@@ -294,6 +294,10 @@ typedef struct Kernel {
     uint32_t bajadas, baja_n;
     uint64_t baja_t;
     bool baja_gira;
+    /* v0.20.77: el tiempo de verdad que el juego pasa preguntando si ya toca (kps_idle_skip),
+     * para el reloj automático, y cómo terminan esas preguntas (resumen.txt) */
+    uint64_t pregunta_t, pregunta_ns, salto_ns;
+    uint32_t preg_otro, preg_sd, preg_pb, preg_salto;
     uint64_t carga_ns;           /* lo que se le sumó en total */
     /* v0.20.52: el vblank que solo la gráfica espera, antes (kps_adelanta_flip) */
     uint64_t cpu_ns;             /* tiempo del juego en instrucciones (sin esperas) */

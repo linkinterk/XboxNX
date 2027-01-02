@@ -16,6 +16,7 @@
 #include "apu/apu.h"
 #include "hw.h"
 #include "kernel.h"
+#include "prof.h"
 #define EXC_SOLO_ENTRADAS
 #include "excepciones.h"
 
@@ -1013,11 +1014,20 @@ bool kps_espera_dsp(Kernel *k, uint32_t va)
     return true;
 }
 
+/* v0.20.77: entre una pregunta y la otra, seguidas: eso también le sobra al procesador.
+ * Doom 3 espera a cada cuadro preguntando 16000 veces por segundo, y el reloj automático
+ * solo contaba lo dormido: lo dejaba al máximo con un tercio del tiempo libre. */
+#define PREGUNTA_NS 80000u
 void kps_idle_skip(Kernel *k, bool own)
 {
     if (k->in_isr) {
         return;
     }
+    const uint64_t ya = prof_now_ns();
+    if (ya - k->pregunta_t < PREGUNTA_NS) {
+        k->pregunta_ns += ya - k->pregunta_t;
+    }
+    k->pregunta_t = ya;
     if (k->in_dpc) {
         /* v0.20.24: un DPC que espera (DirectSound, el aviso de una voz que
          * apaga): nadie más corre mientras tanto, solo el hardware */
@@ -1038,6 +1048,7 @@ void kps_idle_skip(Kernel *k, bool own)
     for (int i = 0; i < K_MAX_THREADS; i++) {
         const KThread *t = &k->threads[i];
         if (i != k->cur && t->state == KT_READY && !t->suspend && t->priority >= prio) {
+            k->preg_otro++;
             return; /* otro hilo (de igual o más prioridad) puede usar el tiempo */
         }
     }
@@ -1048,6 +1059,7 @@ void kps_idle_skip(Kernel *k, bool own)
         return; /* v0.20.35: salvo que lleven mucho sin correr */
     }
     if (kio_async_pending()) {
+        k->preg_sd++;
         /* v0.18.71: con una lectura de la SD en curso el tiempo no salta: corre
          * como el de verdad. v0.20.41: antes solo daba vueltas, y cada una
          * suma unos ns: el menú de Halo 2, que espera al vblank en un bucle y
@@ -1069,6 +1081,7 @@ void kps_idle_skip(Kernel *k, bool own)
         return;
     }
     if (hw_pfifo_busy()) {
+        k->preg_pb++;
         /* v0.22.10: Halo 2 termina cada cuadro esperando al vblank en un bucle
          * (12B330, la cuenta de su .data). Se le hacía esperar de verdad lo que
          * al hilo del push buffer le faltaba (~16 ms de cada cuadro), aunque no
@@ -1105,6 +1118,8 @@ void kps_idle_skip(Kernel *k, bool own)
         uint64_t cap = k->now_ns + 20000000u;
         k->now_ns = next < cap ? next : cap;
         k->idle_ns_skipped += k->now_ns - before;
+        k->preg_salto++;
+        k->salto_ns += k->now_ns - before;
     }
 }
 

@@ -6458,10 +6458,12 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
  * over everything it reaches: its first frames in a level took the GPU 2 to 4 seconds
  * each, and once it did not come back for a minute and took the console's screen service
  * with it. What a frame may spend on it, in pixels: past that, the draw is left out (a
- * wall or a light that shows up a moment later). */
-#define UBER_LUZ (800u << 10)           /* passes that only add or only write alpha */
-#define UBER_TODO (3u << 20)
-#define UBER_CHICO (8u << 10)
+ * wall or a light that shows up a moment later). v0.20.77: on the console that was still
+ * 1.2 s for 3 million pixels of Doom 3's lights: six times less, and a material of fewer
+ * stages counts for less. */
+#define UBER_LUZ (128u << 10)           /* passes that only add or only write alpha */
+#define UBER_TODO (512u << 10)
+#define UBER_CHICO (2u << 10)
 static int s_stale;
 static int uber_waits(VkrContext *c, const VkrVertex *v, const uint32_t *idx, uint32_t nidx, const VkrDrawState *st)
 {
@@ -6489,11 +6491,17 @@ static int uber_waits(VkrContext *c, const VkrVertex *v, const uint32_t *idx, ui
             float t = fabsf((b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1])) * 0.5f;
             area += t < lleno ? t : lleno;       /* (not a number too: behind the camera) */
         }
-        area *= c->scale * c->scale_x;
+        {   /* the combiner stages it goes through and the textures it reads, of the 13 it can */
+            uint32_t n = st->u.rc_seen ? st->u.control & 255u : 1u, t;
+            n = 1u + (n > 8u ? 8u : n);
+            for (t = 0; t < 4; t++)
+                n += (st->u.stage_program >> (t * 5u) & 31u) != 0;
+            area *= c->scale * c->scale_x * (float)n / 13.0f;
+        }
         px = area < 1e9f ? (uint32_t)area : 1000000000u;
-        wait = px > UBER_CHICO && (gasto > UBER_TODO || px > UBER_TODO || (luz && (gasto > UBER_LUZ || px > UBER_LUZ)));
+        wait = px > UBER_CHICO && (px > UBER_TODO || gasto + px > (luz ? UBER_LUZ : UBER_TODO));
         if (!wait)
-            gasto += px < UBER_TODO ? px : UBER_TODO;
+            gasto += px;
     }
     if (luz) {
         if (st->write_mask == 8)

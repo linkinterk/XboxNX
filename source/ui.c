@@ -1300,6 +1300,15 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                 }
             }
         }
+        if (s->run && s->run->k) { /* v0.20.77: cuánto pasa el juego preguntando si ya toca, y cómo terminan esas preguntas */
+            static uint64_t p_pn, p_sn;
+            static unsigned p_po, p_ps, p_pp, p_pj;
+            const Kernel *kk = s->run->k;
+            fprintf(f, "Esperando a preguntas: %.1f s de estos 30 · había otro hilo %u, leyendo la SD %u, el push buffer en marcha %u, saltó al próximo aviso %u (%.1f s del juego)\n",
+                    (double)RDELTA(kk->pregunta_ns, p_pn) / 1e9, RDELTA(kk->preg_otro, p_po), RDELTA(kk->preg_sd, p_ps), RDELTA(kk->preg_pb, p_pp),
+                    RDELTA(kk->preg_salto, p_pj), (double)RDELTA(kk->salto_ns, p_sn) / 1e9);
+            p_pn = kk->pregunta_ns, p_sn = kk->salto_ns, p_po = kk->preg_otro, p_ps = kk->preg_sd, p_pp = kk->preg_pb, p_pj = kk->preg_salto;
+        }
         if (gpu_vulkan()) { /* v0.21.0 */
             static unsigned p_ru, p_rk;
             unsigned ru = RDELTA(sw_pk_reused(), p_ru), rk = RDELTA(gs->vk_reused, p_rk);

@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.77
+
+- **El menú de Doom 3 sale antes al pulsar Start.** En ese momento, y al entrar a cada nivel, el juego prepara sus materiales dibujándolos todos de golpe: 11000 dibujos en cuatro cuadros, unos encima de otros. A 1080p eran unos 3 segundos de gráfica. Ahora, mientras dura esa ráfaga, se dibuja a la resolución del Xbox, y después vuelve sola a la tuya. Vale para cualquier juego que haga lo mismo.
+- **Luces y efectos nuevos:** el tope de la 0.20.76 todavía dejaba cuadros de más de un segundo. Ahora es seis veces más bajo, y cuenta también qué tan complicado es cada efecto.
+- **Menos ventilador en juegos como Doom 3.** El juego espera a cada cuadro preguntando miles de veces por segundo si ya toca, y XboxNX contaba eso como trabajo: dejaba el procesador al máximo con un tercio del tiempo libre. Ahora lo cuenta como tiempo libre y baja la velocidad.
+
+*Doom 3's main menu comes up sooner after pressing Start, less stutter the first time a light appears, and lower CPU clocks when a game is only waiting for the next frame.*
+
 ## 0.20.76
 
 - **Cargar partidas, mucho más rápido en algunos juegos.** Si una instrucción del juego empezaba en una página de memoria y terminaba en la siguiente, XboxNX la hacía con el método lento, y costaba como cien. Casi nunca importa, pero en Doom 3 caía justo en medio del bucle que más se usa al cargar: la pantalla de carga iba a 3 cuadros por segundo. Ahora va con el resto del código rápido. En la prueba, ese bucle corre 30 veces más rápido. **Vale para todos los juegos.**

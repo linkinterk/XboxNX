@@ -341,3 +341,9 @@ página) y funciones partidas en `tests/vueltas_test.c`. (2) `uber_waits` (`sour
 que interpreta los combinadores mientras compila el suyo; las pasadas que solo suman luz, menos. Si se deja una que escribe la alfa, también la que suma por
 esa alfa. `XBOXNX_UBER=0`. (3) `sin_color`: sin máscara de color (o mezcla 0/1) y sin nada que descarte, pipeline sin fragment shader (key[8] = 2).
 `XBOXNX_SIN_COLOR=0`. (4) `dando_vueltas` (`source/kps.c`): con más de un KfLowerIrql por microsegundo y casi sin dibujar, el reloj del juego sigue al de verdad.
+
+v0.20.77 (Doom 3 con la 0.20.76: 30.0 FPS fijos 8 minutos, cargar 11 s en vez de 43). (1) `rafaga` (`source/gpu_vk.c`): más de 2000 dibujos en un cuadro
+cuando el anterior tenía menos de 300; los que siguen, a 640x480 hasta que bajen de 1000 o pasen 4 s, y no otra vez en 300 cuadros. Una muestra de esos
+dibujos va a vulkan.txt («de golpe; algunos»). (2) `uber_waits`: el tope eran 3 millones de píxeles y en la consola 1.2 s; ahora 512K, pesados por etapas de
+combinador y texturas (de 13). (3) `pregunta_ns` (`source/kps.c`): el tiempo entre dos `kps_idle_skip` seguidos (menos de 80 µs) cuenta como libre para
+`reloj_auto`. resumen.txt: «Esperando a preguntas», y cómo terminan.

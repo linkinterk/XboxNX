@@ -48,7 +48,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.76"
+#define APP_VER   "0.20.77"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -969,7 +969,7 @@ static void reloj_tick(void)
         clocks_cpu(n - 1);
         return;
     }
-    clocks_cpu(reloj_auto(&g_relojauto, prof_now_ns() / 1000000u, g_kernel.now_ns, hw_paced_ns(), mhz, n));
+    clocks_cpu(reloj_auto(&g_relojauto, prof_now_ns() / 1000000u, g_kernel.now_ns, hw_paced_ns() + g_kernel.pregunta_ns, mhz, n)); /* v0.20.77: y lo que pregunta */
 }
 
 static void direct_display(void)
