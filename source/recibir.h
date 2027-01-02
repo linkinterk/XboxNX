@@ -20,6 +20,7 @@
 #define XBOXNX_RECIBIR_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define REC_WEB 8080
@@ -68,6 +69,11 @@ bool recibir_abierto(void);
 void recibir_info(RecInfo *o);
 /* Deja de atender (lo que estaba a medias queda guardado). Devuelve cuántos juegos llegaron. */
 int recibir_cierra(void);
+
+/* v0.20.81: dónde quedan las imágenes de fondo que se mandan desde la página (antes de
+ * abrir; NULL: no se aceptan), y la última que llegó (una sola vez cada una). */
+void recibir_fondos(const char *dir);
+bool recibir_fondo(char *o, size_t n);
 
 /* Un nombre de archivo que sirva para la tarjeta, o false (no es .iso, .xiso, .zip ni .7z). */
 bool recibir_nombre(const char *s, char *o);

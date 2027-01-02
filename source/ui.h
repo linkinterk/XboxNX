@@ -88,6 +88,10 @@ typedef struct UiState {
     int menu_tab, menu_row, menu_n;
     UiMenuRow menu_rows[UI_MENU_ROWS];
     char menu_note[260];
+    uint8_t fondo;           /* v0.20.81: fondo.h; el que toca */
+    uint32_t ms;             /* v0.20.81: el reloj de las animaciones; 0: todo en su sitio, sin animar */
+    uint32_t amb;            /* ...y el del fondo, que se detiene al rato de no tocar nada */
+    float lanza;             /* de 0 a 1: la portada del juego elegido va al centro */
     float rueda;             /* v0.20.80: por dónde va la rueda de juegos (retro), hacia sel */
     volatile bool usb_falta; /* v0.20.79: el juego espera a que vuelva su memoria USB */
     unsigned usb_sale;       /* ...y cuánto llevan apretando B para dejarlo, de 0 a 100 */
@@ -153,6 +157,8 @@ int ui_run_rows(void);
 int ui_stage_count(void);
 int ui_stage_rows(void);
 /* Índice de la tarjeta bajo (x, y) en la biblioteca, o -1 (pantalla táctil). */
+/* v0.20.81: ¿quedó algo moviéndose en el último dibujo? (hay que dibujar otra vez) */
+bool ui_mueve(void);
 int ui_card_at(const UiState *s, int x, int y);
 /* v0.20.53: cuál de las dos partidas hay en (x, y), o -1. */
 int ui_partida_at(int x, int y);

@@ -2,6 +2,18 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.81
+
+- **Fondos, y puedes poner el tuyo.** En Menú → General → Fondo: Ondas, Neón, Aurora, Liso o una imagen tuya. Hay dos formas de ponerla:
+  - **Desde el teléfono:** en Pasar juegos por Wi-Fi, la página tiene ahora «Mandar una imagen». Llega ya recortada a la pantalla y queda puesta.
+  - **En la SD:** un JPG o PNG en `switch/XboxNX/fondos`. Se ajusta sola, también las fotos de teléfono en vertical.
+- **Animaciones en las dos apariencias.** Las pantallas pasan de una a otra con un fundido, el menú sube hasta su sitio, lo elegido se desliza, y al pulsar A la portada del juego va al centro y se queda ahí mientras carga.
+  - **Moderna:** las tarjetas entran una tras otra, el marco va de una a otra y un destello cruza la elegida.
+  - **Retro:** el piso de neón avanza, las estrellas parpadean y de vez en cuando pasa una fugaz. Los juegos entran desde los lados y el elegido flota.
+- **Para no gastar de más,** el fondo se queda quieto al medio minuto de no tocar nada, y en la biblioteca el procesador va más lento. Jugando, nada de esto se dibuja. Con `animaciones=0` en `ajustes.txt`, nada se mueve.
+
+*Backgrounds, including your own picture (send it from your phone on the Transfer games page, or put it in `switch/XboxNX/fondos`), and animations for both looks.*
+
 ## 0.20.80
 
 - **Dos apariencias para elegir: Moderna y Retro.** En Menú → General → Apariencia. Moderna es la de siempre. Retro es nueva y propia de XboxNX: una noche de neón, con tus juegos en una rueda y el elegido al frente. Con ← y → gira, y con ↑ y ↓ salta de cinco en cinco. También se toca. Los colores cambian en todas las pantallas y en el menú dentro del juego.

@@ -159,6 +159,7 @@ int main(int argc, char **argv)
     if (getenv("VOZ")) { /* v0.20.38: puerto UDP para encontrarse, y el nombre */
         recibir_prueba_voz(atoi(getenv("VOZ")), "127.255.255.255", getenv("NOMBRE") ? getenv("NOMBRE") : "Switch");
     }
+    recibir_fondos(getenv("FONDOS"));
     if (!recibir_abre(argv[1], getenv("VOZ") ? "0.20.38" : "prueba", argc > 6 ? argv[6] : NULL)) {
         return 1;
     }
@@ -172,6 +173,10 @@ int main(int argc, char **argv)
         }
         for (int i = 0; i < f.notras; i++) {
             printf("|otra=%s;%s;%s;%d", f.otra[i].ip, f.otra[i].nombre, f.otra[i].version, f.otra[i].puerto);
+        }
+        char fo[REC_NOMBRE];
+        if (recibir_fondo(fo, sizeof(fo))) {
+            printf("|fondo=%s", fo);
         }
         printf("\n");
         fflush(stdout);

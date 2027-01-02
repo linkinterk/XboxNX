@@ -95,6 +95,7 @@ typedef struct Con {
     uint8_t *chico;                   /* v0.20.33: un dato de Insignia, que cabe en la memoria */
     size_t nchico;
     char dato[32];
+    bool foto;                        /* v0.20.81: es una imagen de fondo, con el nombre en lista */
     /* FTP */
     int pfd, dfd, que;
     char *lista;
@@ -117,6 +118,7 @@ static struct {
     char ip_visto[24];
     pthread_mutex_t mx;               /* lo que ve la pantalla */
     RecInfo info;
+    char fondos[256], fondo[REC_NOMBRE]; /* v0.20.81: la carpeta de las imágenes, y la última que llegó */
 } R = {.web = -1, .ftp = -1, .mx = PTHREAD_MUTEX_INITIALIZER};
 
 static struct {
@@ -233,7 +235,7 @@ static const char *extension(const char *n)
     return d && (!strcasecmp(d, ".iso") || !strcasecmp(d, ".xiso")) ? d : NULL;
 }
 
-bool recibir_nombre(const char *s, char *o)
+static bool nombre_sano(const char *s, char *o)
 {
     for (const char *p = s; *p; p++) { /* sin carpetas */
         if (*p == '/' || *p == '\\') {
@@ -254,6 +256,14 @@ bool recibir_nombre(const char *s, char *o)
         o[i] = (unsigned char)s[i] < 32 || s[i] == 127 || strchr("<>:\"|?*", s[i]) ? '_' : s[i];
     }
     o[n] = 0;
+    return true;
+}
+
+bool recibir_nombre(const char *s, char *o)
+{
+    if (!nombre_sano(s, o)) {
+        return false;
+    }
     const char *e = extension(o);
     return (e && e != o) || arc_nombre(o);
 }
@@ -1636,8 +1646,115 @@ static bool dato_pone(const char *n, const uint8_t *b, size_t t)
     return ok;
 }
 
+/* ---- v0.20.81: una imagen para el fondo ----
+ * La página ya la recorta y la achica en el teléfono: llega un JPG de menos de 1 MB. */
+
+#define FOTO_MAX (8u << 20)
+
+void recibir_fondos(const char *dir) { snprintf(R.fondos, sizeof(R.fondos), "%s", dir ? dir : ""); }
+
+bool recibir_fondo(char *o, size_t n)
+{
+    pthread_mutex_lock(&R.mx);
+    bool hay = R.fondo[0] != 0;
+    if (hay) {
+        snprintf(o, n, "%s", R.fondo);
+        R.fondo[0] = 0;
+    }
+    pthread_mutex_unlock(&R.mx);
+    return hay;
+}
+
+static void foto_llego(Con *c)
+{
+    const uint8_t *b = c->chico;
+    const bool png = c->nchico > 8 && !memcmp(b, "\x89PNG\r\n\x1a\n", 8), jpg = c->nchico > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
+    char n[REC_NOMBRE], p[sizeof(R.fondos) + REC_NOMBRE + 8], x[sizeof(p) + 8];
+    uint64_t m;
+    const char *pu = strrchr(c->lista, '.');
+    const int l = pu && pu != c->lista ? (int)(pu - c->lista) : (int)strlen(c->lista);
+    bool ok = png || jpg;
+    const bool fue = ok;
+    for (int i = 1; ok && i < 100; i++) { /* los teléfonos les ponen a todas el mismo nombre */
+        char cual[8] = "";
+        if (i > 1) {
+            snprintf(cual, sizeof(cual), "-%d", i);
+        }
+        snprintf(n, sizeof(n), "%.*s%s.%s", l > 150 ? 150 : l, c->lista, cual, png ? "png" : "jpg");
+        snprintf(p, sizeof(p), "%s/%s", R.fondos, n);
+        if (!mide(p, &m)) {
+            break;
+        }
+    }
+    if (ok) {
+        mkdir(R.fondos, 0777);
+        snprintf(x, sizeof(x), "%s.tmp", p);
+        FILE *f = fopen(x, "wb");
+        ok = f && fwrite(b, 1, c->nchico, f) == c->nchico;
+        ok = f && fclose(f) == 0 && ok;
+        if (ok) {
+            remove(p); /* solo si ya había cien */
+        }
+        ok = ok && rename(x, p) == 0;
+        if (!ok) {
+            remove(x);
+        }
+    }
+    free(c->chico);
+    free(c->lista);
+    c->chico = NULL, c->lista = NULL, c->foto = false;
+    if (ok) {
+        pthread_mutex_lock(&R.mx);
+        snprintf(R.fondo, sizeof(R.fondo), "%s", n);
+        pthread_mutex_unlock(&R.mx);
+        responde(c, 200, "application/json", "{}", 2);
+    } else if (!fue) {
+        responde_err(c, 400, "Eso no es una imagen JPG o PNG");
+    } else {
+        responde_err(c, 500, "No se pudo guardar en la tarjeta SD");
+    }
+}
+
+static void web_foto(Con *c, char *q, size_t cab)
+{
+    char v[64], n[REC_NOMBRE], crudo[REC_NOMBRE * 2];
+    cabecera(c->in, "Content-Length", v, sizeof(v));
+    const uint64_t t = strtoull(v, NULL, 10);
+    if (!R.fondos[0]) {
+        responde_err(c, 404, "No existe");
+        return;
+    }
+    if (!consulta(q, "n", crudo, sizeof(crudo)) || !nombre_sano(crudo, n) || t < 64 || t > FOTO_MAX) {
+        responde_err(c, 400, "Eso no es una imagen JPG o PNG");
+        return;
+    }
+    c->chico = malloc((size_t)t);
+    c->lista = strdup(n);
+    if (!c->chico || !c->lista) {
+        free(c->chico);
+        free(c->lista);
+        c->chico = NULL, c->lista = NULL;
+        responde_err(c, 500, "No se pudo guardar en la tarjeta SD");
+        return;
+    }
+    size_t ya = c->nin - cab;
+    ya = ya > t ? (size_t)t : ya;
+    memcpy(c->chico, c->in + cab, ya);
+    c->foto = true;
+    c->nchico = (size_t)t;
+    c->falta = t - ya;
+    c->fase = W_CHICO;
+    if (!c->falta) {
+        foto_llego(c);
+    }
+}
+
 static void dato_llego(Con *c)
 {
+    if (c->foto) {
+        foto_llego(c);
+        return;
+    }
     bool ok = dato_pone(c->dato, c->chico, c->nchico);
     memset(c->chico, 0, c->nchico);
     free(c->chico);
@@ -1728,6 +1845,10 @@ static void web_pide(Con *c, size_t cab)
             responde_err(c, 403, "Eso solo se puede desde la página de XboxNX");
             return;
         }
+    }
+    if (post && !strcmp(u2, "/fondo")) {
+        web_foto(c, q, cab);
+        return;
     }
     if (!strncmp(u2, "/insignia", 9)) {
         web_insignia(c, u2, q, post, cab);
@@ -2436,6 +2557,7 @@ bool recibir_abre(const char *dir, const char *version, const char *insignia)
     snprintf(R.insignia, sizeof(R.insignia), "%s", insignia ? insignia : "");
     mkdir(dir, 0777);
     memset(&R.info, 0, sizeof(R.info));
+    R.fondo[0] = 0;
     memset(X.que, 0, sizeof(X.que));
     X.on = false;
     X.mirar = true; /* lo que quedó de otro día */

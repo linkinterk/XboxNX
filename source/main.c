@@ -20,6 +20,7 @@
 #include "idioma.h"
 #include "gfx.h"
 #include "kernel.h"
+#include "fondo.h"
 #include "memusb.h"
 #include "net.h"
 #include "cafe.h"
@@ -50,7 +51,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.80"
+#define APP_VER   "0.20.81"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -225,6 +226,12 @@ static void limite_poner(unsigned titulo, unsigned v)
 static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
 static unsigned g_tema; /* v0.20.80: 0, moderna; 1, retro */
+/* v0.20.81: el fondo: 0, el del tema; 1 a 4, los de fondo.h; 5, una imagen de fondos/ */
+#define FONDOS_MIOS 5
+static const Fondo k_fondos[FONDOS_MIOS] = {FONDO_N, FONDO_ONDAS, FONDO_NEON, FONDO_AURORA, FONDO_LISO};
+static unsigned g_fondo;
+static char g_fondo_img[200];
+static bool g_anima = true; /* animaciones=0 en ajustes.txt: nada se mueve */
 static bool g_reloj_auto = true; /* v0.20.69: el procesador, solo lo que haga falta */
 static RelojAuto g_relojauto;
 static RelojGpu g_relojgpu; /* v0.20.78 */
@@ -268,6 +275,10 @@ static void ajustes_guardar(void)
         fprintf(f, "l3r3_datos=%d\n", g_l3r3 ? 1 : 0); /* v0.20.62 */
         fprintf(f, "cafe_visto=%d\n", g_cafe_visto ? 1 : 0); /* v0.20.63 */
         fprintf(f, "tema=%u\n", g_tema); /* v0.20.80 */
+        fprintf(f, "fondo=%u\nanimaciones=%d\n", g_fondo, g_anima ? 1 : 0); /* v0.20.81 */
+        if (g_fondo_img[0]) {
+            fprintf(f, "fondo_imagen=%s\n", g_fondo_img);
+        }
         fprintf(f, "reloj_auto=%d\n", g_reloj_auto ? 1 : 0); /* v0.20.69 */
         fprintf(f, "aire_caliente=%d\n", g_aire ? 1 : 0); /* v0.20.75 */
         fprintf(f, "sonido_propio=%d\n", sound_propio() ? 1 : 0); /* v0.20.67 */
@@ -363,6 +374,13 @@ static void ajustes_leer(void)
             g_aire = v != 0;
         } else if (sscanf(line, "tema=%u", &v) == 1 && v < UI_TEMAS) { /* v0.20.80 */
             g_tema = v;
+        } else if (sscanf(line, "fondo=%u", &v) == 1 && v <= FONDOS_MIOS) { /* v0.20.81 */
+            g_fondo = v;
+        } else if (sscanf(line, "animaciones=%u", &v) == 1) {
+            g_anima = v != 0;
+        } else if (!strncmp(line, "fondo_imagen=", 13)) {
+            line[strcspn(line, "\r\n")] = 0;
+            snprintf(g_fondo_img, sizeof(g_fondo_img), "%.199s", line + 13);
         } else if (sscanf(line, "reloj_auto=%u", &v) == 1) {
             g_reloj_auto = v != 0;
         } else if (sscanf(line, "sonido_propio=%u", &v) == 1) {
@@ -995,7 +1013,12 @@ static void reloj_tick(void)
     const int n = clocks_escalones(&mhz);
     if (!g_reloj_auto || clocks_otro() || g_limauto.en30 || !jugando) {
         g_relojauto.listo = false;
-        clocks_cpu(n - 1);
+        /* v0.20.81: viendo la lista no hace falta tanto (al elegir un juego, al máximo) */
+        int q = n - 1;
+        while (g_reloj_auto && !clocks_otro() && g_ui.screen == UI_LIBRARY && q > 0 && mhz[q - 1] >= 1224) {
+            q--;
+        }
+        clocks_cpu(q);
         return;
     }
     clocks_cpu(reloj_auto(&g_relojauto, prof_now_ns() / 1000000u, g_kernel.now_ns, hw_paced_ns() + g_kernel.pregunta_ns, mhz, n)); /* v0.20.77: y lo que pregunta */
@@ -1354,6 +1377,118 @@ static void scan_games(void)
     g_ui.screen = UI_LIBRARY;
 }
 
+/* ---- v0.20.81: fondos y animaciones ---- */
+
+#define DIR_FONDOS DIR_APP "fondos"
+#define MAX_FONDOS 64
+static char g_fondos[MAX_FONDOS][200]; /* las imágenes de fondos/, en orden */
+static int g_nfondos;
+
+static int cmp_fondos(const void *a, const void *b) { return strcasecmp(a, b); }
+
+static void fondos_lista(void)
+{
+    g_nfondos = 0;
+    DIR *d = opendir(DIR_FONDOS);
+    struct dirent *e;
+    while (d && g_nfondos < MAX_FONDOS && (e = readdir(d))) {
+        if (fondo_nombre(e->d_name) && strlen(e->d_name) < sizeof(g_fondos[0])) {
+            snprintf(g_fondos[g_nfondos++], sizeof(g_fondos[0]), "%s", e->d_name);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    qsort(g_fondos, (size_t)g_nfondos, sizeof(g_fondos[0]), cmp_fondos);
+}
+
+/* El que toca, ya cargado. Si la imagen no está o no se puede leer, el del tema. */
+static void fondo_aplica(void)
+{
+    Fondo f = g_fondo < FONDOS_MIOS ? k_fondos[g_fondo] : FONDO_IMAGEN;
+    if (f == FONDO_IMAGEN) {
+        char p[300];
+        snprintf(p, sizeof(p), DIR_FONDOS "/%s", g_fondo_img);
+        if (!g_fondo_img[0] || !fondo_abre(p, DIR_APP "fondo_listo.bin")) {
+            f = FONDO_N;
+        }
+    }
+    g_ui.fondo = (uint8_t)(f != FONDO_N ? f : g_tema ? FONDO_NEON : FONDO_ONDAS);
+}
+
+/* El siguiente o el anterior: los de XboxNX y después los de la SD */
+static void fondo_cambia(int d)
+{
+    fondos_lista();
+    int i = (int)g_fondo;
+    if (g_fondo >= FONDOS_MIOS) {
+        i = FONDOS_MIOS;
+        for (int k = 0; k < g_nfondos; k++) {
+            i = !strcmp(g_fondos[k], g_fondo_img) ? FONDOS_MIOS + k : i;
+        }
+    }
+    i = (i + d + FONDOS_MIOS + g_nfondos) % (FONDOS_MIOS + g_nfondos);
+    g_fondo = i < FONDOS_MIOS ? (unsigned)i : FONDOS_MIOS;
+    if (i >= FONDOS_MIOS) {
+        snprintf(g_fondo_img, sizeof(g_fondo_img), "%s", g_fondos[i - FONDOS_MIOS]);
+    }
+    fondo_aplica();
+}
+
+static u64 g_toco;    /* la última vez que se tocó algo */
+static u64 g_dibujo;  /* el último dibujo desde el bucle principal */
+static bool g_ambiente;
+
+/* ¿El fondo se mueve ahora? Al medio minuto de no tocar nada se queda quieto. */
+static bool ambiente(void)
+{
+    return g_anima && g_ui.screen == UI_LIBRARY && !g_ui.menu && (g_ui.fondo != FONDO_LISO || g_tema) && g_ui.fondo != FONDO_N &&
+           (g_ui.fondo != FONDO_IMAGEN || g_tema) && armTicksToNs(armGetSystemTick() - g_toco) < 30000000000ull;
+}
+
+/* Un dibujo desde el bucle principal: con el reloj puesto, lo que cambió se anima */
+static void presenta(void)
+{
+    const u64 ya = armGetSystemTick();
+    const unsigned pasa = (unsigned)(armTicksToNs(ya - g_dibujo) / 1000000u);
+    if (ambiente()) {
+        g_ui.amb += g_ambiente && pasa < 200 ? pasa : 16;
+        g_ambiente = true;
+    } else {
+        g_ambiente = false;
+    }
+    g_dibujo = ya;
+    g_ui.ms = g_anima ? (uint32_t)(armTicksToNs(ya) / 1000000u) | 1u : 0;
+    present();
+    g_ui.ms = 0;
+}
+
+/* ¿Toca dibujar otra vez aunque no haya cambiado nada? */
+static bool anima_toca(void)
+{
+    if (g_ui.screen == UI_RUN && g_ui.run_screen) {
+        return false;
+    }
+    const u64 pasa = armTicksToNs(armGetSystemTick() - g_dibujo);
+    return g_anima && ((ui_mueve() && pasa > 12000000ull) || (ambiente() && pasa > 32000000ull));
+}
+
+/* La portada del juego elegido, al centro: un cuarto de segundo */
+static void anima_lanza(void)
+{
+    if (!g_anima || g_ui.screen != UI_LIBRARY) {
+        return;
+    }
+    const u64 t0 = armGetSystemTick();
+    for (float t = 0.02f; t < 1; t = (float)(armTicksToNs(armGetSystemTick() - t0) / 1000u) / 280000.0f) {
+        g_ui.lanza = t;
+        presenta();
+    }
+    g_ui.lanza = 1;
+    presenta();
+    g_ui.lanza = 0;
+}
+
 /* v0.20.80: la rueda de juegos, hacia el elegido. false: ya llegó */
 static bool rueda_gira(int sel)
 {
@@ -1415,6 +1550,11 @@ static void arrancar(void)
 
 static void jugar(void)
 {
+    if (g_cards[g_ui.sel].ok) {
+        const unsigned *m;
+        clocks_cpu(clocks_escalones(&m) - 1); /* v0.20.81: en la biblioteca va más lento */
+        anima_lanza();
+    }
     open_detail();
     if (!g_cards[g_ui.sel].ok) {
         return; /* la ficha dice por qué no se puede */
@@ -1712,6 +1852,7 @@ static void ver_versiones(void)
  * la red con la pantalla abierta, y mientras la consola no se duerme. */
 static void pasar_juegos(void)
 {
+    recibir_fondos(DIR_FONDOS);
     recibir_abre(GAMES_DIR, APP_VER, NULL);
     recibir_info(&g_ui.rec);
     appletSetAutoSleepDisabled(true);
@@ -1981,18 +2122,27 @@ static void menu_build(int act)
             if (HIT) {
                 g_tema = (g_tema + UI_TEMAS + (unsigned)d) % UI_TEMAS, save = true;
                 ui_tema(g_tema);
+                fondo_aplica();
                 g_ui.rueda = (float)g_ui.sel;
             }
             MENU_VAL(r, "%s", g_tema ? TR("Retro") : TR("Moderna"));
+            r = menu_add("Fondo", true, false); /* v0.20.81 */
+            if (HIT) {
+                fondo_cambia(d), save = true;
+            }
+            {
+                static const char *const n[FONDOS_MIOS] = {"El de la apariencia", "Ondas", "Neón", "Aurora", "Liso"};
+                MENU_VAL(r, "%.60s", g_fondo < FONDOS_MIOS ? TR(n[g_fondo]) : g_fondo_img);
+            }
+            if (sel == g_ui.menu_n - 1) {
+                snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s", TR("Para poner el tuyo: una imagen JPG o PNG en switch/XboxNX/fondos, o mándala en Pasar juegos por Wi-Fi."));
+            }
             save |= fila_idioma_menu(act && sel == g_ui.menu_n, d);
             r = menu_add("Idioma del Xbox", true, false);
             save |= fila_idioma(r, HIT, d);
             r = menu_add("Región del Xbox", true, false);
             save |= fila_region(r, HIT, d);
-            r = menu_add("Formato de pantalla", true, false);
-            TOGGLE(g_wide);
-            MENU_VAL(r, "%s", g_wide ? "16:9" : "4:3");
-        }
+        } /* (el formato de pantalla, en Pantalla) */
         if (g_avanzado) {
             r = menu_add("Velocidad del reloj", true, false);
             if (HIT) {
@@ -2507,7 +2657,7 @@ int main(int argc, char **argv)
     clocks_raise(); /* CPU 1785 MHz, memoria 1600, GPU de juego (al salir, como estaban) */
     sound_init(); /* 3h: el audio del Xbox por la Switch */
     ui_thread_start(); /* etapa 5: la pantalla en el núcleo 2 mientras se juega */
-    ajustes_leer(); ui_tema(g_tema); /* el reloj y los cuadros que dejaste la última vez */
+    ajustes_leer(); ui_tema(g_tema); mkdir(DIR_FONDOS, 0777); fondo_aplica(); /* el reloj y los cuadros que dejaste la última vez */
     imagen_aplicar();
     g_idioma_switch = idioma_del_xbox(idioma_switch());
     idioma_aplicar(); /* v0.20.72; y v0.18.84: idioma, región y pantalla */
@@ -2661,6 +2811,10 @@ int main(int argc, char **argv)
             dirty = true;
         }
 
+        if (k || tx >= 0 || (padGetButtons(&pad) & ~(u64)0)) { /* v0.20.81 */
+            g_toco = armGetSystemTick();
+        }
+        dirty |= anima_toca();
         dirty |= cafe_toca(); /* v0.20.63 */
         if (g_ui.cafe_aviso || g_ui.screen == UI_CAFE) { /* el humito, a unos 20 cuadros por segundo */
             unsigned ms = (unsigned)(armTicksToNs(armGetSystemTick() - g_cafe_t) / 1000000u);
@@ -2678,7 +2832,7 @@ int main(int argc, char **argv)
                 dirty = true;
             }
             if (dirty) {
-                present();
+                presenta();
                 dirty = false;
             }
             svcSleepThread(5000000ull);
@@ -2693,7 +2847,7 @@ int main(int argc, char **argv)
                 menu_build(0); /* la búsqueda de versiones o el envío avanzaron */
             }
             if (dirty) {
-                present();
+                presenta();
                 dirty = false;
             }
             svcSleepThread(5000000ull);
@@ -3006,6 +3160,13 @@ int main(int argc, char **argv)
             } else if (armTicksToNs(ya - visto) > 500000000ull) {
                 visto = ya;
                 recibir_info(&g_ui.rec);
+                char foto[200];
+                if (recibir_fondo(foto, sizeof(foto))) { /* v0.20.81: llegó una imagen: ya es el fondo */
+                    snprintf(g_fondo_img, sizeof(g_fondo_img), "%s", foto);
+                    g_fondo = FONDOS_MIOS;
+                    fondo_aplica();
+                    ajustes_guardar();
+                }
                 dirty = true;
             }
             break;
@@ -3088,7 +3249,7 @@ int main(int argc, char **argv)
         }
 
         if (dirty) {
-            present();
+            presenta();
             dirty = false;
         } else if (g_run.state != RUN_ACTIVE) {
             svcSleepThread(5000000ull); /* v0.20.22: quieto, sin gastar batería */

@@ -20,6 +20,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "fondo.h"
 #include "gfx.h"
 #include "hd.h"
 #include "hw.h"
@@ -88,6 +89,123 @@ void ui_tema(unsigned n) { T = &k_temas[n < UI_TEMAS ? n : 0]; }
 #define GAP      20
 #define TOPBAR_H 84
 #define BOTBAR_Y 656
+
+/* ---- v0.20.81: animaciones ----
+ * Cada cosa que se mueve va desde donde está hacia donde toca, según el tiempo que
+ * pasó (UiState.ms). Con ms en 0 (al cargar, las vistas previas) nada se anima. */
+static struct {
+    uint32_t ms, antes;
+    float dt;                  /* ms desde el dibujo anterior */
+    bool mueve;
+    uint32_t clave, t_clave;   /* qué pantalla es, y desde cuándo */
+    uint32_t *previo;          /* lo que se veía antes de cambiar */
+    bool funde, era_juego;
+    UiScreen pantalla;
+    uint32_t t_pantalla;
+    int sel;
+    uint32_t t_sel;
+    bool menu, lanza;          /* lanza: la portada del elegido anda suelta, camino al centro */
+    uint32_t t_menu;
+    float marco_x, marco_y, fila, menu_y, tab_y;
+    bool marco;                /* ya tiene dónde estar */
+} A;
+
+#define FUNDE_MS 190.0f
+
+static float suave(float t) { return t <= 0 ? 0 : t >= 1 ? 1 : 1 - (1 - t) * (1 - t) * (1 - t); }
+
+/* De 0 a 1: cuánto va de algo que empezó en desde, con esa espera y esa duración */
+static float avance(uint32_t desde, float espera, float dura)
+{
+    if (!A.ms) {
+        return 1;
+    }
+    const float t = ((float)(A.ms - desde) - espera) / dura;
+    A.mueve |= t < 1;
+    return suave(t);
+}
+
+static void hacia(float *v, float a, float tau)
+{
+    const float d = a - *v;
+    if (!A.ms || (d < 0.4f && d > -0.4f)) {
+        *v = a;
+        return;
+    }
+    *v += d * (1 - expf(-A.dt / tau));
+    A.mueve = true;
+}
+
+bool ui_mueve(void) { return A.mueve; }
+
+static uint32_t clave_de(const UiState *s)
+{
+    return (uint32_t)s->screen | (uint32_t)s->menu << 8 | (uint32_t)s->usb_falta << 9 | (uint32_t)s->cafe_aviso << 10 |
+           (uint32_t)(s->screen == UI_DETAIL ? s->page & 15 : 0) << 12 | (uint32_t)(s->menu ? s->menu_tab & 15 : 0) << 16;
+}
+
+/* Al empezar un dibujo: el tiempo, y si cambió la pantalla, una copia de la anterior
+ * (todavía está en el búfer) para pasar de una a otra. */
+static void anima_empieza(const UiState *s, bool juego)
+{
+    A.ms = juego ? 0 : s->ms;
+    A.dt = A.ms && A.antes ? (float)(A.ms - A.antes) : 16;
+    A.dt = A.dt > 50 ? 16 : A.dt; /* estaba quieto */
+    A.mueve = false;
+    A.lanza = s->lanza > 0;
+    const uint32_t k = clave_de(s);
+    if (k != A.clave) {
+        A.funde = false;
+        if (A.ms && !A.era_juego) {
+            const Gfx *g = gfx_get();
+            A.previo = A.previo ? A.previo : malloc((size_t)UI_W * UI_H * 4);
+            for (int y = 0; A.previo && y < UI_H; y++) {
+                memcpy(A.previo + (size_t)y * UI_W, g->px + (size_t)y * (size_t)g->stride, UI_W * 4);
+            }
+            A.funde = A.previo != NULL;
+        }
+        A.clave = k;
+        A.t_clave = A.ms;
+    }
+    if (s->menu != A.menu) {
+        A.menu = s->menu;
+        A.t_menu = A.ms;
+    }
+    if (s->screen != A.pantalla || A.era_juego != juego) {
+        A.pantalla = s->screen;
+        A.t_pantalla = A.ms;
+        A.marco = false;
+    }
+    if (s->sel != A.sel) {
+        A.sel = s->sel;
+        A.t_sel = A.ms;
+    }
+    A.antes = A.ms;
+    A.era_juego = juego;
+}
+
+/* Y al terminar: lo de antes se va desvaneciendo encima */
+static void anima_termina(void)
+{
+    if (!A.funde) {
+        return;
+    }
+    const float t = avance(A.t_clave, 0, FUNDE_MS);
+    if (t >= 1) {
+        A.funde = false;
+        return;
+    }
+    const uint32_t a = (uint32_t)((1 - t) * 256), b = 256 - a;
+    const Gfx *g = gfx_get();
+    for (int y = 0; y < UI_H; y++) {
+        uint32_t *p = g->px + (size_t)y * (size_t)g->stride;
+        const uint32_t *q = A.previo + (size_t)y * UI_W;
+        for (int x = 0; x < UI_W; x++) {
+            p[x] = ((((p[x] & 0xFF00FF) * b + (q[x] & 0xFF00FF) * a) >> 8) & 0xFF00FF) | ((((p[x] & 0xFF00) * b + (q[x] & 0xFF00) * a) >> 8) & 0xFF00) |
+                   0xFF000000u;
+        }
+    }
+}
 
 /* ---- piezas ---- */
 
@@ -162,7 +280,7 @@ const char *ui_hint_at(int x, int y, bool *right)
 
 static void top_bar(const UiState *s, const char *subtitle)
 {
-    if (!retro()) {
+    if (s->fondo == FONDO_LISO) {
         gfx_vgradient(0, 0, UI_W, TOPBAR_H, HEX(0x1A1A1A), C_BG);
     }
     app_logo(40, 18, 48);
@@ -259,6 +377,13 @@ static int badge(int x, int y, int state)
 static void draw_loading(const UiState *s)
 {
     top_bar(s, "Emulador de Xbox original para Nintendo Switch");
+    if (s->load_total <= 0 && s->load_name && s->sel < s->ncards) { /* v0.20.81: un juego: su portada, donde va a seguir */
+        const UiCard *c = &s->cards[s->sel];
+        thumb(&c->icon, c->title[0] ? c->title : c->file, UI_W / 2 - 80, 210, 160, 20);
+        gfx_text_center(0, UI_W, 396, 30, C_ON, c->title[0] ? c->title : c->file);
+        gfx_text_center(0, UI_W, 442, 22, C_GREEN, s->load_name);
+        return;
+    }
     app_logo(UI_W / 2 - 60, 220, 120);
     const char *head = s->load_total > 0 || !s->load_name ? "Leyendo tus juegos..." : s->load_name;
     gfx_text_center(0, UI_W, 370, 30, C_ON, head);
@@ -290,53 +415,7 @@ static void card_rect(int i, int first_row, int *x, int *y)
  * Los juegos en una rueda, sobre una noche de neón: el elegido al frente y los
  * demás a los lados, cada vez más lejos. */
 
-#define HORIZONTE 352
 #define RUEDA_LADOS 3
-
-/* Cuánto se ve la cuadrícula a esa altura (%): detrás del título, casi nada */
-static int suelo(int y) { return y < 470 ? 100 : y > 520 ? 20 : 100 - (y - 470) * 80 / 50; }
-
-/* El paisaje se dibuja una vez y se guarda: la rueda se mueve a 60 por segundo. */
-static void paisaje(void)
-{
-    static uint32_t *hecho;
-    const Gfx *g = gfx_get();
-    if (hecho) {
-        for (int y = 0; y < UI_H; y++) {
-            memcpy(g->px + (size_t)y * (size_t)g->stride, hecho + (size_t)y * UI_W, UI_W * 4);
-        }
-        return;
-    }
-    gfx_vgradient(0, 0, UI_W, HORIZONTE, HEX(0x0B0720), HEX(0x3A1266));
-    gfx_vgradient(0, HORIZONTE, UI_W, UI_H - HORIZONTE, HEX(0x1B0B3A), HEX(0x080515));
-    uint32_t az = 77;
-    for (int i = 0; i < 130; i++) { /* estrellas, más juntas arriba */
-        az = az * 1103515245u + 12345u;
-        const int x = (int)((az >> 8) % UI_W);
-        az = az * 1103515245u + 12345u;
-        const int y = TOPBAR_H + 4 + (int)((az >> 8) % (HORIZONTE - 150)) * (int)((az >> 20) % 100) / 100;
-        gfx_circle(x, y, 1 + (i % 9 == 0), WITH_ALPHA(HEX(0xFFFFFF), 60 + (az >> 24) % 140));
-    }
-    for (int i = 0; i < 70; i++) { /* el resplandor detrás del horizonte */
-        gfx_rect(0, HORIZONTE - i, UI_W, 1, WITH_ALPHA(HEX(0xFF4FB0), (70 - i) * (70 - i) / 60));
-        gfx_rect(0, HORIZONTE + i / 2, UI_W, 1, WITH_ALPHA(HEX(0x4DE3F5), (70 - i) * (70 - i) / 130));
-    }
-    for (int i = 1; i < 16; i++) { /* la cuadrícula del suelo */
-        const int y = HORIZONTE + 1900 / (5 * (16 - i) + 3);
-        gfx_rect(0, y, UI_W, 1, WITH_ALPHA(HEX(0x4DE3F5), (30 + 4 * i) * suelo(y) / 100));
-    }
-    for (int y = HORIZONTE; y < UI_H; y++) {
-        const int lejos = y - HORIZONTE;
-        for (int k = -40; k <= 40; k++) {
-            gfx_rect(UI_W / 2 + k * (26 + lejos * 9 / 10), y, 1, 1, WITH_ALPHA(HEX(0x4DE3F5), (18 + lejos / 5) * suelo(y) / 100));
-        }
-    }
-    gfx_rect(0, HORIZONTE, UI_W, 2, WITH_ALPHA(HEX(0xFFB0E0), 200));
-    hecho = malloc((size_t)UI_W * UI_H * 4);
-    for (int y = 0; hecho && y < UI_H; y++) {
-        memcpy(hecho + (size_t)y * UI_W, g->px + (size_t)y * (size_t)g->stride, UI_W * 4);
-    }
-}
 
 /* A cuántos puestos del frente está el juego i (negativo: a la izquierda). Con
  * muchos juegos, la rueda da la vuelta. */
@@ -349,6 +428,8 @@ static float rueda_d(const UiState *s, int i)
     }
     return d;
 }
+
+static float seno(const UiState *s, float cada_ms) { return s->ms ? sinf((float)(s->amb % 3600000u) * 6.2831853f / cada_ms) : 0; }
 
 static void rueda_pos(float d, int *x, int *y, int *lado)
 {
@@ -364,12 +445,12 @@ static void rueda_pos(float d, int *x, int *y, int *lado)
 }
 
 /* Lo de arriba, al revés y desvaneciéndose, como en un piso que brilla */
-static void reflejo(int x, int y, int w, int alto, unsigned fuerza)
+static void reflejo(int x, int de_y, int y, int w, int alto, unsigned fuerza)
 {
     const Gfx *g = gfx_get();
-    for (int i = 0; i < alto && y + i < g->h && y - 1 - i >= 0; i++) {
+    for (int i = 0; i < alto && y + i < g->h && de_y - 1 - i >= 0; i++) {
         const uint32_t a = fuerza * (unsigned)(alto - i) / (unsigned)alto;
-        const uint32_t *de = g->px + (size_t)(y - 1 - i) * (size_t)g->stride;
+        const uint32_t *de = g->px + (size_t)(de_y - 1 - i) * (size_t)g->stride;
         uint32_t *a_donde = g->px + (size_t)(y + i) * (size_t)g->stride;
         for (int k = x < 0 ? 0 : x; k < x + w && k < g->w; k++) {
             const uint32_t s = de[k], d = a_donde[k];
@@ -382,27 +463,33 @@ static void reflejo(int x, int y, int w, int alto, unsigned fuerza)
 
 static void draw_rueda(const UiState *s)
 {
+    const float abre = 1 + 2.6f * (1 - avance(A.t_pantalla, 0, 620)); /* al entrar, cada uno viene de más lejos */
+    const int flota = (int)(seno(s, 3800) * 5.0f), brillo = (int)(seno(s, 2300) * 45.0f);
     for (int vuelta = 2 * (RUEDA_LADOS + 1); vuelta >= 0; vuelta--) { /* del más lejano al del frente */
         for (int i = 0; i < s->ncards; i++) {
-            const float d = rueda_d(s, i), a = d < 0 ? -d : d;
+            const float d = rueda_d(s, i) * abre, a = d < 0 ? -d : d;
             if (a >= (float)RUEDA_LADOS + 0.6f || (int)(a * 2 + 0.5f) != vuelta) {
+                continue;
+            }
+            if (A.lanza && i == s->sel) {
                 continue;
             }
             const UiCard *c = &s->cards[i];
             int x, y, t;
             rueda_pos(d, &x, &y, &t);
-            const int r = t / 9;
+            const int r = t / 9, piso = y + t;
+            y += a < 1 ? (int)((float)(flota - 6) * (1 - a)) : 0;
             const unsigned sombra = a >= 3 ? 190 : (unsigned)(a * 62);
             if (i == s->sel) {
                 for (int k = 4; k > 0; k--) {
-                    gfx_rrect_outline(x - 3 * k, y - 3 * k, t + 6 * k, t + 6 * k, r + 3 * k, 3, WITH_ALPHA(C_GREEN, 150 / k));
+                    gfx_rrect_outline(x - 3 * k, y - 3 * k, t + 6 * k, t + 6 * k, r + 3 * k, 3, WITH_ALPHA(C_GREEN, (unsigned)(150 + brillo) / (unsigned)k));
                 }
             }
             thumb(&c->icon, c->title[0] ? c->title : c->file, x, y, t, r);
             if (sombra) {
                 gfx_rrect(x, y, t, t, r, WITH_ALPHA(HEX(0x120A2E), sombra));
             }
-            reflejo(x - 1, y + t + (i == s->sel ? 12 : 2), t + 2, t / 4, a < 1 ? 90 : 60);
+            reflejo(x - 1, y + t, piso + (i == s->sel ? 12 : 2), t + 2, t / 4, a < 1 ? 90 : 60);
         }
     }
     const UiCard *c = &s->cards[s->sel];
@@ -458,14 +545,13 @@ int ui_card_at(const UiState *s, int px, int py)
     return -1;
 }
 
-static void draw_card(const UiCard *c, int x, int y, bool sel)
+static void draw_card(const UiCard *c, int x, int y, bool sel, bool vidrio)
 {
-    gfx_rrect(x, y, CARD_W, CARD_H, 18, sel ? C_SURF_TOP : C_SURF);
-    if (sel) {
-        gfx_rrect_outline(x - 4, y - 4, CARD_W + 8, CARD_H + 8, 22, 4, C_GREEN);
-    }
+    gfx_rrect(x, y, CARD_W, CARD_H, 18, WITH_ALPHA(sel ? C_SURF_TOP : C_SURF, vidrio ? 222 : 255));
     int ts = CARD_H - 30;
-    thumb(&c->icon, c->title[0] ? c->title : c->file, x + 15, y + 15, ts, 14);
+    if (!sel || !A.lanza) {
+        thumb(&c->icon, c->title[0] ? c->title : c->file, x + 15, y + 15, ts, 14);
+    }
     int tx = x + 15 + ts + 20, tw = CARD_W - (tx - x) - 20;
     const char *title = c->title[0] ? c->title : c->file;
     gfx_text_fit(tx, y + 18, 27, tw, C_ON, title);
@@ -534,10 +620,42 @@ static void draw_library(const UiState *s)
         library_bar(true);
         return;
     }
-    for (int i = s->first_row * UI_COLS; i < s->ncards && i < (s->first_row + UI_ROWS_VISIBLE) * UI_COLS; i++) {
-        int x, y;
-        card_rect(i, s->first_row, &x, &y);
-        draw_card(&s->cards[i], x, y, i == s->sel);
+    { /* v0.20.81: entran una tras otra, la lista se desliza y el marco va de una a otra */
+        const Gfx g = *gfx_get();
+        const int arriba = TOPBAR_H + 2, alto = BOTBAR_Y - 2 - arriba;
+        int mx, my;
+        card_rect(s->sel, s->first_row, &mx, &my);
+        hacia(&A.fila, (float)s->first_row * (CARD_H + GAP), 70);
+        const int corre = (int)A.fila - s->first_row * (CARD_H + GAP);
+        gfx_target(g.px + (size_t)arriba * (size_t)g.stride, g.w, alto, g.stride); /* lo que se sale, no se dibuja */
+        for (int i = 0; i < s->ncards; i++) {
+            int x, y;
+            card_rect(i, s->first_row, &x, &y);
+            y += -corre - arriba;
+            const int k = i - s->first_row * UI_COLS;
+            y += (int)(120 * (1 - avance(A.t_pantalla, (float)(k < 0 || k > 7 ? 0 : k * 45), 330)));
+            if (y + CARD_H + 6 < 0 || y > alto + 6) {
+                continue;
+            }
+            draw_card(&s->cards[i], x, y, i == s->sel, s->fondo != FONDO_LISO);
+            const float d = i == s->sel ? avance(A.t_sel, 60, 520) : 1;
+            for (int q = 4; d < 1 && q < CARD_H - 4; q++) { /* un destello que la cruza */
+                int a = x + (int)(d * (CARD_W + 260)) - 200 + q / 2, b = a + 70;
+                a = a < x + 4 ? x + 4 : a, b = b > x + CARD_W - 4 ? x + CARD_W - 4 : b;
+                if (b > a) {
+                    gfx_rect(a, y + q, b - a, 1, WITH_ALPHA(HEX(0xFFFFFF), (unsigned)(26 * (1 - d))));
+                }
+            }
+        }
+        if (!A.marco) {
+            A.marco_x = (float)mx, A.marco_y = (float)my, A.marco = true;
+        }
+        hacia(&A.marco_x, (float)mx, 48);
+        hacia(&A.marco_y, (float)my, 48);
+        if (avance(A.t_pantalla, 0, 430) >= 1) {
+            gfx_rrect_outline((int)A.marco_x - 4, (int)A.marco_y - 4 - corre - arriba, CARD_W + 8, CARD_H + 8, 22, 4, C_GREEN);
+        }
+        gfx_target(g.px, g.w, g.h, g.stride);
     }
     /* barra de desplazamiento */
     int rows = (s->ncards + UI_COLS - 1) / UI_COLS;
@@ -1817,28 +1935,35 @@ bool ui_menu_less(const UiState *s, int x)
 static void draw_menu(const UiState *s)
 {
     bool jugando = s->screen == UI_RUN && s->run && s->run->state == RUN_ACTIVE;
+    const Gfx g = *gfx_get(); /* v0.20.81: sube hasta su sitio */
+    const int sube = (int)(46 * (1 - avance(A.t_menu, 0, 240)));
     gfx_rect(0, 0, UI_W, UI_H, WITH_ALPHA(HEX(0x000000), 150));
+    gfx_target(g.px + (size_t)sube * (size_t)g.stride, g.w, g.h - sube, g.stride);
     gfx_rrect(MENU_X, MENU_Y, MENU_W, MENU_H, 24, C_BG);
     gfx_rrect_outline(MENU_X, MENU_Y, MENU_W, MENU_H, 24, 2, C_OUTLINE);
     app_logo(MENU_X + 24, MENU_Y + 20, 44);
     gfx_text(MENU_X + 82, MENU_Y + 18, 26, C_ON, jugando ? "Menú" : "Configuración");
     gfx_text_fit(MENU_X + 82, MENU_Y + 48, 16, 700, C_ON_VAR, jugando ? "El juego está en pausa" : "Se guarda sola, y vale para todos los juegos");
+    if (A.t_menu == A.ms) {
+        A.tab_y = (float)(s->menu_tab * 56), A.menu_y = (float)(s->menu_row * MENU_ROW_H);
+    }
+    hacia(&A.tab_y, (float)(s->menu_tab * 56), 45);
+    hacia(&A.menu_y, (float)(s->menu_row * MENU_ROW_H), 38);
+    gfx_rrect(MENU_X + 16, MENU_Y + 84 + (int)A.tab_y, MENU_TAB_W - 32, 48, 24, C_GREEN_BG);
     for (int t = 0; t < UI_MENU_TABS; t++) {
         int y = MENU_Y + 84 + t * 56;
-        if (t == s->menu_tab) {
-            gfx_rrect(MENU_X + 16, y, MENU_TAB_W - 32, 48, 24, C_GREEN_BG);
-        }
         gfx_text(MENU_X + 38, y + 12, 21, t == s->menu_tab ? C_GREEN : C_ON, k_menu_tabs[t]);
     }
     int x = MENU_X + MENU_TAB_W, w = MENU_W - MENU_TAB_W - 24;
+    if (s->menu_row >= 0 && s->menu_row < s->menu_n) {
+        const int y = MENU_Y + 84 + (int)A.menu_y;
+        gfx_rrect(x, y, w, MENU_ROW_H - 4, 12, C_SURF_TOP);
+        gfx_rrect_outline(x, y, w, MENU_ROW_H - 4, 12, 2, s->menu_rows[s->menu_row].on ? C_GREEN : C_OUTLINE);
+    }
     for (int i = 0; i < s->menu_n && i < UI_MENU_ROWS; i++) {
         const UiMenuRow *r = &s->menu_rows[i];
         int y = MENU_Y + 84 + i * MENU_ROW_H;
         bool sel = i == s->menu_row;
-        if (sel) {
-            gfx_rrect(x, y, w, MENU_ROW_H - 4, 12, C_SURF_TOP);
-            gfx_rrect_outline(x, y, w, MENU_ROW_H - 4, 12, 2, r->on ? C_GREEN : C_OUTLINE);
-        }
         gfx_text_fit(x + 18, y + 8, 19, r->value[0] ? 300 : w - 36, r->on ? C_ON : C_ON_VAR, r->label);
         if (r->value[0]) {
             char v[200];
@@ -1854,6 +1979,7 @@ static void draw_menu(const UiState *s)
     gfx_text_fit(MENU_X + 38, MENU_Y + MENU_H - 32, 16, MENU_W - 76, C_ON_VAR,
                  jugando ? "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: seguir jugando"
                          : "L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: cerrar   ·   también se toca");
+    gfx_target(g.px, g.w, g.h, g.stride);
 }
 
 /* v0.20.49: el juego ya corre pero todavía no pone su pantalla (lee el disco,
@@ -1865,6 +1991,10 @@ static void carga_letrero(const UiState *s)
     thumb(&c->icon, title, UI_W / 2 - 80, 210, 160, 20);
     gfx_text_center(0, UI_W, 396, 30, C_ON, title);
     gfx_text_center(0, UI_W, 442, 22, C_GREEN, "Cargando…");
+    const unsigned fase = (unsigned)(prof_now_ns() / 250000000u) % 4; /* v0.20.81: que se note que sigue */
+    for (unsigned i = 0; i < 4; i++) {
+        gfx_circle(UI_W / 2 - 36 + (int)i * 24, 496, i == fase ? 6 : 4, i == fase ? C_GREEN : C_OUTLINE);
+    }
     gfx_text_center(0, UI_W, UI_H - 48, 17, C_ON_VAR, "− y + juntos: menú");
 }
 
@@ -3225,6 +3355,26 @@ static void draw_cafe(const UiState *s)
     bottom_bar(b + una, 2 - una);
 }
 
+/* v0.20.81: al elegir un juego, su portada va de donde está al centro, donde
+ * sigue mientras carga, y lo demás se apaga */
+static void draw_lanza(const UiState *s)
+{
+    const UiCard *c = &s->cards[s->sel];
+    const float e = suave(s->lanza);
+    int x, y, t;
+    if (retro()) {
+        rueda_pos(0, &x, &y, &t);
+    } else {
+        card_rect(s->sel, s->first_row, &x, &y);
+        x += 15, y += 15, t = CARD_H - 30;
+    }
+    gfx_rect(0, 0, UI_W, UI_H, WITH_ALPHA(C_BG, (unsigned)(e * 235)));
+    const float crece = 1 + 0.18f * sinf(s->lanza * 3.14159f); /* un poco más grande por el camino */
+    const int l = (int)(((float)t + (160 - (float)t) * e) * crece);
+    const int cx = (int)((float)(x + t / 2) + ((float)UI_W / 2 - (float)(x + t / 2)) * e), cy = (int)((float)(y + t / 2) + (290 - (float)(y + t / 2)) * e);
+    thumb(&c->icon, c->title[0] ? c->title : c->file, cx - l / 2, cy - l / 2, l, l / 8);
+}
+
 /* v0.20.79: se quitó la memoria USB (o se durmió la consola) con el juego andando */
 static void draw_usb_falta(const UiState *s)
 {
@@ -3243,14 +3393,10 @@ static void draw_usb_falta(const UiState *s)
 void ui_draw(const UiState *s)
 {
     g_nhit = 0;
-    if (!(s->screen == UI_RUN && s->run_screen)) {
-        if (retro() && s->screen == UI_LIBRARY) {
-            paisaje();
-        } else if (retro()) {
-            gfx_vgradient(0, 0, UI_W, UI_H, HEX(0x0B0720), HEX(0x1F0D42));
-        } else {
-            gfx_clear(C_BG); /* la pantalla del Xbox se borra sola (en negro) */
-        }
+    const bool juego = s->screen == UI_RUN && s->run_screen;
+    anima_empieza(s, juego);
+    if (!juego) { /* la pantalla del Xbox se borra sola (en negro) */
+        fondo_dibuja((Fondo)s->fondo, s->amb, s->screen != UI_LIBRARY, C_BG);
     }
     switch (s->screen) {
     case UI_LOADING: draw_loading(s); break;
@@ -3295,6 +3441,10 @@ void ui_draw(const UiState *s)
     if (s->usb_falta) {
         draw_usb_falta(s);
     }
+    if (s->lanza > 0 && s->sel < s->ncards) {
+        draw_lanza(s);
+    }
+    anima_termina();
 }
 
 /* ---- tarjetas ---- */

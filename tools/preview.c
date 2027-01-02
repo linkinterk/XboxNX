@@ -9,6 +9,7 @@
 
 #include "../source/idioma.h"
 #include "../source/gfx.h"
+#include "../source/fondo.h"
 #include "../source/ui.h"
 #include "../source/hw.h"
 #include "../source/actualizar.h"
@@ -68,7 +69,7 @@ static unsigned char *read_file(const char *path, size_t *len)
 static Game g_game;
 
 #ifndef PREVIEW_VER
-#define PREVIEW_VER "0.20.80" /* la del Makefile: -DPREVIEW_VER */
+#define PREVIEW_VER "0.20.81" /* la del Makefile: -DPREVIEW_VER */
 #endif
 
 /* Una sección del menú: {nombre, valor, "" si se puede cambiar y "-" si no}; como menu_build de main.c */
@@ -140,6 +141,7 @@ int main(int argc, char **argv)
     }
 
     UiState s = {0};
+    s.fondo = FONDO_ONDAS; /* v0.20.81 */
     s.version = PREVIEW_VER;
     snprintf(s.console, sizeof(s.console), "Idioma: Español · Región: la del juego · 16:9");
     s.cards = cards;
@@ -267,7 +269,7 @@ int main(int argc, char **argv)
     ui_draw(&s);
     save(argv[3], "43_usb_falta");
     s.usb_falta = false, s.usb_sale = 0;
-    ui_tema(1); /* v0.20.80 */
+    ui_tema(1), s.fondo = FONDO_NEON; /* v0.20.80 */
     for (int i = 0; i < 5; i++) {
         char nom[40];
         s.sel = i, s.rueda = (float)i;
@@ -288,10 +290,38 @@ int main(int argc, char **argv)
     s.screen = UI_LIBRARY;
     s.sel = 0;
     if (!getenv("RETRO")) {
-        ui_tema(0);
+        ui_tema(0), s.fondo = FONDO_ONDAS;
+    }
+    if (getenv("ANIMA")) { /* v0.20.81: cuadro por cuadro, para verlo en un video */
+        int q = 0;
+        for (int tema = 0; tema < 2; tema++) {
+            ui_tema((unsigned)tema), s.fondo = tema ? FONDO_NEON : FONDO_ONDAS;
+            s.screen = UI_LOADING, s.ms = 0, s.sel = 0, s.rueda = 0;
+            ui_draw(&s);
+            s.screen = UI_LIBRARY;
+            for (int f = 0; f < 270; f++, q++) {
+                char nom[40];
+                s.ms = 1000u + (unsigned)(tema * 20000 + f * 33), s.amb = (unsigned)f * 33;
+                s.sel = f < 50 ? 0 : f < 70 ? 1 : f < 90 ? 3 : f < 120 ? 4 : 2;
+                s.rueda += ((float)s.sel - s.rueda) * 0.36f;
+                s.menu = f >= 150 && f < 215, s.menu_tab = f < 190 ? 0 : 2, s.menu_n = 8, s.menu_row = f < 165 ? 0 : f < 175 ? 1 : f < 185 ? 2 : 3;
+                for (int i = 0; i < 8; i++) {
+                    static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Apariencia", "Moderna"}, {"Fondo", "El de la apariencia"}, {"Idioma de XboxNX", "Español"},
+                                                       {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Actualizar XboxNX", "tienes la " PREVIEW_VER}, {"Datos del juego elegido", "pulsa A"}};
+                    snprintf(s.menu_rows[i].label, sizeof(s.menu_rows[i].label), "%s", m[i][0]);
+                    snprintf(s.menu_rows[i].value, sizeof(s.menu_rows[i].value), "%s", i == 1 && tema ? "Retro" : m[i][1]);
+                    s.menu_rows[i].on = true;
+                }
+                s.lanza = f < 255 ? 0 : (float)(f - 254) / 16;
+                ui_draw(&s);
+                snprintf(nom, sizeof(nom), "a%04d", q);
+                save(argv[3], nom);
+            }
+        }
+        return 0;
     }
     { /* v0.20.22: la configuración (+ y −), y dónde se toca la barra de abajo */
-        static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Apariencia", "Moderna"}, {"Idioma de XboxNX", "Español"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
+        static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Apariencia", "Moderna"}, {"Fondo", "El de la apariencia"}, {"Idioma de XboxNX", "Español"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"},
                                            {"Actualizar XboxNX", "tienes la " PREVIEW_VER}, {"Datos del juego elegido", "pulsa A"},
                                            {"Pruebas de la consola", "pulsa A"}, {"Invitar un cafecito", "pulsa A"}};
         bool d;

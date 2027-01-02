@@ -116,13 +116,20 @@ pantallas, los botones de la barra de abajo también se tocan.
 
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
-- **General:** en la biblioteca, pasar juegos por Wi-Fi, **apariencia** (Moderna, o Retro: los juegos en una rueda), idioma de XboxNX, idioma y región del Xbox, formato 4:3 o 16:9, actualizar, datos del juego elegido, pruebas de la consola e invitar un cafecito; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
+- **General:** en la biblioteca, pasar juegos por Wi-Fi, **apariencia** (Moderna, o Retro: los juegos en una rueda), **fondo** (cuatro, o [tu imagen](#tu-imagen-de-fondo)), idioma de XboxNX, idioma y región del Xbox, actualizar, datos del juego elegido, pruebas de la consola e invitar un cafecito; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
 - **Controles:** qué control tiene cada jugador, qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, **texturas** (como en el Xbox, nítidas a lo lejos, HD, o HD guardando las del juego para [hacer un paquete](docs/TEXTURAS_HD.md)), **filtro de imagen** (no, natural o fuerte), Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Sistema:** la velocidad del procesador y de la gráfica: automática (sube al máximo solo si el juego lo necesita) o siempre al máximo.
 - **Audio:** encender o apagar el sonido, y qué hace si el juego va lento: seguir normal (como en un Xbox) o ir lento con la imagen.
 - **Red:** apagada, System Link o Insignia, cómo va la conexión, y **Preparar Insignia, paso a paso**.
 - **Sistema:** idioma, región, EEPROM, vértices en la gráfica, versión, enviar los registros a tu GitHub, capturar un cuadro y guardar un volcado para depurar.
+
+### Tu imagen de fondo
+
+- **Desde el teléfono o la computadora:** Menú → General → **Pasar juegos por Wi-Fi**, abre la página y toca **Mandar una imagen**. Se recorta ahí mismo y queda puesta.
+- **En la SD:** copia un JPG o PNG a `sd:/switch/XboxNX/fondos/` y elígelo en Menú → General → **Fondo**.
+
+Se oscurece un poco para que se lean las letras.
 
 ## Red
 
@@ -168,6 +175,7 @@ Todo queda en `sd:/switch/XboxNX/`:
 | `resumen.txt` | cada 30 s: FPS, en qué se va el tiempo y cada tirón con lo que se hacía en ese momento; al salir, por qué terminó |
 | `perfil.txt` | qué partes del juego gastan más |
 | `perfil_gpu.txt` | en qué se va el tiempo del hilo que dibuja |
+| `fondos/` | tus imágenes de fondo (`fondo_listo.bin` es la elegida, ya a la medida) |
 | `red.txt` | qué pasó con la red |
 | `usb.txt` | el último juego desde una memoria USB: qué tan rápido se leyó |
 | `cierre.txt`, `caja_negra.txt` | qué hacía si se cerró |
@@ -295,7 +303,7 @@ GPL-3.0-or-later (ver [COPYING](COPYING)). XboxNX se apoya en el trabajo de:
 - xboxrecomp-toolkit, de sp00nz (MIT): la tarjeta de red, el enlace y el enrutador.
 - [libusbhsfs](https://github.com/DarkMatterCore/libusbhsfs) de DarkMatterCore (ISC), con [FatFs](http://elm-chan.org/fsw/ff/) de ChaN y [NTFS-3G](https://github.com/tuxera/ntfs-3g) (GPLv2+): las memorias USB (`source/usbms`, ver [qué cambia](source/usbms/LEEME.md)).
 - [LZMA SDK](https://github.com/ip7z/7zip) de Igor Pavlov (dominio público, en `source/7z`): leer los .7z.
-- `nv2a_vsh_cpu` (dominio público) y stb_truetype (dominio público o MIT).
+- `nv2a_vsh_cpu` (dominio público), stb_truetype y stb_image (dominio público o MIT).
 - mesa-switch con NVK, devkitPro y libnx.
 
 El ícono es original. Este proyecto no está afiliado con Microsoft, Nintendo ni Insignia.

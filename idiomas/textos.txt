@@ -644,3 +644,10 @@ p. m.|PM
 Apariencia|Look|Aparência|Apparence|Aspetto|Aussehen
 Moderna|Modern|Moderna|Moderne|Moderno|Modern
 Retro|Retro|Retrô|Rétro|Retrò|Retro
+Fondo|Background|Fundo|Fond|Sfondo|Hintergrund
+El de la apariencia|The look's own|O da aparência|Celui de l'apparence|Quello dell'aspetto|Passend zum Aussehen
+Ondas|Waves|Ondas|Vagues|Onde|Wellen
+Neón|Neon|Neon|Néon|Neon|Neon
+Aurora|Aurora|Aurora|Aurore|Aurora|Polarlicht
+Liso|Plain|Liso|Uni|Semplice|Einfarbig
+Para poner el tuyo: una imagen JPG o PNG en switch/XboxNX/fondos, o mándala en Pasar juegos por Wi-Fi.|To use your own: a JPG or PNG image in switch/XboxNX/fondos, or send it from Transfer games over Wi-Fi.|Para usar o seu: uma imagem JPG ou PNG em switch/XboxNX/fondos, ou mande em Passar jogos por Wi-Fi.|Pour mettre la tienne : une image JPG ou PNG dans switch/XboxNX/fondos, ou envoie-la depuis Transférer des jeux par Wi-Fi.|Per usare la tua: un'immagine JPG o PNG in switch/XboxNX/fondos, o inviala da Trasferisci giochi via Wi-Fi.|Für dein eigenes: ein JPG- oder PNG-Bild in switch/XboxNX/fondos, oder schick es über Spiele per WLAN übertragen.

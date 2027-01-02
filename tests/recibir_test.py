@@ -275,6 +275,22 @@ c.espera_medias("e.iso", len(A), 5000000)
 st, r = c.sube("e.iso", A, 5000000)
 bien(st == 200 and [x.name for x in c.dir.iterdir()] == ["e.iso"] and (c.dir / "e.iso").read_bytes() == A, "exFAT: %s" % r)
 
+# --- v0.20.81: la imagen de fondo
+JPG, PNG = b"\xff\xd8\xff\xe0" + random.randbytes(70000), b"\x89PNG\r\n\x1a\n" + random.randbytes(900)
+bien(c.pide("POST", "/fondo?n=a.jpg", JPG)[0] == 404, "sin carpeta de fondos, no")
+c.fin()
+F = pathlib.Path(tempfile.mkdtemp(prefix="fondos")) / "fondos"
+c = Consola(FONDOS=str(F))
+bien(c.pide("POST", "/fondo?n=" + quote("mi ñandú.HEIC.jpg"), JPG)[0] == 200 and (F / "mi ñandú.HEIC.jpg").read_bytes() == JPG, "la foto")
+bien("|fondo=mi ñandú.HEIC.jpg" in c.pantalla() and "|fondo=" not in c.pantalla(), "y se sabe cuál, una vez")
+bien(c.pide("POST", "/fondo?n=image.jpg", JPG)[0] == 200 and c.pide("POST", "/fondo?n=image.jpg", PNG)[0] == 200 and c.pide("POST", "/fondo?n=image.jpg", PNG)[0] == 200, "tres iguales")
+bien(sorted(x.name for x in F.iterdir()) == ["image-2.png", "image.jpg", "image.png", "mi ñandú.HEIC.jpg"], "cada una con su nombre: %s" % sorted(x.name for x in F.iterdir()))
+bien(c.pide("POST", "/fondo?n=" + quote("../../fuera.jpg"), JPG)[0] == 200 and (F / "fuera.jpg").exists(), "sin salir de la carpeta")
+bien(c.pide("POST", "/fondo?n=x.jpg", b"<html>" + bytes(500))[0] == 400 and not (F / "x.jpg").exists(), "no es una imagen")
+bien(c.pide("POST", "/fondo?n=x.jpg", JPG, {})[0] == 403, "sin la cabecera")
+bien(c.pide("POST", "/fondo?n=", JPG)[0] == 400 and c.pide("POST", "/fondo", JPG)[0] == 400 and c.pide("POST", "/fondo?n=x.jpg", b"")[0] == 400, "sin nombre o vacía")
+bien(c.pide("GET", "/fondo?n=image.jpg")[0] == 404, "no se lee")
+
 # --- los datos de Insignia: solo con su pantalla abierta, solo esos, y nunca de vuelta
 bien(c.pide("GET", "/insignia")[0] == 200, "la guía siempre se ve")
 bien(c.pide("GET", "/insignia/estado")[0] == 404 and c.pide("POST", "/insignia/pon?n=eeprom_live.bin", bytes(256))[0] == 404, "cerrado")

@@ -363,3 +363,10 @@ la lista de tramos al abrir, leída de 32 KB en 32 KB. Probado en qemu con imág
 v0.20.80: apariencias. Los `C_*` de `source/ui.c` salen de `k_temas` (`ui_tema`); la retro cambia además el fondo (`paisaje`, se dibuja una vez y se copia) y
 la biblioteca (`draw_rueda`; `rueda_d` es la distancia al frente, y con más de `UI_RUEDA` juegos da la vuelta). `rueda_gira` (`source/main.c`) mueve
 `UiState.rueda` hacia el elegido con la mitad del camino cada 52 ms. Es un diseño propio: no se parece al menú del Xbox, que es de Microsoft.
+
+v0.20.81: `source/fondo.c`: lo quieto de cada fondo se calcula una vez (con ruido de medio paso, para que no se vean franjas) y cada cuadro se copia y se le
+suma lo que se mueve; las cintas (`cintas`) van a mitad de resolución, con una trama de 2x2 para el redondeo. La imagen del usuario: stb_image, el giro del Exif,
+recorte a 1280x720 promediando, y una copia lista en `fondo_listo.bin`. Desde la página (`POST /fondo`) llega ya recortada por el navegador, y solo se guarda si
+empieza como un JPG o PNG. Animaciones (`struct A` de `source/ui.c`): `UiState.ms` es el reloj y 0 es «todo en su sitio»; solo lo pone `presenta` (`source/main.c`), no
+los dibujos de las cargas. Al cambiar de pantalla se copia el búfer, que todavía tiene la anterior, y se mezcla 190 ms. `anima_toca` pide otro cuadro si algo se
+movió (`ui_mueve`) o, cada 33 ms, si el fondo está vivo (`ambiente`).
