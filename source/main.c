@@ -2703,6 +2703,7 @@ int main(int argc, char **argv)
     parches_on = !opt_file("sin_parches.txt"); /* v0.20.27: parches.c, para probar */
 
     unsigned usb_visto = 0; /* v0.20.79 */
+    g_toco = armGetSystemTick(); /* v0.20.81 */
     u64 usb_t = 0;
     while (!g_salir && appletMainLoop()) {
         clocks_hold(); /* v0.22.9 */
