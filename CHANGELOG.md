@@ -2,6 +2,16 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.74
+
+- **Texturas HD.** XboxNX agranda solo las texturas del juego mientras juegas, en un hilo aparte: bordes lisos, y más detalle en paredes, calles, caras y ropa. En la gráfica ocupan casi lo mismo que antes, porque van comprimidas. Cada una aparece unos segundos después de verla por primera vez. Viene encendido: Menú → Pantalla → Texturas.
+- **Paquetes de texturas.** Con **Texturas → HD, y guardar las del juego**, las originales quedan en la SD. Las mejoras en tu computadora con un programa de inteligencia artificial, las copias de vuelta y XboxNX las usa. Paso a paso en [docs/TEXTURAS_HD.md](docs/TEXTURAS_HD.md).
+- **Filtro de imagen:** bordes en escalera más suaves, nitidez, relieve y color. No, Natural (como viene) o Fuerte, en Menú → Pantalla. Si la gráfica no alcanza, se apaga solo.
+- **Menú → Pantalla:** «Dibujar con Vulkan» y «Pantalla directa» ahora son una sola fila, «Dibujar con».
+- Hace falta Vulkan, y abrir XboxNX manteniendo R sobre un juego (desde el Álbum no alcanza la memoria).
+
+*HD textures: XboxNX enlarges the game's textures by itself while you play, and can load your own improved pack ([guide](docs/TEXTURAS_HD.md)). New picture filter: sharper edges, more depth and colour.*
+
 ## 0.20.73
 
 - **Menos trabajo para el procesador, en todos los juegos.** En las partes cargadas de GTA San Andreas lo que limita es el procesador, no la gráfica. Cuatro cambios en lo que traduce el código del juego:

@@ -64,6 +64,7 @@ jobs:
           ./build-test/resauto_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/sound_test tests/sound_test.c source/sound.c source/estira.c source/apu/vp/resample.c -lm && ASAN_OPTIONS=detect_leaks=0 ./build-test/sound_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize=alignment -g -Isource -o build-test/arc_test tests/arc_test.c source/descomprime.c source/7z/*.c && ASAN_OPTIONS=allocator_may_return_null=1 timeout 300 python3 tests/arc_test.py ./build-test/arc_test # v0.20.45
+          python3 tests/hd_test.py build-test/hd && for f in address,undefined thread; do gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=$f -Isource -o build-test/hd_test tests/hd_test.c source/hd.c source/prof.c -lm -lpthread && setarch -R ./build-test/hd_test build-test/hd || exit 1; done # v0.20.74
           python3 tools/pagina.py --revisa
           python3 tools/idiomas.py && git diff --exit-code source/idioma_textos.h
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/idioma_test tests/idioma_test.c

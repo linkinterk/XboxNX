@@ -34,6 +34,7 @@
 #include "salida.h"
 #include "gpu.h"
 #include "vkprobe.h"
+#include "hd.h"
 #include "hw.h"
 #include "ui.h"
 #include "vibra.h"
@@ -47,7 +48,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.73"
+#define APP_VER   "0.20.74"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -176,6 +177,15 @@ static bool g_wide;
 static unsigned g_res;       /* v0.20.51: la resolución: 0 automática; si no, el paso (resauto.h) + 1 */
 static ResAuto g_resauto;
 static bool g_detalle = true; /* v0.20.56: texturas nítidas de lado; se apaga solo si la gráfica no alcanza */
+static unsigned g_hd = HD_SI;  /* v0.20.74: las texturas, más grandes (hd.h) */
+static unsigned g_filtro = 1;  /* v0.20.74: el filtro de la imagen: 0 no, 1 natural, 2 fuerte */
+/* con poca memoria (abierto desde el álbum) no hay lugar para agrandar nada */
+static void hd_aplicar(void)
+{
+    unsigned u, t;
+    crash_mem(&u, &t);
+    hd_modo(gpu_vulkan() && g_detalle && t > 1500 ? g_hd : (unsigned)HD_NO);
+}
 static DetAuto g_detauto;
 static unsigned g_vibra = VIBRA_NORMAL; /* v0.20.26 */
 /* v0.20.39, límite de FPS: 0 según el juego, 1 no, 2 a 30. v0.20.43: cada juego
@@ -244,6 +254,7 @@ static void ajustes_guardar(void)
                 hw_frameskip(), g_pfifo_want ? 1 : 0, g_lang, g_region, g_wide ? 1 : 0);
         fprintf(f, "resolucion=%u\nfps=%d\n", g_res, g_fps_on ? 1 : 0); /* v0.20.51 (antes, escala) */
         fprintf(f, "texturas_nitidas=%d\n", g_detalle ? 1 : 0); /* v0.20.56 */
+        fprintf(f, "texturas_hd=%u\nfiltro=%u\n", g_hd, g_filtro); /* v0.20.74 */
         fprintf(f, "red=%d\n", net_mode()); /* v0.23.0 */
         fprintf(f, "idioma_menu=%u\n", g_idioma_menu); /* v0.20.72 */
         fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
@@ -327,6 +338,10 @@ static void ajustes_leer(void)
             g_res = v;
         } else if (sscanf(line, "texturas_nitidas=%u", &v) == 1) {
             g_detalle = v != 0;
+        } else if (sscanf(line, "texturas_hd=%u", &v) == 1 && v < HD_N) { /* v0.20.74 */
+            g_hd = v;
+        } else if (sscanf(line, "filtro=%u", &v) == 1 && v < 3) {
+            g_filtro = v;
         } else if (sscanf(line, "red=%u", &v) == 1 && v <= 2) {
             net_set_mode((int)v);
         } else if (sscanf(line, "vibracion=%u", &v) == 1 && v < VIBRA_N) {
@@ -429,6 +444,8 @@ static void start_run(void)
 {
     memset(&g_limauto, 0, sizeof(g_limauto));
     limite_aplicar();
+    hd_aplicar(); /* v0.20.74 */
+    hd_juego(g_game.xbe.title_id, NULL);
     hw_gamma_hook = gfx_set_rampa; /* v0.20.47 */
     memset(&g_resauto, 0, sizeof(g_resauto)); /* v0.20.51: cada juego, desde la del Xbox */
     memset(&g_detauto, 0, sizeof(g_detauto));
@@ -927,6 +944,7 @@ static void medida_tick(bool base)
     /* v0.20.56: automática, primero baja la resolución */
     g_ui.detalle = det_auto(&g_detauto, prof_now_ns() / 1000000u, ns, n, hw_stats()->flips, !g_res && g_ui.res_paso) && g_detalle;
     gpu_detalle(g_ui.detalle);
+    gpu_filtro(g_detauto.apagado ? 0 : g_filtro); /* v0.20.74: si la gráfica no alcanza, tampoco */
     if (g_res) {
         g_ui.res_paso = g_res - 1;
         return;
@@ -1839,17 +1857,29 @@ static void menu_build(int act)
             unsigned rw = (unsigned)(640 * sx + 0.5f), rh = (unsigned)(480 * sy + 0.5f);
             MENU_VAL(r, !dr ? TR("necesita la pantalla directa") : g_res == 1 ? TR("%ux%u (la del Xbox)") : g_res ? "%ux%u" : TR("Automática (ahora %ux%u)"), rw, rh);
         }
-        r = menu_add("Texturas nítidas a lo lejos", vk, false); /* v0.20.56 */
-        if (HIT && vk) g_detalle = !g_detalle, save = true;
-        MENU_VAL(r, "%s", !vk ? TR("necesita Vulkan") : !g_detalle ? TR("No") : g_detauto.apagado ? TR("Automático (ahora no: la gráfica no alcanza)") : TR("Automático"));
+        { /* v0.20.56; v0.20.74: HD */
+            static const char *const tx[4] = {"Como en el Xbox", "Nítidas a lo lejos", "HD", "HD, y guardar las del juego"};
+            r = menu_add("Texturas", vk, false);
+            unsigned v = g_detalle ? 1 + g_hd : 0;
+            if (HIT && vk) {
+                v = (v + 4 + (unsigned)d) % 4, g_detalle = v != 0, save = true;
+                g_hd = v ? v - 1 : g_hd;
+                hd_aplicar();
+            }
+            MENU_VAL(r, "%s", !vk ? TR("necesita Vulkan") : TR(tx[v]));
+            r = menu_add("Filtro de imagen", dr, false);
+            if (HIT && dr) g_filtro = (g_filtro + 3 + (unsigned)d) % 3, save = true;
+            MENU_VAL(r, "%s", !dr ? TR("necesita la pantalla directa") : !g_filtro ? TR("No") : g_detauto.apagado ? TR("ahora no: la gráfica no alcanza") : g_filtro == 1 ? TR("Natural") : TR("Fuerte"));
+        }
 #ifdef XBOXNX_VULKAN
         bool fv = opt_file("vulkan_render.txt"), fd = opt_file("vulkan_directo.txt");
-        r = menu_add("Dibujar con Vulkan", true, false);
-        if (HIT) opt_file_set("vulkan_render.txt", fv = !fv);
-        MENU_VAL(r, "%s%s", fv ? TR("sí") : TR("no"), fv != vk ? TR(" (al reabrir XboxNX)") : "");
-        r = menu_add("Pantalla directa", fv, false);
-        if (HIT && fv) opt_file_set("vulkan_directo.txt", fd = !fd);
-        MENU_VAL(r, "%s%s", fd ? TR("sí") : TR("no"), fd != dr && fv ? TR(" (al reabrir XboxNX)") : "");
+        r = menu_add("Dibujar con", true, false); /* v0.20.74: las dos en una */
+        if (HIT) {
+            const unsigned v = ((fv ? fd ? 0u : 1u : 2u) + 3 + (unsigned)d) % 3;
+            opt_file_set("vulkan_render.txt", fv = v < 2);
+            if (v < 2) opt_file_set("vulkan_directo.txt", fd = !v);
+        }
+        MENU_VAL(r, "%s%s", !fv ? "OpenGL" : fd ? TR("Vulkan, directo a la pantalla") : "Vulkan", fv != vk || (fv && fd != dr) ? TR(" (al reabrir XboxNX)") : "");
 #else
         (void)vk;
         MENU_VAL(menu_add("Vulkan", false, false), TR("solo en XboxNX_vulkan.nro"));
@@ -2140,7 +2170,7 @@ int main(int argc, char **argv)
     if (!probar && opt_file("vulkan_render.txt")) {
         opt_file_set("vulkan_render.txt", false);
         remove(GPU_FALLO);
-        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), TR("Vulkan se cerró al abrir. Esta vez se usa OpenGL, más lento. Para volver a probar: menú, Pantalla, Dibujar con Vulkan."));
+        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), TR("Vulkan se cerró al abrir. Esta vez se usa OpenGL, más lento. Para volver a probar: menú, Pantalla, Dibujar con."));
         probar = true;
     }
 #endif
@@ -2790,6 +2820,7 @@ int main(int argc, char **argv)
     ui_thread_stop();
     crash_step("parar el muestreo");
     sampler_stop();
+    hd_exit(); /* v0.20.74 */
     crash_step("terminar el hilo del push buffer");
     hw_pfifo_exit(); /* v0.18.81: que no toque la RAM del Xbox ni la GPU, y que termine (si no: error al salir) */
     crash_step("dejar de recibir juegos");

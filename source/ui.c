@@ -21,6 +21,7 @@
 #include <time.h>
 
 #include "gfx.h"
+#include "hd.h"
 #include "hw.h"
 #include "gpu.h"
 #include "vkprobe.h"
@@ -1372,6 +1373,12 @@ static void resumen_tick(const UiState *s, double fps, double spd)
             fprintf(f, "Vulkan · se dibuja a %.0fx%.0f%s · vértices en la gráfica: %u de %u dibujos, %u en la CPU mientras se compilaban · programas %u (%u de otras veces, %u sin traducir) · "
                        "vblank adelantado a la gráfica: %u veces (%.0f ms del juego)\n",
                     640 * sx, 480 * sy, s->detalle ? ", texturas nítidas" : "", a, c, b, gs->vs_progs, gs->vs_known, gs->vs_bad, ad, (double)an / 1e6);
+            if (hd_modo_actual()) { /* v0.20.74 */
+                HdStats q;
+                hd_stats(&q);
+                fprintf(f, "Texturas HD%s: %u hechas desde que empezó (%u del paquete, que trae %u), %.0f ms cada una en su hilo, %u esperando · %u originales guardadas\n",
+                        hd_modo_actual() == HD_GUARDA ? ", guardando" : "", q.hechas, q.paquete, q.en_paquete, q.hechas ? (double)q.ns / 1e6 / q.hechas : 0.0, q.en_cola, q.guardadas);
+            }
         }
         fclose(f);
     }

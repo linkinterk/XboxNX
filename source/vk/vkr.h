@@ -190,6 +190,9 @@ void vkr_say_state(const VkrContext *c, const char *why);
 uint32_t vkr_tex_generation(VkrContext *c);   /* changes when all textures were freed */
 void     vkr_tex_purge(VkrContext *c);          /* free every texture at the next flip */
 /* the main target's size and MSAA samples, the texture cache's bytes */
+/* XboxNX v0.20.74: the picture filter of the last pass (shaders/present_hd.frag), each
+ * 0..1: sharpness, relief, colour, edges. All 0: none. */
+void     vkr_set_filter(VkrContext *c, const float f[4]);
 int      vkr_set_aniso(VkrContext *c, int on);
 void     vkr_info(VkrContext *c, uint32_t *w, uint32_t *h, uint32_t *msaa, uint64_t *tex_bytes);
 

@@ -315,3 +315,11 @@ dejan en eax; los tres argumentos salen de la pila, y con las zonas encimadas a 
 `pc_writes` dice qué registro cambia cada una de esas: los punteros guardados (hp) ya no se pierden en medio del bloque. `emit_cad_run`: lo lento va en
 `emit_cads`, tras el bloque. Limpiador: push sin pasar por w9, `add x13, x27, w9, uxtw` + una carga en una sola, uxtb + tst. En el camino rápido de los
 bloques calientes de GTA: de 3.54 a 3.18 ARM por cada x86, sin contar las matrices. Hilos: se avisa sin el candado puesto (`q_wake_consumer`, `pb_kick`).
+
+v0.20.74: texturas HD (`source/hd.c`, sin nada de la gráfica: entran y salen píxeles; `tests/hd_test.c`). La clave es la huella de `texture_for`
+(contenido, paleta, formato y tamaño); la grande vive en la caché de vkr con esa clave ^ `HD_SAL`, así que la original deja de usarse y se suelta sola.
+`hd_pide` espera 20 cuadros con la misma clave antes de pedirla (las que cambian seguido no se piden) y no toca las lineales, cubos, volúmenes ni las de
+signo. En el hilo (prioridad 0x3B, núcleos 1 y 2): PNG del paquete, o agrandar al doble (al cuádruple hasta 128x128) con 12 puntos y un filtro que sigue
+los bordes (la idea de EASU), realce sin pasarse de los vecinos (CAS) y un grano tan fuerte como lo rugoso que ya es; después BC7 en modo 6 con sus
+niveles. Una textura de 256x256 agrandada ocupa lo mismo que antes sin comprimir. Filtro: `shaders/present_hd.frag`, otro pipeline del paso final
+(`vkr_set_filter`); apagado, el de siempre. Replay: `HD="1,545400A4,carpeta"` y `XBOXNX_HD_YA=1`.

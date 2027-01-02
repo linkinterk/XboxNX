@@ -54,6 +54,7 @@ static int dyn_find(uint32_t hash)
 #include "scene_frag_spv.h"
 #include "scene_frag_ms_spv.h"
 #include "present_frag_spv.h"
+#include "present_hd_frag_spv.h" /* XboxNX v0.20.74 */
 #include "speedlines_frag_spv.h"
 #include "xbox_frag_sbump_spv.h"
 #include "xbox_frag_vol_spv.h"          /* XboxNX: shaders/xbox.frag with VOL */
@@ -601,7 +602,8 @@ struct VkrContext {
     VkSemaphore acq[VKR_FRAMES];    /* image acquired (per frame slot) */
     VkDescriptorSetLayout pr_dsl;
     VkPipelineLayout pr_layout;
-    VkPipeline pr_pipe;
+    VkPipeline pr_pipe, pr_pipe_hd;     /* XboxNX v0.20.74: _hd, with the picture filter */
+    float pr_filter[4];                 /* sharpness, relief, colour, edges (all 0: no filter) */
     VkFormat pr_pipe_fmt;
     VkSampler pr_lin, pr_near;
     VkImage pr_ramp, pr_ov;         /* 256 x 1 gamma ramp, the overlay's corner */
@@ -3288,6 +3290,11 @@ static void free_target(VkrContext *c)
 }
 
 /* XboxNX v0.20.56: anisotropic filtering on or off, between frames; whether it is on */
+void vkr_set_filter(VkrContext *c, const float f[4])
+{
+    memcpy(c->pr_filter, f, sizeof c->pr_filter);
+}
+
 int vkr_set_aniso(VkrContext *c, int on)
 {
     if (c && c->aniso_max > 1.0f)
@@ -7868,7 +7875,7 @@ static int pr_make_pipe(VkrContext *c)
         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
     };
     VkDescriptorSetLayoutCreateInfo di = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
+    VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48};
     VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     VkPipelineShaderStageCreateInfo stg[2] = {
@@ -7892,6 +7899,7 @@ static int pr_make_pipe(VkrContext *c)
     if (c->pr_pipe && c->pr_pipe_fmt == c->swap_fmt)
         return 1;
     if (c->pr_pipe) { vkDestroyPipeline(c->dev, c->pr_pipe, NULL); c->pr_pipe = VK_NULL_HANDLE; }
+    if (c->pr_pipe_hd) { vkDestroyPipeline(c->dev, c->pr_pipe_hd, NULL); c->pr_pipe_hd = VK_NULL_HANDLE; }
     if (!c->pr_layout) {
         di.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
         di.bindingCount = 3; di.pBindings = b;
@@ -7927,8 +7935,14 @@ static int pr_make_pipe(VkrContext *c)
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms;
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->pr_layout;
     r = pipe_create(c, &pi, 0, &c->pr_pipe);
-    vkDestroyShaderModule(c->dev, vs, NULL);
     vkDestroyShaderModule(c->dev, fs, NULL);
+    if (r == VK_SUCCESS && (fs = shader(c, present_hd_frag_spv, present_hd_frag_spv_len)) != VK_NULL_HANDLE) {
+        stg[1].module = fs;                 /* without it, no filter: the frames still show */
+        if (pipe_create(c, &pi, 0, &c->pr_pipe_hd) != VK_SUCCESS)
+            c->pr_pipe_hd = VK_NULL_HANDLE;
+        vkDestroyShaderModule(c->dev, fs, NULL);
+    }
+    vkDestroyShaderModule(c->dev, vs, NULL);
     if (r != VK_SUCCESS) { vk_failed("vkCreateGraphicsPipelines (present)", r, __FILE__, __LINE__); return 0; }
     c->pr_pipe_fmt = c->swap_fmt;
     return 1;
@@ -8039,7 +8053,7 @@ static void pr_record(VkrContext *c, VkImage src, VkImageView srcv, uint32_t sw,
     uint32_t W = c->swap_ext.width, H = c->swap_ext.height;
     VkViewport vp = {0, 0, (float)W, (float)H, 0.0f, 1.0f};
     VkRect2D sc = {{0, 0}, {W, H}};
-    struct { float rect[4], ov_size[2], gamma_on, ov_on; } pc;
+    struct { float rect[4], ov_size[2], gamma_on, ov_on, filter[4]; } pc;
     unsigned s;
     int k;
 
@@ -8097,6 +8111,8 @@ static void pr_record(VkrContext *c, VkImage src, VkImageView srcv, uint32_t sw,
     pc.ov_size[0] = (float)PR_OV_W; pc.ov_size[1] = (float)PR_OV_H;
     pc.gamma_on = xbox_FramebufferGammaLut() ? 1.0f : 0.0f;
     pc.ov_on = c->pr_ov_on ? 1.0f : 0.0f;
+    memcpy(pc.filter, c->pr_filter, sizeof pc.filter);
+    const int hd = c->pr_pipe_hd && (pc.filter[0] > 0 || pc.filter[1] > 0 || pc.filter[2] > 0 || pc.filter[3] > 0);
 
     dii[0].sampler = c->pr_lin;  dii[0].imageView = srcv;
     dii[1].sampler = c->pr_near; dii[1].imageView = c->pr_ramp_view;
@@ -8117,7 +8133,7 @@ static void pr_record(VkrContext *c, VkImage src, VkImageView srcv, uint32_t sw,
     vkCmdBeginRendering(c->cmd, &ri);
     vkCmdSetViewport(c->cmd, 0, 1, &vp);
     vkCmdSetScissor(c->cmd, 0, 1, &sc);
-    vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->pr_pipe);
+    vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hd ? c->pr_pipe_hd : c->pr_pipe);
     vkCmdPushDescriptorSet(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->pr_layout, 0, 3, w);
     vkCmdPushConstants(c->cmd, c->pr_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
     vkCmdDraw(c->cmd, 3, 1, 0, 0);

@@ -25,7 +25,7 @@ Dibujadas en una PC con el mismo código del programa; los juegos son de ejemplo
 ## Qué hace
 
 - **Procesador:** traduce el código x86 del Xbox a ARM64 mientras se juega (JIT propio, con x87, MMX y SSE).
-- **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Texturas nítidas a lo lejos. Resolución automática: 720p en la mano y 1080p en la base, y por encima (bordes suaves) cuando sobra, según lo que aguante la gráfica.
+- **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Texturas HD (agrandadas por XboxNX o de [un paquete tuyo](docs/TEXTURAS_HD.md)), nítidas a lo lejos, y un filtro para la imagen. Resolución automática: 720p en la mano y 1080p en la base, y por encima (bordes suaves) cuando sobra, según lo que aguante la gráfica.
 - **Sonido:** el chip de audio del Xbox, con sus voces y efectos, en otro núcleo.
 - **Disco duro del Xbox:** carpetas normales en la SD, con tus partidas.
 - **Red:** System Link por Wi-Fi e Insignia (Xbox Live). Probado con Halo 2 entre dos consolas.
@@ -101,7 +101,7 @@ Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. Tambié
 
 - **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma de XboxNX, idioma y región del Xbox, formato 4:3 o 16:9, actualizar, datos del juego elegido, pruebas de la consola e invitar un cafecito; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
 - **Controles:** qué control tiene cada jugador, qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
-- **Pantalla:** resolución, texturas nítidas a lo lejos, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
+- **Pantalla:** resolución, **texturas** (como en el Xbox, nítidas a lo lejos, HD, o HD guardando las del juego para [hacer un paquete](docs/TEXTURAS_HD.md)), **filtro de imagen** (no, natural o fuerte), Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Sistema:** la velocidad del procesador: automática (sube al máximo solo si el juego lo necesita) o siempre al máximo.
 - **Audio:** encender o apagar el sonido, y qué hace si el juego va lento: seguir normal (como en un Xbox) o ir lento con la imagen.
 - **Red:** apagada, System Link o Insignia, cómo va la conexión, y **Preparar Insignia, paso a paso**.

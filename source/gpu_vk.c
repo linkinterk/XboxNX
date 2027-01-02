@@ -26,6 +26,7 @@
 #include "resauto.h"
 #include "gpu_vk.h"
 #include "hash64.h"
+#include "hd.h"
 #include "vsh_spv.h"
 #include "vsh_xform.h"
 #include "gfx.h"
@@ -319,6 +320,8 @@ void gvk_display(unsigned paso, bool fill, unsigned win_w, unsigned win_h)
 static volatile bool s_detalle = true;
 unsigned gvk_pisado(void) { return s_pisado; }
 void gvk_detalle(bool on) { s_detalle = on; }
+static volatile unsigned s_filtro; /* v0.20.74 */
+void gvk_filtro(unsigned n) { s_filtro = n; }
 
 /* v0.20.51: lo que lleva trabajando la gráfica, y en cuántos cuadros (para resauto.c) */
 void gvk_trabajo(uint64_t *ns, uint32_t *n)
@@ -587,6 +590,8 @@ typedef struct {
     int32_t quieta;           /* v0.20.59: cuadros seguidos leída entera y sin cambios (o los que le faltan) */
     uint32_t turno;           /* el pedazo que toca */
     uint64_t ped[TEX_PED];    /* el hash de cada pedazo (con quieta en TEX_QUIETA) */
+    uint64_t hd_key;          /* v0.20.74: cuál se viene usando, para pedirla más grande */
+    uint16_t hd_n;
 } TexMemo;
 /* v0.20.23: grupos de 4. Eran 512 casillas elegidas con los bits bajos de
  * dirección x impar, que son cero igual que los de la dirección: las texturas
@@ -647,6 +652,68 @@ static void sgn_offset(uint32_t *px, size_t n, unsigned m)
     uint32_t x = (m & 1 ? 0x800000u : 0) | (m & 2 ? 0x8000u : 0) | (m & 4 ? 0x80u : 0) | (m & 8 ? 0x80000000u : 0);
     for (size_t i = 0; x && i < n; i++) {
         px[i] ^= x;
+    }
+}
+
+/* ---- v0.20.74: texturas HD (hd.h) ---- */
+#define HD_SAL 0x48445F58424F584Eull /* la clave de la grande: la de la textura ^ esto */
+#define HD_ESPERA 20u                /* cuadros con la misma antes de pedirla (las que cambian seguido, no) */
+static unsigned hd_espera(void)
+{
+    static int n = -1;
+    if (n < 0) {
+        n = getenv("XBOXNX_HD_YA") ? 1 : (int)HD_ESPERA; /* pruebas */
+    }
+    return (unsigned)n;
+}
+#define HD_TOPE (480ull << 20)       /* con más que esto en la gráfica, no se piden */
+static uint64_t s_hd_bytes;
+static HdTex s_hd_lista;             /* la que no cupo en lo de este cuadro */
+
+/* la grande de esta clave, si ya está (y así vkr sabe que se usa; la original, no: la suelta) */
+static VkrTex *hd_busca(uint64_t key) { return hd_modo_actual() ? vkr_tex_find(V, key ^ HD_SAL) : NULL; }
+
+/* Se está usando la original: ¿se pide la grande? */
+static void hd_pide(TexMemo *m, const GpuTex *t, uint64_t key)
+{
+    if (!hd_modo_actual() || t->linear || t->cube || t->depth || t->sgn || !t->data || !t->bytes || !t->decode || !t->bilinear ||
+        t->w < 16 || t->h < 16 || t->w > 1024 || t->h > 1024) {
+        return;
+    }
+    if (m->hd_key != key) {
+        m->hd_key = key;
+        m->hd_n = 0;
+    }
+    if (m->hd_n != hd_espera()) { /* 0..: esperando; más: ya pedida (si en 1200 cuadros no llegó, otra vez) */
+        m->hd_n = m->hd_n >= 1200 ? 0 : (uint16_t)(m->hd_n + 1);
+        return;
+    }
+    uint32_t *px = s_hd_bytes < HD_TOPE ? hd_hueco(t->w, t->h) : NULL;
+    if (px) {
+        t->decode(t->ctx, 0, px);
+        hd_manda(key, t->w, t->h, px, (t->au == 1 ? 1u : 0u) | (t->av == 1 ? 2u : 0u) | (t->mip ? 0u : 4u));
+        m->hd_n++;
+    }
+}
+
+/* Una vez por cuadro: las que el hilo terminó, a la gráfica (pocas: no se atrasa el cuadro) */
+static void hd_cuadro(void)
+{
+    uint32_t w, h, ms;
+    size_t van = 0;
+    vkr_info(V, &w, &h, &ms, &s_hd_bytes);
+    while (van < (3u << 20) && (s_hd_lista.data || hd_lista(&s_hd_lista))) {
+        HdTex *l = &s_hd_lista;
+        if (hd_modo_actual() && !vkr_tex_find(V, l->key ^ HD_SAL) && vkr_has_bc7(V) &&
+            !vkr_tex_create_bc7(V, l->key ^ HD_SAL, l->w, l->h, l->mips, l->data, l->size, 0)) {
+            static unsigned veces;
+            if (++veces % 120) {
+                return; /* no cupo en este cuadro: en el que sigue */
+            }
+        }
+        van += l->size;
+        free(l->data);
+        l->data = NULL;
     }
 }
 
@@ -799,7 +866,12 @@ static VkrTex *texture_for(const GpuTex *t)
             g_st->tex_check_bytes += t->bytes / k;
             igual = ped_hash(t->data, t->bytes, i, k) == m->ped[i];
         }
-        VkrTex *vt = igual ? vkr_tex_find(V, m->key) : NULL; /* por su clave: ¿sigue en la gráfica? */
+        VkrTex *vt = igual ? hd_busca(m->key) : NULL;
+        if (igual && vt) {
+            m->hd_n = 0;
+        } else if (igual && (vt = vkr_tex_find(V, m->key)) != NULL) { /* por su clave: ¿sigue en la gráfica? */
+            hd_pide(m, t, m->key);
+        }
         if (vt) {
             m->vt = vt;
             m->gen = gen;
@@ -825,7 +897,9 @@ static VkrTex *texture_for(const GpuTex *t)
     if (pal) {
         key = hash64((const uint8_t *)&pal, 8, key);
     }
-    VkrTex *vt = vkr_tex_find(V, key); /* (así vkr sabe que se usa: si no, a los minutos la soltaba y se subía otra vez) */
+    VkrTex *vt = hd_busca(key);
+    const bool hd = vt != NULL;
+    vt = hd ? vt : vkr_tex_find(V, key); /* (así vkr sabe que se usa: si no, a los minutos la soltaba y se subía otra vez) */
     if (!vt && t->decode) {
         size_t texels = (size_t)t->w * t->h;
         if (t->cube) {
@@ -883,6 +957,11 @@ static VkrTex *texture_for(const GpuTex *t)
     m->gen = gen;
     m->key = key;
     m->vt = vt;
+    if (hd) {
+        m->hd_n = 0;
+    } else if (vt) {
+        hd_pide(m, t, key);
+    }
     return vt;
 }
 
@@ -1700,6 +1779,10 @@ static void show_main(uint32_t pa, uint32_t turno)
     /* entre cuadros: la escala y el tamaño de la ventana (rehace el destino) */
     cambia_medida();
     vkr_set_aniso(V, s_detalle); /* v0.20.56 */
+    {
+        static const float f[3][4] = {{0, 0, 0, 0}, {0.4f, 0.5f, 0.12f, 0.75f}, {0.75f, 0.9f, 0.28f, 1.0f}}; /* nitidez, relieve, color, bordes */
+        vkr_set_filter(V, f[s_filtro < 3 ? s_filtro : 1]);
+    }
 }
 
 void gvk_flush_surface(uint32_t pa)
@@ -1835,6 +1918,9 @@ void gvk_end_frame(void)
     s_frame++;
     s_cpuv_ns = 0;
     gvk_query_poll();
+    if (V && hd_modo_actual()) { /* v0.20.74 */
+        hd_cuadro();
+    }
 }
 
 uint32_t gvk_query_collect(void)

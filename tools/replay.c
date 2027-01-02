@@ -16,10 +16,13 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 #include "nv2a_sw.h"
 #include "workers.h"
 #include "gpu.h"
+#include "hd.h"
 
 #define RAM (64u << 20)
 static uint8_t *g_ram;
@@ -185,7 +188,23 @@ int main(int argc, char **argv)
         g_antes_n = n_f;
     }
     int antes_quedan = 0;
+    if (getenv("HD")) { /* v0.20.74: HD="modo título carpeta" (hd.h); con XBOXNX_HD_YA=1, sin esperar 20 cuadros */
+        unsigned m = 1, t = 1;
+        static char c[400] = "/tmp/hd_replay";
+        sscanf(getenv("HD"), "%u%*c%x%*c%399s", &m, &t, c);
+        mkdir(c, 0777);
+        hd_modo(m);
+        hd_juego(t, c);
+    }
     for (int rep = 0; rep < (reps > 0 ? reps : 1); rep++) {
+        if (getenv("HD") && rep) { /* que el hilo termine las que tiene */
+            HdStats q;
+            for (int i = 0; i < 600 && (hd_stats(&q), q.en_cola || i < 2); i++) {
+                usleep(50000);
+            }
+            fprintf(stderr, "HD, vuelta %d: %u hechas (%u del paquete), %u guardadas, %.1f ms cada una\n", rep, q.hechas, q.paquete, q.guardadas,
+                    q.hechas ? (double)q.ns / 1e6 / q.hechas : 0.0);
+        }
     if (antes && !antes_quedan) {
         char a[3][400];
         int v = 1;
