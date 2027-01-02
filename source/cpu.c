@@ -2001,7 +2001,7 @@ typedef struct {
 enum {
     V_MULV3, V_MULV43, V_ESCALA, V_SUMA, V_RESTA, V_MUL33, V_COPIA36, V_COPIA36Z, V_COPIA48A,
     V_COPIA48B, V_RAIZ, V_LARGO, V_RAIZ0, V_NORMAL, V_NORMAL0, V_F2H, V_H2F, V_INV33, V_UNID33G,
-    V_UNID43G, V_UNID33, V_UNID43, V_INV33E, V_PISO, V_DYNCAST, V_NOMBRE,
+    V_UNID43G, V_UNID33, V_UNID43, V_INV33E, V_PISO, V_DYNCAST, V_NOMBRE, V_MUL44, V_MUL44S, V_MUL44O,
     V_FIN,
 };
 #define VEC_SOLO 255 /* no se cambia: solo la llaman otras */
@@ -2079,6 +2079,11 @@ static const Vec k_vec[] = {
     /* buscar un nombre en una lista */
     [V_NOMBRE] = {0x000000A1, 0x000000FF, 0x62362112, 116, 108, 19, VA_ECX, VA_TABLA, VF_EAXR, {{1, VR_TABLA,
         0}}},
+    /* v0.20.73: matriz de 4x4 por otra, con el x87 (D3DXMatrixMultiply) */
+    [V_MUL44] = {0x83EC8B55, 0xFFFFFFFF, 0xC1D1882D, 227, 224, 20, VA_DPILA, VA_NADA, VF_X87 | VF_EAXR, {{0, 0, 0}}},
+    /* y con SSE: las dos de la biblioteca de Direct3D */
+    [V_MUL44S] = {0x0824448B, 0xFFFFFFFF, 0xE998533E, 250, 247, 21, VA_DPILA, VA_NADA, VF_EAXR, {{0, 0, 0}}},
+    [V_MUL44O] = {0x0824448B, 0xFFFFFFFF, 0x12666C8F, 254, 251, 22, VA_DPILA, VA_NADA, VF_EAXR, {{0, 0, 0}}},
 };
 #define N_VEC (sizeof(k_vec) / sizeof(k_vec[0]))
 static int g_vec = -1;       /* CPU_SIN_RUTINAS=1 (pruebas) */

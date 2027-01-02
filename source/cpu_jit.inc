@@ -240,6 +240,15 @@ typedef struct Em {
     } cold[128];
     unsigned ncold, npool;
     uint32_t *pool[400];
+    /* v0.20.73: lo lento de un grupo de movs / stos (emit_cad_run), también aparte */
+    struct {
+        uint32_t *duda[2], *mal[2]; /* la página que sigue no sirve: ¿se llega a ella?; DF (y pruebas): la de siempre */
+        uint32_t *back;
+        uint16_t i, xd, xl;
+        uint8_t k, nzl;
+        FkSt st;
+    } cad[16];
+    unsigned ncad;
     /* v0.18.61: los flags de ARM (NZCV) dicen lo mismo que los del x86 de la
      * instrucción anterior (LF_SUB o LF_LOGIC; 0: no) */
     unsigned nzcv, nzcv_prev;
@@ -736,6 +745,12 @@ static bool pc_cand_insn(const Insn *in)
             (in->aop == 0x2E || in->aop == 0x2F));
 }
 
+/* F6 / F7: not, neg, mul, imul, div, idiv (sz: 1, 2 o 4, sin marca) */
+static bool is_grp3(const Insn *in)
+{
+    return in->fn == x_interp && !(in->sz & INTERP_MARK) && (in->aop == 0xF6 || in->aop == 0xF7);
+}
+
 static unsigned wreg(unsigned r, unsigned sz) { return sz == 1 ? (r & 3u) : r; }
 
 /* ¿Puede la instrucción cambiar el registro r del x86? (si no se sabe, sí) */
@@ -779,6 +794,25 @@ static bool pc_writes(const Insn *in, unsigned r)
     }
     if (f == x_push_r || f == x_push_i || f == x_ret_in) {
         return r == R_ESP;
+    }
+    /* v0.20.73: las que caían en "no se sabe" y hacían revisar otra vez la página de todo */
+    if (f == x_pop_r) {
+        return r == R_ESP || (in->sz == 4 ? in->reg : 8u) == r || in->sz != 4;
+    }
+    if (f == x_push_e) {
+        return r == R_ESP;
+    }
+    if (f == x_str) {
+        return r == R_ESI || r == R_EDI || (in->imm && r == R_ECX) || ((in->aop & 0xFEu) == 0xACu && r == R_EAX);
+    }
+    if (f == x_leave) {
+        return r == R_ESP || r == R_EBP;
+    }
+    if (f == x_xchg) {
+        return wreg(in->reg, in->sz) == r || (in->is_reg && wreg(in->rm, in->sz) == r);
+    }
+    if (is_grp3(in)) {
+        return in->reg >= 4 ? r == R_EAX || r == R_EDX : in->reg >= 2 && in->is_reg && wreg(in->rm, in->sz) == r;
     }
     if (f == x_ftol) {
         return r == R_EAX || r == R_EDX;
@@ -2738,7 +2772,31 @@ static bool lf_writer_all(const Insn *in)
     if (is_fcomi(in)) {
         return true; /* v0.22.14 */
     }
-    return f == x_test_eg || f == x_test_ei;
+    return f == x_test_eg || f == x_test_ei || (is_grp3(in) && (in->reg < 2 || (in->reg >= 3 && in->reg <= 5)));
+}
+
+/* v0.20.73: no los leen; si los pisan, no todos o no siempre (un rep de cero vueltas,
+ * bt): los de antes pueden hacer falta a la que siga. Caían en "lo que no se
+ * conoce lee todo", y cada suma de antes de un movs, leave, neg... guardaba los suyos. */
+static bool fl_pasa(const Insn *in)
+{
+    InsnFn f = in->fn;
+    if (f == x_str || f == x_leave || f == x_xchg) {
+        return true;
+    }
+    if (is_grp3(in)) {
+        return in->reg == 2; /* not; div e idiv pueden detenerse ahí, con todo a la vista */
+    }
+    if (f != x_interp || !(in->sz & INTERP_MARK)) {
+        return false;
+    }
+    const unsigned op = in->aop;
+    if (in->sz & INTERP_0F) {
+        return (op >= 0xC8 && op <= 0xCF) || op == 0xA3 || op == 0xAB || op == 0xB3 || op == 0xBB || op == 0xBA || op == 0xA4 ||
+               op == 0xA5 || op == 0xAC || op == 0xAD || op == 0xBC || op == 0xBD || op == 0x31; /* bswap, bt*, shld, shrd, bsf, bsr, rdtsc */
+    }
+    return (op >= 0xA4 && op <= 0xA7) || (op >= 0xAA && op <= 0xAF) || (op >= 0x91 && op <= 0x99) || op == 0x8F || op == 0x60 ||
+           op == 0x61 || op == 0x90 || op == 0x9B || op == 0xFC || op == 0xFD || op == 0xD7;
 }
 
 
@@ -2804,7 +2862,7 @@ static void fl_info(const Insn *in, unsigned *rd, unsigned *wr)
             *rd = FL_C;
         }
     } else if (lf_neutral(in) || f == x_jmp || f == x_call || f == x_ret || f == x_call_e || f == x_jmp_e ||
-               f == x_kcall || f == x_push_e || f == x_ret_in) {
+               f == x_kcall || f == x_push_e || f == x_ret_in || fl_pasa(in)) {
         /* no los tocan */
     } else {
         *rd = FL_ALL;
@@ -3719,45 +3777,9 @@ static bool is_cad(const Insn *in, bool stos)
 {
     return in->fn == x_str && !in->imm && !in->fs && (in->aop & 0xFEu) == (stos ? 0xAAu : 0xA4u);
 }
-static unsigned emit_cad_run(Em *e, const Block *b, unsigned i, const Vm *vm)
+static void cad_copia(Em *e, const Block *b, unsigned i, unsigned k, bool stos, unsigned n)
 {
-    if (!e->flat || g_jit_no_runs > 0 || b->in[i].fn != x_str) {
-        return 0;
-    }
-    const bool stos = (b->in[i].aop & 0xFEu) == 0xAAu;
-    unsigned k = 0, n = 0; /* cuántas, y cuántos bytes */
-    while (i + k < b->n && k < MOVS_MAX && is_cad(&b->in[i + k], stos)) {
-        n += b->in[i + k++].sz;
-    }
-    if (!k) {
-        return 0;
-    }
     const int si = k_rmap[R_ESI], di = k_rmap[R_EDI];
-    uint32_t *sites[6] = {NULL};
-    if (g_jit_lento == 1) { /* pruebas: siempre el lento, o la mitad de las veces */
-        sites[5] = fwd_cb(e, J_CBZ, 31);
-    } else if (g_jit_lento == 2) {
-        sites[5] = e->p;
-        E(e, 0x37000000u | 4u << 19 | (uint32_t)di);
-    }
-    ldrw(e, W13, XC, OFF(flags));
-    sites[0] = e->p;
-    E(e, 0x37000000u | 10u << 19 | (uint32_t)W13); /* tbnz w13, #10: DF */
-    uint32_t *duda[2] = {NULL, NULL}, *sigue[2];
-    if (!stos) {
-        lsrw(e, W13, si, 12);
-        ldrb_r(e, W13, XFS, W13);
-        duda[0] = e->p;
-        E(e, 0x37000000u | 2u << 19 | (uint32_t)W13); /* tbnz w13, #2: leer esta página o la que sigue */
-        sigue[0] = e->p;
-        E(e, 0x8B204000u | (uint32_t)si << 16 | (uint32_t)XFLAT << 5 | (uint32_t)W10); /* add x10, x27, wsi, uxtw */
-    }
-    lsrw(e, W12, di, 12);
-    ldrb_r(e, W12, XFS, W12);
-    duda[1] = e->p;
-    E(e, 0x37000000u | 3u << 19 | (uint32_t)W12); /* tbnz w12, #3: escribir */
-    sigue[1] = e->p;
-    E(e, 0x8B204000u | (uint32_t)di << 16 | (uint32_t)XFLAT << 5 | (uint32_t)W11);
     for (unsigned j = 0, o = 0; j < k; o += b->in[i + j++].sz) {
         const unsigned sz = b->in[i + j].sz;
         const uint32_t op = sz == 4 ? 0xB8000000u : sz == 2 ? 0x78000000u : 0x38000000u; /* stur / sturh / sturb */
@@ -3770,40 +3792,115 @@ static unsigned emit_cad_run(Em *e, const Block *b, unsigned i, const Vm *vm)
         addwi(e, si, si, n);
     }
     addwi(e, di, di, n);
-    uint32_t *done = fwd_b(e);
-    for (unsigned j = stos; j < 2; j++) { /* ¿solo la que sigue, y no se llega a ella? */
-        const int w = j ? W12 : W13, r = j ? di : si;
-        patch(e, duda[j]);
-        sites[1 + 2 * j] = e->p;
-        E(e, 0x37000000u | j << 19 | (uint32_t)w); /* tbnz w, #0 / #1: esta */
-        E(e, 0x12002C00u | (uint32_t)r << 5 | (uint32_t)w); /* and w, r, #0xFFF */
-        addwi(e, w, w, n - 1);
-        sites[2 + 2 * j] = e->p;
-        E(e, 0x37000000u | 12u << 19 | (uint32_t)w); /* tbnz w, #12: cruza */
-        E(e, 0x14000000u | ((uint32_t)(sigue[j] - e->p) & 0x3FFFFFFu));
+}
+static unsigned emit_cad_run(Em *e, const Block *b, unsigned i, const Vm *vm)
+{
+    (void)vm;
+    if (!e->flat || g_jit_no_runs > 0 || b->in[i].fn != x_str || e->ncad >= sizeof(e->cad) / sizeof(e->cad[0])) {
+        return 0;
     }
-    for (unsigned j = 0; j < 6; j++) {
-        if (sites[j]) {
-            patch(e, sites[j]);
-        }
+    const bool stos = (b->in[i].aop & 0xFEu) == 0xAAu;
+    unsigned k = 0, n = 0; /* cuántas, y cuántos bytes */
+    while (i + k < b->n && k < MOVS_MAX && is_cad(&b->in[i + k], stos)) {
+        n += b->in[i + k++].sz;
     }
-    e->xc_cd = e->xd_before; /* como slow_cold cuando no cabe aparte */
-    e->xc_cl = e->xl;
-    e->c_nzk = 0;
-    e->c_nzl = e->nzl;
-    e->c_k0 = e->c_k1 = e->k; /* no toca el x87 */
-    e->c_x87 = false;
-    for (unsigned j = 0; j < k; j++) {
-        e->fallback = true;
-        emit_call(e, b, i + j, vm);
-        e->fallback = false;
+    if (!k) {
+        return 0;
     }
-    patch(e, done);
+    const int si = k_rmap[R_ESI], di = k_rmap[R_EDI];
+    const unsigned c = e->ncad++;
+    memset(&e->cad[c], 0, sizeof(e->cad[c]));
+    if (g_jit_lento == 1) { /* pruebas: siempre el lento, o la mitad de las veces */
+        e->cad[c].mal[1] = fwd_cb(e, J_CBZ, 31);
+    } else if (g_jit_lento == 2) {
+        e->cad[c].mal[1] = e->p;
+        E(e, 0x37000000u | 4u << 19 | (uint32_t)di);
+    }
+    ldrw(e, W13, XC, OFF(flags));
+    e->cad[c].mal[0] = e->p;
+    E(e, 0x37000000u | 10u << 19 | (uint32_t)W13); /* tbnz w13, #10: DF */
+    if (!stos) {
+        lsrw(e, W13, si, 12);
+        ldrb_r(e, W13, XFS, W13);
+        e->cad[c].duda[0] = e->p;
+        E(e, 0x37000000u | 2u << 19 | (uint32_t)W13); /* tbnz w13, #2: leer esta página o la que sigue */
+        E(e, 0x8B204000u | (uint32_t)si << 16 | (uint32_t)XFLAT << 5 | (uint32_t)W10); /* add x10, x27, wsi, uxtw */
+    }
+    lsrw(e, W12, di, 12);
+    ldrb_r(e, W12, XFS, W12);
+    e->cad[c].duda[1] = e->p;
+    E(e, 0x37000000u | 3u << 19 | (uint32_t)W12); /* tbnz w12, #3: escribir */
+    E(e, 0x8B204000u | (uint32_t)di << 16 | (uint32_t)XFLAT << 5 | (uint32_t)W11);
+    cad_copia(e, b, i, k, stos, n);
+    e->cad[c].back = e->p;
+    e->cad[c].i = (uint16_t)i;
+    e->cad[c].k = (uint8_t)k;
+    e->cad[c].xd = e->xd_before;
+    e->cad[c].xl = e->xl;
+    e->cad[c].nzl = e->nzl;
+    e->cad[c].st = e->k; /* no toca el x87 */
     e->nzcv = 0; /* los flags, en memoria: como con cualquiera que llama a C */
     e->nzcv_prev = 0;
     e->lf_kind = 0;
     e->lf_zres = false;
     return k;
+}
+/* Lo lento de cada grupo, tras el bloque (v0.20.73: antes, en medio del camino rápido) */
+static void emit_cads(Em *e, const Block *b, const Vm *vm)
+{
+    for (unsigned c = 0; c < e->ncad; c++) {
+        const unsigned i = e->cad[c].i, k = e->cad[c].k;
+        const bool stos = (b->in[i].aop & 0xFEu) == 0xAAu;
+        unsigned n = 0, ns = 0;
+        uint32_t *sites[4];
+        for (unsigned j = 0; j < k; j++) {
+            n += b->in[i + j].sz;
+        }
+        for (unsigned j = 0; j < 2; j++) {
+            if (e->cad[c].duda[j]) {
+                patch(e, e->cad[c].duda[j]);
+            }
+        }
+        for (unsigned j = stos; j < 2; j++) { /* ¿solo la que sigue, y no se llega a ella? */
+            const int r = j ? k_rmap[R_EDI] : k_rmap[R_ESI];
+            lsrw(e, W13, r, 12);
+            ldrb_r(e, W13, XFS, W13);
+            sites[ns++] = e->p;
+            E(e, 0x37000000u | j << 19 | (uint32_t)W13); /* tbnz w13, #0 / #1: esta */
+            sites[ns] = NULL;
+            uint32_t *bien = e->p;
+            E(e, 0x36000000u | (2u + j) << 19 | (uint32_t)W13); /* tbz w13, #2 / #3: las dos */
+            E(e, 0x12002C00u | (uint32_t)r << 5 | (uint32_t)W13); /* and w13, r, #0xFFF */
+            addwi(e, W13, W13, n - 1);
+            sites[ns++] = e->p;
+            E(e, 0x37000000u | 12u << 19 | (uint32_t)W13); /* tbnz w13, #12: cruza */
+            patch(e, bien);
+            E(e, 0x8B204000u | (uint32_t)r << 16 | (uint32_t)XFLAT << 5 | (uint32_t)(j ? W11 : W10)); /* add x, x27, wr, uxtw */
+        }
+        cad_copia(e, b, i, k, stos, n);
+        E(e, 0x14000000u | ((uint32_t)(e->cad[c].back - e->p) & 0x3FFFFFFu));
+        for (unsigned j = 0; j < ns; j++) {
+            patch(e, sites[j]);
+        }
+        for (unsigned j = 0; j < 2; j++) {
+            if (e->cad[c].mal[j]) {
+                patch(e, e->cad[c].mal[j]);
+            }
+        }
+        e->xc_cd = e->cad[c].xd;
+        e->xc_cl = e->cad[c].xl;
+        e->c_nzk = 0;
+        e->c_nzl = e->cad[c].nzl;
+        e->c_k0 = e->c_k1 = e->cad[c].st;
+        e->c_x87 = false;
+        for (unsigned j = 0; j < k; j++) {
+            e->fallback = true;
+            emit_call(e, b, i + j, vm);
+            e->fallback = false;
+        }
+        E(e, 0x14000000u | ((uint32_t)(e->cad[c].back - e->p) & 0x3FFFFFFu));
+    }
+    e->ncad = 0;
 }
 
 /* Un resolvedor común: fn(c, w9, x14) da la entrada (o NULL: al despachador). */
@@ -3844,7 +3941,7 @@ static int g_jit_no_opt = -1; /* v0.22.14, pruebas: CPU_SIN_LIMPIAR=1 */
 static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned ne0, unsigned ng0, unsigned nz0)
 {
     uint8_t map[OP_MAX + 1];
-    uint32_t *end = e->p;
+    uint32_t *end = e->p, *const end0 = end;
     if (g_jit_no_opt || e->full || !op_clean(seg, &end, (e->eip_w9 ? 1u << W9 : 0u) | (e->call_w12 ? 1u << W12 : 0u), map)) {
         return;
     }
@@ -3853,6 +3950,14 @@ static void seg_clean(Em *e, uint32_t *seg, unsigned np0, unsigned nc0, unsigned
     }
     for (unsigned k = nc0; k < e->ncold; k++) {
         e->cold[k].back = seg + map[e->cold[k].back - seg];
+    }
+    for (unsigned k = 0; k < e->ncad; k++) {
+        if (e->cad[k].back == end0) { /* el de este trozo */
+            uint32_t **q[5] = {&e->cad[k].duda[0], &e->cad[k].duda[1], &e->cad[k].mal[0], &e->cad[k].mal[1], &e->cad[k].back};
+            for (unsigned j = 0; j < 5; j++) {
+                *q[j] = *q[j] ? seg + map[*q[j] - seg] : NULL;
+            }
+        }
     }
     for (unsigned k = ne0; k < e->nexits; k++) {
         e->exits[k] = seg + map[e->exits[k] - seg];
@@ -4120,7 +4225,7 @@ static bool jit_compile(Cpu *c, Block *b)
         e.fallback = false;
         e.lf_kind = 0;
         e.lf_zres = false; /* v0.18.73: sin esto venía con basura (saltos al revés) */
-        e.ncold = e.npool = 0;
+        e.ncold = e.npool = e.ncad = 0;
         e.nzcv = e.nzcv_prev = 0;
         e.jcc_site = NULL;
         e.jcc_none = false;
@@ -4493,6 +4598,7 @@ static bool jit_compile(Cpu *c, Block *b)
             E(&e, 0x14000000u | ((uint32_t)d & 0x3FFFFFFu)); /* b al epílogo común */
         }
         emit_colds(&e, b, c->vm); /* los caminos lentos, fuera de la línea */
+        emit_cads(&e, b, c->vm);
         emit_links(&e);           /* los trocitos de las salidas fijas */
         if (e.full) {
             /* no cupo en lo que queda del trozo: en otro. En uno entero ya no

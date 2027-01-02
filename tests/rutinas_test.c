@@ -148,7 +148,7 @@ static unsigned x87(unsigned np, uint64_t sem)
 #include <sys/mman.h>
 #include "cpu_rut.inc"
 enum { MULV3, MULV43, ESCALA, SUMA, RESTA, MUL33, COPIA48, COPIA36, LARGO, NORMAL, RAIZ, RAIZ0, F2H, H2F, INV33, FIJA36, FIJA48,
-       PISO, DYN, NOMBRE, NRUT };
+       PISO, DYN, NOMBRE, MUL44, MUL44S, MUL44O, NRUT };
 _Static_assert(sizeof(k_rut_off) / sizeof(k_rut_off[0]) == NRUT, "una prueba para cada rutina");
 #define NO (~0ull)
 #define MB (1u << 20)
@@ -344,6 +344,37 @@ static void rutinas(unsigned np, uint64_t sem)
         pi = rn(2) ? INFINITY : NAN;
         memcpy(P(v), &pi, 8);
         vale("piso", n, rut(PISO, v, 0), NO);
+        { /* 4x4: la del x87 y las de SSE; a donde mismo, encima de a, de b, de las dos, o encimada a medias */
+            const uint32_t A4 = 0x24000 + 16 * rn(900), B4 = 0x2C000 + 16 * rn(900), O4 = 0x38000 + 16 * rn(900);
+            const unsigned caso = rn(6);
+            const uint32_t pa = A4, pb = caso == 3 ? A4 : B4, po = caso == 0 || caso == 4 ? O4 : caso == 1 || caso == 3 ? A4 : caso == 2 ? B4 : (rn(2) ? A4 : B4) + 16 * (1 + rn(3));
+            float fa[16], fb_[16], q[3][16];
+            for (int i = 0; i < 16; i++) {
+                U(pa)[i] = un_float();
+            }
+            for (int i = 0; i < 16 && pb != pa; i++) {
+                U(pb)[i] = un_float();
+            }
+            memcpy(fa, P(pa), 64), memcpy(fb_, P(pb), 64);
+            for (int i = 0; i < 16; i++) {
+                const float *f = fa + (i & 12), *g = fb_ + (i & 3);
+                volatile float s = f[0] * g[0], t = f[1] * g[4];
+                s = s + t, t = f[2] * g[8], s = s + t, t = f[3] * g[12], s = s + t;
+                q[0][i] = (float)su(su(mu(f[0], g[0]), mu(f[2], g[8])), su(mu(f[1], g[4]), mu(f[3], g[12])));
+                q[1][i] = q[2][i] = s;
+            }
+            for (int k = 0; k < 3; k++) {
+                float antes[16];
+                memcpy(P(pa), fa, 64), memcpy(P(pb), fb_, 64);
+                U(T)[0] = po, U(T)[1] = pa, U(T)[2] = pb;
+                memcpy(antes, P(po), 64);
+                const uint64_t d = rut(MUL44 + k, T, 0);
+                vale("4x4, lo que da", n, d, caso == 5 ? NO : k == 1 ? pa : po);
+                cmp("4x4", n, P(po), caso == 5 ? antes : q[k], 16);
+            }
+            U(T)[0] = 0x2FFFF0; /* una página con código */
+            vale("4x4, página", n, rut(MUL44 + (int)rn(3), T, 0), NO);
+        }
         /* páginas que no: nada cambia */
         static const uint32_t malas[4] = {0x7FF000, 0x900000, 0x2FFFF0, 0x300100};
         const uint32_t x = malas[rn(4)];

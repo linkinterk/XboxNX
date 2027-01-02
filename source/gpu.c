@@ -4186,9 +4186,12 @@ static void q_wake_consumer(void)
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     /* v0.22.13: uno solo lo despierta (ver pb_kick en hw.c) */
     if (__atomic_load_n(&Q.cons_wait, __ATOMIC_SEQ_CST) && __atomic_exchange_n(&Q.cons_wait, 0, __ATOMIC_SEQ_CST)) {
+        /* v0.20.73: con el candado se espera a que de verdad duerma, y se avisa ya sin
+         * él: avisando con el candado puesto, el que despierta se topaba con él, y
+         * soltarlo era otra llamada al sistema (8% de lo ocupado del push buffer) */
         qm_lock(&Q.m);
-        qc_signal(&Q.more);
         qm_unlock(&Q.m);
+        qc_signal(&Q.more);
     }
 }
 
@@ -4717,8 +4720,8 @@ static void q_exec(const QHdr *h)
         c.fn(c.arg);
         __atomic_store_n(&Q.done, c.id, __ATOMIC_RELEASE);
         qm_lock(&Q.m);
-        qc_all(&Q.synced);
         qm_unlock(&Q.m);
+        qc_all(&Q.synced);
         break;
     }
     default:
@@ -4827,8 +4830,8 @@ static void q_loop(void)
         __atomic_store_n(&Q.head, h + used, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&Q.prod_wait, __ATOMIC_SEQ_CST)) {
             qm_lock(&Q.m);
-            qc_signal(&Q.space);
             qm_unlock(&Q.m);
+            qc_signal(&Q.space);
         }
     }
     eglMakeCurrent(G.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

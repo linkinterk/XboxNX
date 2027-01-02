@@ -293,10 +293,11 @@ static void pf_loop(void)
         PF.runs++;
         pf_lock(&PF.m);
         __atomic_store_n(&PF.busy, 0, __ATOMIC_SEQ_CST);
-        if (PF.idle_w) {
+        const bool avisa = PF.idle_w != 0;
+        pf_unlock(&PF.m);
+        if (avisa) {
             pfc_all(&PF.idle);
         }
-        pf_unlock(&PF.m);
         pf_spin();
         pf_lock(&PF.m);
     }
@@ -353,8 +354,8 @@ static void pb_kick(Kernel *k)
     if (__atomic_load_n(&PF.sleep, __ATOMIC_SEQ_CST) && __atomic_exchange_n(&PF.sleep, 0, __ATOMIC_SEQ_CST)) {
         pf_lock(&PF.m);
         PF.wakes++;
-        pfc_all(&PF.more);
         pf_unlock(&PF.m);
+        pfc_all(&PF.more); /* v0.20.73: ya sin el candado (ver q_wake_consumer en gpu.c) */
     }
 }
 

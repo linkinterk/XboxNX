@@ -421,3 +421,51 @@ SEC(19) u64 r_nombre(u32 s, u32 cab)
         n = nx;
     }
 }
+/* 20, 21 y 22 (v0.20.73): una matriz de 4x4 por otra; en la pila: a dónde, a y b.
+ * 20: la del x87 (D3DXMatrixMultiply): (a0 b0 + a2 b2) + (a1 b1 + a3 b3), en double.
+ * 21 y 22: las de SSE (en la biblioteca de Direct3D de todos los juegos), que solo cambian
+ * en lo que dejan en eax (a, o a dónde): en float, sumando en orden. Encimadas a medias, no; la misma de a o de b, sí: se lee todo antes de escribir. */
+SEC(20) u64 r_mul44(u32 sp, u32 nada)
+{
+    (void)nada;
+    if (LEE(sp)) {
+        return NO;
+    }
+    u32 o = *(u32 *)P(sp), a = *(u32 *)P(sp + 4), b = *(u32 *)P(sp + 8);
+    if ((ESC(o) | LEE(a) | LEE(b)) || (o != a && ENCIMA(o, a, 64u)) || (o != b && ENCIMA(o, b, 64u))) {
+        return NO;
+    }
+    float *A = P(a), *B = P(b), *O = P(o);
+    float64x2_t b0 = d2(B), c0 = d2(B + 2), b1 = d2(B + 4), c1 = d2(B + 6), b2 = d2(B + 8), c2 = d2(B + 10), b3 = d2(B + 12), c3 = d2(B + 14);
+#pragma GCC unroll 4
+    for (int k = 0; k < 4; k++, A += 4, O += 4) {
+        float32x4_t f = vld1q_f32(A);
+        float64x2_t x = vcvt_f64_f32(vget_low_f32(f)), y = vcvt_high_f64_f32(f);
+        float64x2_t p = vfmaq_laneq_f64(vmulq_laneq_f64(b0, x, 0), b2, y, 0), q = vfmaq_laneq_f64(vmulq_laneq_f64(b1, x, 1), b3, y, 1);
+        float64x2_t r = vfmaq_laneq_f64(vmulq_laneq_f64(c0, x, 0), c2, y, 0), s = vfmaq_laneq_f64(vmulq_laneq_f64(c1, x, 1), c3, y, 1);
+        vst1q_f32(O, vcvt_high_f32_f64(vcvt_f32_f64(vaddq_f64(p, q)), vaddq_f64(r, s)));
+    }
+    return o;
+}
+static inline __attribute__((always_inline)) u64 mul44s(u32 sp, int cual)
+{
+    if (LEE(sp)) {
+        return NO;
+    }
+    u32 o = *(u32 *)P(sp), a = *(u32 *)P(sp + 4), b = *(u32 *)P(sp + 8);
+    if ((ESC(o) | LEE(a) | LEE(b)) || ((o | a | b) & 15u) || (o != a && ENCIMA(o, a, 64u)) || (o != b && ENCIMA(o, b, 64u))) {
+        return NO;
+    }
+    float *A = P(a), *B = P(b), *O = P(o);
+    float32x4_t b0 = vld1q_f32(B), b1 = vld1q_f32(B + 4), b2 = vld1q_f32(B + 8), b3 = vld1q_f32(B + 12);
+#pragma GCC unroll 4
+    for (int k = 0; k < 4; k++, A += 4, O += 4) {
+        float32x4_t f = vld1q_f32(A);
+        float32x4_t s = vaddq_f32(vmulq_laneq_f32(b0, f, 0), vmulq_laneq_f32(b1, f, 1));
+        s = vaddq_f32(s, vmulq_laneq_f32(b2, f, 2));
+        vst1q_f32(O, vaddq_f32(s, vmulq_laneq_f32(b3, f, 3)));
+    }
+    return cual ? o : a; /* lo que deja en eax */
+}
+SEC(21) u64 r_mul44s(u32 sp, u32 nada) { (void)nada; return mul44s(sp, 0); }
+SEC(22) u64 r_mul44o(u32 sp, u32 nada) { (void)nada; return mul44s(sp, 1); }

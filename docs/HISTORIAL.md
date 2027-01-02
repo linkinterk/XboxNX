@@ -307,3 +307,11 @@ v0.20.72: los idiomas (`source/idioma.c`, `idiomas/textos.txt` -> `tools/idiomas
 es la clave. `gfx_text` y las demás traducen lo que les llega entero; lo que se arma con snprintf lleva `TR("...")`. `g_traduce` es débil:
 sin `idioma.c`, las pruebas quedan en español. Un texto traducido que no cabe baja hasta un 25 % de tamaño antes de cortarse. Los
 registros siguen en español. `tests/idioma_test.c`; `PREVIEW_IDIOMA=1 PREVIEW_FALTA=1` en `tools/preview.c` lista lo que falta.
+
+v0.20.73: el JIT otra vez, con el perfil de la 0.20.72 (GTA, 1483 dibujos por cuadro: 60% del tiempo en código traducido). Rutinas 20-22 de
+`tools/rutinas.c`: D3DXMatrixMultiply (x87, en double: (a0 b0 + a2 b2) + (a1 b1 + a3 b3)) y las dos XGMatrixMultiply de SSE, que solo cambian en lo que
+dejan en eax; los tres argumentos salen de la pila, y con las zonas encimadas a medias va el código del juego. Flags: `fl_pasa` y `is_grp3` en `fl_info`
+(movs/stos, leave, xchg, not, neg, mul, bt, shld... caían en "lo que no se conoce lee todo"; div e idiv siguen ahí, porque pueden detenerse con todo a la vista).
+`pc_writes` dice qué registro cambia cada una de esas: los punteros guardados (hp) ya no se pierden en medio del bloque. `emit_cad_run`: lo lento va en
+`emit_cads`, tras el bloque. Limpiador: push sin pasar por w9, `add x13, x27, w9, uxtw` + una carga en una sola, uxtb + tst. En el camino rápido de los
+bloques calientes de GTA: de 3.54 a 3.18 ARM por cada x86, sin contar las matrices. Hilos: se avisa sin el candado puesto (`q_wake_consumer`, `pb_kick`).

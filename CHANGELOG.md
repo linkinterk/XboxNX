@@ -2,6 +2,18 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.73
+
+- **Menos trabajo para el procesador, en todos los juegos.** En las partes cargadas de GTA San Andreas lo que limita es el procesador, no la gráfica. Cuatro cambios en lo que traduce el código del juego:
+  - **Multiplicar matrices**, lo que más hace un juego 3D. En GTA se iba ahí del 8 al 12 % de todo el tiempo. Ahora XboxNX reconoce esas tres funciones de la biblioteca de Microsoft (están en casi todos los juegos) y las hace de una vez, con el mismo resultado bit por bit.
+  - **Datos que nadie leía:** antes de una copia, un `neg` o un `leave` se guardaban resultados de la cuenta anterior que no hacían falta.
+  - **La misma página de memoria revisada varias veces:** el bloque que manda los dibujos, igual en todos los juegos, pasó de 150 instrucciones a 101.
+  - **Copias de más** al llamar a una función, y los caminos que casi nunca se usan, fuera del código rápido.
+- **En total,** el código que corre en las partes cargadas de GTA es un 10 % más corto, además de las matrices.
+- **El hilo de los dibujos** despertaba al de la gráfica con dos llamadas al sistema. Ahora es una.
+
+*Less CPU work in every game: matrix functions from the Xbox library run natively, and the translated code is about 10% shorter in busy GTA San Andreas scenes.*
+
 ## 0.20.72
 
 - **XboxNX en seis idiomas:** español, inglés, portugués, francés, italiano y alemán. Toma solo el de la Switch; con la consola en otro idioma, sale en inglés. Para elegir otro: Menú → General → Idioma de XboxNX. Las pantallas técnicas, fuera del español, salen en inglés.
