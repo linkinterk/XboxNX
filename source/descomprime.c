@@ -1,6 +1,7 @@
 /* XboxNX — sacar una ISO de un .zip o de un .7z. Ver descomprime.h.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "descomprime.h"
+#include "idioma.h"
 #include "7z/7z.h"
 #include "7z/7zCrc.h"
 #include "7z/Lzma2Dec.h"
@@ -495,20 +496,20 @@ static ArcRes zip_saca(const ArcFuente *f, const ArcSalida *s, Entra *e, char *m
 {
     Zip z;
     if (!zip_mira(f, &z) || z.largo > 64u << 20) {
-        snprintf(mal, cap, "El zip está dañado o incompleto");
+        snprintf(mal, cap, TR("El zip está dañado o incompleto"));
         return ARC_MAL;
     }
     uint8_t *d = malloc((size_t)z.largo + 1);
     ArcRes res = ARC_NADA;
     if (!d || !f->lee(f->u, z.dir, d, (size_t)z.largo)) {
         free(d);
-        snprintf(mal, cap, "No se pudo leer el zip");
+        snprintf(mal, cap, TR("No se pudo leer el zip"));
         return ARC_MAL;
     }
     const uint8_t *p = d, *fin = d + z.largo;
     for (uint64_t i = 0; i < z.n && res <= ARC_NADA; i++) {
         if (fin - p < 46 || l32(p) != 0x02014B50) {
-            snprintf(mal, cap, "El zip está dañado o incompleto");
+            snprintf(mal, cap, TR("El zip está dañado o incompleto"));
             res = ARC_MAL;
             break;
         }
@@ -516,7 +517,7 @@ static ArcRes zip_saca(const ArcFuente *f, const ArcSalida *s, Entra *e, char *m
         uint32_t crc = l32(p + 16);
         uint64_t mide = l32(p + 20), largo = l32(p + 24), off = l32(p + 42);
         if ((size_t)(fin - p) < 46u + nn + nx + nc) {
-            snprintf(mal, cap, "El zip está dañado o incompleto");
+            snprintf(mal, cap, TR("El zip está dañado o incompleto"));
             res = ARC_MAL;
             break;
         }
@@ -551,12 +552,12 @@ static ArcRes zip_saca(const ArcFuente *f, const ArcSalida *s, Entra *e, char *m
         }
         uint8_t c[30];
         if (marcas & 1) {
-            snprintf(mal, cap, "El zip tiene contraseña: descomprímelo en la computadora");
+            snprintf(mal, cap, TR("El zip tiene contraseña: descomprímelo en la computadora"));
         } else if (forma != 0 && forma != 8 && forma != 9) {
-            snprintf(mal, cap, "Ese zip usa una compresión que XboxNX no conoce (%u): hazlo normal (Deflate) o en 7z", forma);
+            snprintf(mal, cap, TR("Ese zip usa una compresión que XboxNX no conoce (%u): hazlo normal (Deflate) o en 7z"), forma);
         } else if (off > f->largo - 30 || !f->lee(f->u, off, c, 30) || l32(c) != 0x04034B50 ||
                    (off += 30 + l16(c + 26) + l16(c + 28)) > f->largo || mide > f->largo - off) {
-            snprintf(mal, cap, "El zip está dañado o incompleto");
+            snprintf(mal, cap, TR("El zip está dañado o incompleto"));
         } else {
             Saca x = {s, 0, 0, largo, CRC_INIT_VAL, false};
             desde(e, off, mide);
@@ -565,7 +566,7 @@ static ArcRes zip_saca(const ArcFuente *f, const ArcSalida *s, Entra *e, char *m
             bool guardado = s->acaba(s->u, bien);
             res = r == 1 || (bien && !guardado) ? ARC_PARADO : bien ? ARC_BIEN : ARC_MAL;
             if (res == ARC_MAL) {
-                snprintf(mal, cap, e->mal ? "No se pudo leer el zip" : "El zip está dañado: vuelve a pasarlo");
+                snprintf(mal, cap, e->mal ? TR("No se pudo leer el zip") : TR("El zip está dañado: vuelve a pasarlo"));
             }
             continue;
         }
@@ -646,7 +647,7 @@ static ArcRes siete_uno(const ArcFuente *f, const ArcSalida *s, Entra *e, const 
     const Byte *ini = sd.Data;
     ArcRes res = ARC_MAL;
     if (SzGetNextFolderItem(&fo, &sd) != SZ_OK) {
-        snprintf(mal, cap, "Ese 7z usa una compresión que XboxNX no conoce: hazlo normal (LZMA2)");
+        snprintf(mal, cap, TR("Ese 7z usa una compresión que XboxNX no conoce: hazlo normal (LZMA2)"));
     } else {
         UInt32 m = fo.Coders[0].MethodID;
         bool clave = false;
@@ -654,9 +655,9 @@ static ArcRes siete_uno(const ArcFuente *f, const ArcSalida *s, Entra *e, const 
             clave |= fo.Coders[j].MethodID == 0x06F10701;
         }
         if (clave) {
-            snprintf(mal, cap, "El 7z tiene contraseña: descomprímelo en la computadora");
+            snprintf(mal, cap, TR("El 7z tiene contraseña: descomprímelo en la computadora"));
         } else if (fo.NumCoders != 1 || fo.NumPackStreams != 1 || (m != 0 && m != 0x21 && m != 0x30101 && m != 0x40108 && m != 0x40109)) {
-            snprintf(mal, cap, "Ese 7z usa una compresión que XboxNX no conoce (%X): hazlo normal (LZMA2)", (unsigned)m);
+            snprintf(mal, cap, TR("Ese 7z usa una compresión que XboxNX no conoce (%X): hazlo normal (LZMA2)"), (unsigned)m);
         } else {
             UInt32 pk = db->FoStartPackStreamIndex[c];
             uint64_t todo = SzAr_GetFolderUnpackSize(db, c);
@@ -673,8 +674,8 @@ static ArcRes siete_uno(const ArcFuente *f, const ArcSalida *s, Entra *e, const 
             bool bien = !r && x.van >= hasta && (!SzBitWithVals_Check(&a->CRCs, i) || a->CRCs.Vals[i] == crc);
             bool guardado = s->acaba(s->u, bien);
             if (!bien && r != 1) {
-                snprintf(mal, cap, "%s", memoria ? "No hay memoria: abre XboxNX desde un juego (con R apretado), no desde el Álbum" :
-                                         e->mal ? "No se pudo leer el 7z" : "El 7z está dañado: vuelve a pasarlo");
+                snprintf(mal, cap, "%s", memoria ? TR("No hay memoria: abre XboxNX desde un juego (con R apretado), no desde el Álbum") :
+                                         e->mal ? TR("No se pudo leer el 7z") : TR("El 7z está dañado: vuelve a pasarlo"));
             }
             return r == 1 || (bien && !guardado) ? ARC_PARADO : bien ? ARC_BIEN : ARC_MAL;
         }
@@ -698,8 +699,8 @@ static ArcRes siete_saca(const ArcFuente *f, const ArcSalida *s, Entra *e, char 
     SRes r = l.buf ? SzArEx_Open(&a, &l.vt, &k_mem, &k_mem) : SZ_ERROR_MEM;
     ArcRes res = ARC_NADA;
     if (r != SZ_OK) {
-        snprintf(mal, cap, "%s", r == SZ_ERROR_UNSUPPORTED ? "Ese 7z tiene contraseña, o usa una compresión que XboxNX no conoce" :
-                                 r == SZ_ERROR_MEM ? "No hay memoria para abrir el 7z" : "El 7z está dañado o incompleto");
+        snprintf(mal, cap, "%s", r == SZ_ERROR_UNSUPPORTED ? TR("Ese 7z tiene contraseña, o usa una compresión que XboxNX no conoce") :
+                                 r == SZ_ERROR_MEM ? TR("No hay memoria para abrir el 7z") : TR("El 7z está dañado o incompleto"));
         res = ARC_MAL;
     }
     for (UInt32 i = 0; res <= ARC_NADA && i < a.NumFiles; i++) {
@@ -730,9 +731,9 @@ ArcRes arc_saca(const ArcFuente *f, const ArcSalida *s, char *mal, size_t cap)
     mal[0] = 0;
     CrcGenerateTable();
     if (!e.b) {
-        snprintf(mal, cap, "No hay memoria");
+        snprintf(mal, cap, TR("No hay memoria"));
     } else if (f->largo < 32 || !f->lee(f->u, 0, c, 6)) {
-        snprintf(mal, cap, "No se pudo leer lo que llegó");
+        snprintf(mal, cap, TR("No se pudo leer lo que llegó"));
     } else {
         r = !memcmp(c, k_siete, 6) ? siete_saca(f, s, &e, mal, cap) : zip_saca(f, s, &e, mal, cap);
     }

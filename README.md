@@ -29,6 +29,7 @@ Dibujadas en una PC con el mismo código del programa; los juegos son de ejemplo
 - **Sonido:** el chip de audio del Xbox, con sus voces y efectos, en otro núcleo.
 - **Disco duro del Xbox:** carpetas normales en la SD, con tus partidas.
 - **Red:** System Link por Wi-Fi e Insignia (Xbox Live). Probado con Halo 2 entre dos consolas.
+- **En tu idioma:** español, inglés, portugués, francés, italiano y alemán, según el de la Switch. *(Available in English: it follows your console's language.)*
 - **Menú sobre el juego**, idioma, región, 16:9, brillo, contraste, gamma y contador de FPS.
 
 ### Velocidad
@@ -98,7 +99,7 @@ pantallas, los botones de la barra de abajo también se tocan.
 
 Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. También se toca.
 
-- **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma, región, formato 4:3 o 16:9, actualizar, datos del juego elegido, pruebas de la consola e invitar un cafecito; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
+- **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma de XboxNX, idioma y región del Xbox, formato 4:3 o 16:9, actualizar, datos del juego elegido, pruebas de la consola e invitar un cafecito; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
 - **Controles:** qué control tiene cada jugador, qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, texturas nítidas a lo lejos, Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
 - **Sistema:** la velocidad del procesador: automática (sube al máximo solo si el juego lo necesita) o siempre al máximo.

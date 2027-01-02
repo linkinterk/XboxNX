@@ -2,6 +2,7 @@
  * XboxNX — dibujo por software.
  */
 #include "gfx.h"
+#include "idioma.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -651,19 +652,25 @@ static int text_impl(int x, int y, int size, uint32_t c, const char *s, int maxc
     return pen - x;
 }
 
+/* v0.20.72: lo que llega entero sale en el idioma del menú (idioma.h) */
 int gfx_text(int x, int y, int size, uint32_t c, const char *s)
 {
-    return text_impl(x, y, size, c, s, -1, true);
+    return text_impl(x, y, size, c, TR(s), -1, true);
 }
 
 int gfx_text_width(int size, const char *s)
 {
-    return text_impl(0, 0, size, 0, s, -1, false);
+    return text_impl(0, 0, size, 0, TR(s), -1, false);
 }
 
 int gfx_text_fit(int x, int y, int size, int maxw, uint32_t c, const char *s)
 {
+    const char *es = s;
+    s = TR(s);
     int full = gfx_text_width(size, s);
+    for (int min = size * 3 / 4; s != es && full > maxw && size > min; size--, y += size & 1) { /* en otros idiomas es más largo: más chico */
+        full = gfx_text_width(size - 1, s);
+    }
     if (full <= maxw) {
         return gfx_text(x, y, size, c, s);
     }

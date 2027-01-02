@@ -2,6 +2,7 @@
  * XboxNX — ejecución del juego en el intérprete, con varios hilos (etapa 3b).
  */
 #include "runner.h"
+#include "idioma.h"
 #include "prof.h"
 
 #include "hw.h"
@@ -71,7 +72,7 @@ bool runner_boot(Runner *r, Vm *vm, Kernel *k, const LoadReport *load)
     }
     int ti = kps_thread_create(k, size, 0, 0);
     if (ti < 0) {
-        snprintf(r->end, sizeof(r->end), "Sin memoria para el hilo de arranque");
+        snprintf(r->end, sizeof(r->end), TR("Sin memoria para el hilo de arranque"));
         r->state = RUN_SYSTEM_STOP;
         return false;
     }
@@ -113,7 +114,7 @@ bool runner_boot(Runner *r, Vm *vm, Kernel *k, const LoadReport *load)
 static void finish(Runner *r, RunState st, const char *fmt, const char *a, uint32_t b)
 {
     r->state = st;
-    snprintf(r->end, sizeof(r->end), fmt, a, b);
+    snprintf(r->end, sizeof(r->end), TR(fmt), a, b);
 }
 
 /* Elige el siguiente hilo; si no queda ninguno, termina la ejecución. */
@@ -408,7 +409,7 @@ static void kernel_call(Runner *r)
     if (ord == K_ORD_SIN_ATENDER) { /* v0.20.37 */
         r->state = RUN_CPU_STOP;
         c->stop_eip = vm_rd32(c->vm, c->r[R_ESI] + 0xC);
-        snprintf(r->end, sizeof(r->end), "el juego lanzó un error que nadie atrapó: %.80s", k->excepcion);
+        snprintf(r->end, sizeof(r->end), TR("el juego lanzó un error que nadie atrapó: %.80s"), k->excepcion);
         return;
     }
     if (ord == K_ORD_CS_ESPERA || ord == K_ORD_CS_DESPIERTA) { /* v0.20.49: lo que falta de una sección crítica */

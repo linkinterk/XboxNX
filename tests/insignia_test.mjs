@@ -1,4 +1,5 @@
 /* v0.20.33: lo que hace web/insignia.html con cada archivo. Uso: node insignia_test.mjs carpeta (de insignia_datos.py) */
+Object.defineProperty(globalThis, 'navigator', { value: { language: 'es' }, configurable: true }); // los mensajes, en español
 import { readFileSync, openAsBlob } from 'node:fs';
 const js = readFileSync(new URL('../web/insignia.html', import.meta.url), 'utf8').split('<script>')[1].split('/* ---- la página ---- */')[0]
   .replace("const $ = i => document.getElementById(i);", '');

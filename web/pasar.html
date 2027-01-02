@@ -39,6 +39,54 @@ button.si{background:#2e7d32}
 </main>
 <script>
 'use strict';
+/* v0.20.72: la página sale en el idioma del teléfono o de la computadora (los demás, en inglés) */
+const TX = {
+  "Pasar juegos a XboxNX": ["Transfer games to XboxNX", "Passar jogos para o XboxNX", "Transférer des jeux vers XboxNX", "Trasferisci giochi a XboxNX", "Spiele auf XboxNX übertragen"],
+  "Pasar juegos": ["Transfer games", "Passar jogos", "Transférer des jeux", "Trasferisci giochi", "Spiele übertragen"],
+  "Buscando la consola...": ["Looking for the console...", "Buscando o console...", "Recherche de la console...", "Ricerca della console...", "Konsole wird gesucht..."],
+  "Elige tus ISO": ["Choose your ISOs", "Escolha suas ISO", "Choisissez vos ISO", "Scegli le tue ISO", "Wähle deine ISOs"],
+  "o arrástralas aquí (.iso, .xiso, .zip o .7z)": ["or drag them here (.iso, .xiso, .zip or .7z)", "ou arraste para cá (.iso, .xiso, .zip ou .7z)", "ou glissez-les ici (.iso, .xiso, .zip ou .7z)", "o trascinale qui (.iso, .xiso, .zip o .7z)", "oder zieh sie hierher (.iso, .xiso, .zip oder .7z)"],
+  "En el teléfono, deja la pantalla encendida y esta página abierta mientras pasan.": ["On a phone, keep the screen on and this page open while they transfer.", "No celular, deixe a tela ligada e esta página aberta enquanto passam.", "Sur un téléphone, laissez l'écran allumé et cette page ouverte pendant le transfert.", "Sul telefono, tieni lo schermo acceso e questa pagina aperta durante il trasferimento.", "Lass am Handy den Bildschirm an und diese Seite offen, solange übertragen wird."],
+  "En la consola": ["On the console", "No console", "Sur la console", "Sulla console", "Auf der Konsole"],
+  "{0} libres en la tarjeta": ["{0} free on the card", "{0} livres no cartão", "{0} libres sur la carte", "{0} liberi sulla scheda", "{0} frei auf der Karte"],
+  "Borrar lo que quedó": ["Delete what is left", "Apagar o que ficou", "Effacer ce qui reste", "Cancella ciò che è rimasto", "Reste löschen"],
+  "Ya llegó ({0}) y falta descomprimirlo. Se hace mientras esté abierta \"Pasar juegos\".": ["It arrived ({0}) and still has to be unpacked. That happens while \"Transfer games\" is open.", "Já chegou ({0}) e falta descompactar. Isso é feito enquanto \"Passar jogos\" estiver aberto.", "Il est arrivé ({0}) et reste à décompresser. Cela se fait tant que « Transférer des jeux » est ouvert.", "È arrivato ({0}) e va ancora estratto. Succede mentre «Trasferisci giochi» è aperto.", "Angekommen ({0}), muss noch entpackt werden. Das passiert, solange „Spiele übertragen“ offen ist."],
+  "A medias: {0}. Elige otra vez el mismo archivo y sigue donde iba.": ["Halfway: {0}. Choose the same file again and it continues where it was.", "Pela metade: {0}. Escolha de novo o mesmo arquivo e continua de onde estava.", "À moitié : {0}. Choisissez le même fichier et il reprend où il en était.", "A metà: {0}. Scegli di nuovo lo stesso file e riprende da dove era.", "Halb fertig: {0}. Wähle dieselbe Datei noch einmal, dann geht es dort weiter."],
+  "La consola no contesta: deja abierta la pantalla \"Pasar juegos\".": ["The console does not answer: keep the \"Transfer games\" screen open.", "O console não responde: deixe aberta a tela \"Passar jogos\".", "La console ne répond pas : laissez ouvert l'écran « Transférer des jeux ».", "La console non risponde: lascia aperta la schermata «Trasferisci giochi».", "Die Konsole antwortet nicht: Lass die Seite „Spiele übertragen“ offen."],
+  "{0} de {1}": ["{0} of {1}", "{0} de {1}", "{0} sur {1}", "{0} di {1}", "{0} von {1}"],
+  "faltan {0}": ["{0} left", "faltam {0}", "reste {0}", "mancano {0}", "noch {0}"],
+  "Ya estaba en la consola": ["It was already on the console", "Já estava no console", "Il était déjà sur la console", "Era già sulla console", "War schon auf der Konsole"],
+  "En la consola hay otro con ese nombre y distinto tamaño.": ["The console has another one with that name and a different size.", "No console há outro com esse nome e tamanho diferente.", "La console en a un autre de ce nom, de taille différente.", "Sulla console ce n'è un altro con quel nome e dimensione diversa.", "Auf der Konsole liegt ein anderes mit diesem Namen und anderer Größe."],
+  "Reemplazarlo": ["Replace it", "Substituir", "Le remplacer", "Sostituiscilo", "Ersetzen"],
+  "No se envió": ["Not sent", "Não foi enviado", "Non envoyé", "Non inviato", "Nicht gesendet"],
+  "No cabe: faltan {0} libres en la tarjeta": ["It does not fit: {0} more are needed on the card", "Não cabe: faltam {0} livres no cartão", "Pas assez de place : il manque {0} sur la carte", "Non ci sta: servono altri {0} sulla scheda", "Kein Platz: Es fehlen {0} auf der Karte"],
+  "Sigue desde {0}...": ["Continuing from {0}...", "Continua a partir de {0}...", "Reprise à {0}...", "Riprende da {0}...", "Weiter ab {0}..."],
+  "Enviando...": ["Sending...", "Enviando...", "Envoi...", "Invio...", "Wird gesendet..."],
+  "Listo": ["Done", "Pronto", "Terminé", "Fatto", "Fertig"],
+  "Ya llegó. La consola lo va a descomprimir: deja abierta \"Pasar juegos\".": ["It arrived. The console will unpack it: keep \"Transfer games\" open.", "Já chegou. O console vai descompactar: deixe \"Passar jogos\" aberto.", "Il est arrivé. La console va le décompresser : laissez « Transférer des jeux » ouvert.", "È arrivato. La console lo estrarrà: lascia aperto «Trasferisci giochi».", "Angekommen. Die Konsole entpackt es: Lass „Spiele übertragen“ offen."],
+  "La consola no contesta. Lo que falte se descomprime cuando abras otra vez \"Pasar juegos\".": ["The console does not answer. The rest is unpacked when you open \"Transfer games\" again.", "O console não responde. O que faltar é descompactado quando você abrir \"Passar jogos\" de novo.", "La console ne répond pas. Le reste sera décompressé à la prochaine ouverture de « Transférer des jeux ».", "La console non risponde. Il resto si estrae quando riapri «Trasferisci giochi».", "Die Konsole antwortet nicht. Der Rest wird entpackt, wenn du „Spiele übertragen“ wieder öffnest."],
+  "Descomprimiendo en la consola: {0} de {1}": ["Unpacking on the console: {0} of {1}", "Descompactando no console: {0} de {1}", "Décompression sur la console : {0} sur {1}", "Estrazione sulla console: {0} di {1}", "Entpacken auf der Konsole: {0} von {1}"],
+  "Seguir": ["Continue", "Continuar", "Continuer", "Continua", "Weiter"],
+  "Solo .iso, .xiso, .zip o .7z. Un .rar, descomprímelo primero.": ["Only .iso, .xiso, .zip or .7z. Unpack a .rar first.", "Só .iso, .xiso, .zip ou .7z. Um .rar, descompacte antes.", "Seulement .iso, .xiso, .zip ou .7z. Décompressez d'abord un .rar.", "Solo .iso, .xiso, .zip o .7z. Un .rar va prima estratto.", "Nur .iso, .xiso, .zip oder .7z. Eine .rar zuerst entpacken."],
+  "No parece un .zip o .7z de verdad.": ["It does not look like a real .zip or .7z.", "Não parece um .zip ou .7z de verdade.", "Cela ne ressemble pas à un vrai .zip ou .7z.", "Non sembra un vero .zip o .7z.", "Sieht nicht nach einer echten .zip oder .7z aus."],
+  "No parece una ISO de Xbox original.": ["It does not look like an original Xbox ISO.", "Não parece uma ISO do Xbox original.", "Cela ne ressemble pas à une ISO de la Xbox originale.", "Non sembra una ISO della prima Xbox.", "Sieht nicht nach einer ISO der ersten Xbox aus."],
+  "Enviarlo igual": ["Send it anyway", "Enviar mesmo assim", "L'envoyer quand même", "Invialo lo stesso", "Trotzdem senden"],
+  "El navegador no pudo leer el archivo": ["The browser could not read the file", "O navegador não conseguiu ler o arquivo", "Le navigateur n'a pas pu lire le fichier", "Il browser non è riuscito a leggere il file", "Der Browser konnte die Datei nicht lesen"],
+  "No se pudo guardar": ["Could not be saved", "Não deu para salvar", "Enregistrement impossible", "Impossibile salvarlo", "Speichern nicht möglich"],
+  ". Se vuelve a intentar...": [". Trying again...", ". Tentando de novo...", ". Nouvel essai...", ". Nuovo tentativo...", ". Neuer Versuch..."],
+  "Se cortó. Sigue solo en cuanto conteste la consola (deja abierta \"Pasar juegos\").": ["It was cut off. It continues by itself as soon as the console answers (keep \"Transfer games\" open).", "Parou. Continua sozinho assim que o console responder (deixe \"Passar jogos\" aberto).", "Coupé. Il reprend tout seul dès que la console répond (laissez « Transférer des jeux » ouvert).", "Interrotto. Riprende da solo appena la console risponde (lascia aperto «Trasferisci giochi»).", "Abgebrochen. Geht von selbst weiter, sobald die Konsole antwortet („Spiele übertragen“ offen lassen)."],
+  "Detener": ["Stop", "Parar", "Arrêter", "Ferma", "Anhalten"],
+  "Detenido. Lo que ya llegó queda guardado.": ["Stopped. What already arrived is kept.", "Parado. O que já chegou fica salvo.", "Arrêté. Ce qui est arrivé est gardé.", "Fermato. Quello già arrivato resta salvato.", "Angehalten. Das Übertragene bleibt erhalten."],
+  "No": ["No", "Não", "Non", "No", "Nein"]
+};
+const IDI = (navigator.language || 'es').slice(0, 2).toLowerCase(), NI = Math.max(0, ['en', 'pt', 'fr', 'it', 'de'].indexOf(IDI));
+function tr(es, ...v) { const x = IDI === 'es' || !TX[es] ? es : TX[es][NI]; return x.replace(/\{(\d)\}/g, (_, k) => v[k]); }
+if (IDI !== 'es') {
+  document.documentElement.lang = ['en', 'pt', 'fr', 'it', 'de'][NI];
+  document.title = tr(document.title);
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) { const n = w.currentNode, x = n.data.trim(); if (TX[x]) n.data = tr(x); }
+}
 const TRAMO = 128 * 1048576, COLA = 65536;
 const COMP = /\.(zip|7z)$/i;
 const $ = i => document.getElementById(i), cola = [];
@@ -67,7 +115,7 @@ async function pide(u, metodo) {
 async function estado() {
   try {
     const e = await pide('/estado');
-    $('sub').textContent = 'XboxNX ' + e.version + ' · ' + mide(e.libre) + ' libres en la tarjeta';
+    $('sub').textContent = 'XboxNX ' + e.version + ' · ' + tr('{0} libres en la tarjeta', mide(e.libre));
     const u = $('hay');
     u.textContent = '';
     for (const g of e.juegos) {
@@ -77,15 +125,15 @@ async function estado() {
     }
     for (const g of e.medias) {
       if (cola.some(i => i.n === g.n && (g.c || !i.fin))) continue;
-      const li = el('li'), b = el('button', '', 'Borrar lo que quedó');
-      li.append(el('div', '', g.n), el('div', 'ojo', g.c ? 'Ya llegó (' + mide(g.t) + ') y falta descomprimirlo. Se hace mientras esté abierta "Pasar juegos".' : 'A medias: ' + mide(g.t) + '. Elige otra vez el mismo archivo y sigue donde iba.'), b);
+      const li = el('li'), b = el('button', '', tr('Borrar lo que quedó'));
+      li.append(el('div', '', g.n), el('div', 'ojo', g.c ? tr('Ya llegó ({0}) y falta descomprimirlo. Se hace mientras esté abierta "Pasar juegos".', mide(g.t)) : tr('A medias: {0}. Elige otra vez el mismo archivo y sigue donde iba.', mide(g.t))), b);
       b.onclick = async () => { b.disabled = true; try { await pide('/quita?n=' + encodeURIComponent(g.n), 'POST'); } catch (x) { } estado(); };
       u.append(li);
     }
     $('lista').hidden = !u.children.length;
   } catch (x) {
     muda = true;
-    $('sub').textContent = 'La consola no contesta: deja abierta la pantalla "Pasar juegos".';
+    $('sub').textContent = tr('La consola no contesta: deja abierta la pantalla "Pasar juegos".');
   }
 }
 
@@ -102,7 +150,7 @@ function avanza(i, hecho) {
     const v = (hecho - i.b0) / (t - i.t0) * 1000;
     i.v = i.v ? i.v * .8 + v * .2 : v;
     i.t0 = t; i.b0 = hecho;
-    pinta(i, mide(hecho) + ' de ' + mide(i.f.size) + ' · ' + (i.v / 1e6).toFixed(1) + ' MB/s · faltan ' + falta((i.f.size - hecho) / i.v));
+    pinta(i, tr('{0} de {1}', mide(hecho), mide(i.f.size)) + ' · ' + (i.v / 1e6).toFixed(1) + ' MB/s · ' + tr('faltan {0}', falta((i.f.size - hecho) / i.v)));
   }
 }
 
@@ -155,9 +203,9 @@ function sube(i, desde) {
 async function intenta(i) {
   const h = await pide('/hay?n=' + encodeURIComponent(i.f.name) + '&t=' + i.f.size);
   if (h.esta && COMP.test(i.f.name)) { abre(i); return true; }
-  if (h.esta === 1 && !i.cambia) { acaba(i, 'Ya estaba en la consola', 'bien'); return true; }
+  if (h.esta === 1 && !i.cambia) { acaba(i, tr('Ya estaba en la consola'), 'bien'); return true; }
   if (h.esta === 2 && !i.cambia) {
-    if (!await pregunta(i, 'En la consola hay otro con ese nombre y distinto tamaño.', 'Reemplazarlo')) { acaba(i, 'No se envió', 'gris'); return true; }
+    if (!await pregunta(i, tr('En la consola hay otro con ese nombre y distinto tamaño.'), tr('Reemplazarlo'))) { acaba(i, tr('No se envió'), 'gris'); return true; }
     i.cambia = true;
   }
   let d = h.tiene;
@@ -169,15 +217,15 @@ async function intenta(i) {
   /* un comprimido y su ISO, que mide lo mismo o más, están los dos un rato */
   const hace = i.f.size - d + (COMP.test(i.f.name) ? i.f.size : 0);
   if (hace > h.libre) {
-    acaba(i, 'No cabe: faltan ' + mide(hace - h.libre) + ' libres en la tarjeta', 'mal');
+    acaba(i, tr('No cabe: faltan {0} libres en la tarjeta', mide(hace - h.libre)), 'mal');
     return true;
   }
   avanza(i, d);
-  if (!i.v) pinta(i, d ? 'Sigue desde ' + mide(d) + '...' : 'Enviando...');
+  if (!i.v) pinta(i, d ? tr('Sigue desde {0}...', mide(d)) : tr('Enviando...'));
   while (!i.fin) {
     const r = await sube(i, d);
     if (r.listo && r.abre) { abre(i); return true; }
-    if (r.listo) { avanza(i, i.f.size); acaba(i, r.nota || 'Listo', r.nota ? 'ojo' : 'bien'); return true; }
+    if (r.listo) { avanza(i, i.f.size); acaba(i, r.nota || tr('Listo'), r.nota ? 'ojo' : 'bien'); return true; }
     if (!(r.tiene > d)) return false;
     d = r.tiene;
     i.fallas = 0;
@@ -187,7 +235,7 @@ async function intenta(i) {
 
 /* Ya llegó un .zip o .7z: la consola le saca la ISO y lo borra. Mientras, se puede enviar otro. */
 async function abre(i) {
-  acaba(i, 'Ya llegó. La consola lo va a descomprimir: deja abierta "Pasar juegos".', 'gris');
+  acaba(i, tr('Ya llegó. La consola lo va a descomprimir: deja abierta "Pasar juegos".'), 'gris');
   i.pct.textContent = '';
   i.barra.style.width = '0';
   for (let mudo = 0; cola.includes(i);) {
@@ -197,12 +245,12 @@ async function abre(i) {
       r = await pide('/abre?n=' + encodeURIComponent(i.f.name));
       mudo = 0;
     } catch (e) {
-      if (++mudo > 3) pinta(i, 'La consola no contesta. Lo que falte se descomprime cuando abras otra vez "Pasar juegos".', 'ojo');
+      if (++mudo > 3) pinta(i, tr('La consola no contesta. Lo que falte se descomprime cuando abras otra vez "Pasar juegos".'), 'ojo');
       continue;
     }
     if (r.va === 'listo') {
       i.barra.style.width = i.pct.textContent = '100%';
-      pinta(i, (r.nota || 'Listo') + (r.iso ? ': ' + r.iso : ''), r.nota ? 'ojo' : 'bien');
+      pinta(i, (r.nota || tr('Listo')) + (r.iso ? ': ' + r.iso : ''), r.nota ? 'ojo' : 'bien');
       estado();
       return;
     }
@@ -214,14 +262,14 @@ async function abre(i) {
     if (r.t) {
       i.barra.style.width = (100 * r.h / r.t) + '%';
       i.pct.textContent = Math.floor(100 * r.h / r.t) + '%';
-      pinta(i, 'Descomprimiendo en la consola: ' + mide(r.h) + ' de ' + mide(r.t));
+      pinta(i, tr('Descomprimiendo en la consola: {0} de {1}', mide(r.h), mide(r.t)));
     }
   }
 }
 
 function pregunta(i, texto, si) {
   return new Promise(r => {
-    const a = el('button', 'si', si), b = el('button', '', 'No');
+    const a = el('button', 'si', si), b = el('button', '', tr('No'));
     pinta(i, texto, 'ojo');
     a.onclick = () => { a.remove(); b.remove(); r(true); };
     b.onclick = () => { a.remove(); b.remove(); r(false); };
@@ -234,7 +282,7 @@ function acaba(i, texto, clase, otra) {
   pinta(i, texto, clase);
   i.para.remove();
   if (!otra) return;
-  const b = el('button', 'si', 'Seguir');
+  const b = el('button', 'si', tr('Seguir'));
   b.onclick = () => { b.remove(); i.fin = false; i.fallas = 0; i.t0 = i.v = 0; pinta(i, 'En espera'); i.li.append(i.para); trabaja(); };
   i.li.append(b);
 }
@@ -244,16 +292,16 @@ async function trabaja() {
   trabajando = true;
   for (let i; (i = cola.find(x => !x.fin));) {
     try {
-      if (!/\.(x?iso|zip|7z)$/i.test(i.f.name)) { acaba(i, 'Solo .iso, .xiso, .zip o .7z. Un .rar, descomprímelo primero.', 'mal'); continue; }
-      if (!i.visto && !await esXbox(i.f) && !await pregunta(i, COMP.test(i.f.name) ? 'No parece un .zip o .7z de verdad.' : 'No parece una ISO de Xbox original.', 'Enviarlo igual')) { acaba(i, 'No se envió', 'gris'); continue; }
+      if (!/\.(x?iso|zip|7z)$/i.test(i.f.name)) { acaba(i, tr('Solo .iso, .xiso, .zip o .7z. Un .rar, descomprímelo primero.'), 'mal'); continue; }
+      if (!i.visto && !await esXbox(i.f) && !await pregunta(i, COMP.test(i.f.name) ? tr('No parece un .zip o .7z de verdad.') : tr('No parece una ISO de Xbox original.'), tr('Enviarlo igual'))) { acaba(i, tr('No se envió'), 'gris'); continue; }
       i.visto = true;
-    } catch (e) { acaba(i, 'El navegador no pudo leer el archivo', 'mal'); continue; }
+    } catch (e) { acaba(i, tr('El navegador no pudo leer el archivo'), 'mal'); continue; }
     while (!i.fin) {
       try { if (await intenta(i)) break; } catch (e) {
         if (i.fin) break;
-        if (e.cod === 400 || e.cod === 403) { acaba(i, e.message || 'No se pudo guardar', 'mal'); break; }
-        if (e.cod === 507 || e.cod === 500 && ++i.fallas > 5) { acaba(i, e.message || 'No se pudo guardar', 'mal', true); break; }
-        pinta(i, e.message && e.cod ? e.message + '. Se vuelve a intentar...' : 'Se cortó. Sigue solo en cuanto conteste la consola (deja abierta "Pasar juegos").', 'ojo');
+        if (e.cod === 400 || e.cod === 403) { acaba(i, e.message || tr('No se pudo guardar'), 'mal'); break; }
+        if (e.cod === 507 || e.cod === 500 && ++i.fallas > 5) { acaba(i, e.message || tr('No se pudo guardar'), 'mal', true); break; }
+        pinta(i, e.message && e.cod ? e.message + tr('. Se vuelve a intentar...') : tr('Se cortó. Sigue solo en cuanto conteste la consola (deja abierta "Pasar juegos").'), 'ojo');
         i.t0 = 0;
       }
       await espera(1500);
@@ -271,8 +319,8 @@ function agrega(fs) {
     i.barra = el('i'); b.append(i.barra);
     i.pct = el('span', 'gris pct', '');
     i.nota = el('div', 'gris', 'En espera');
-    i.para = el('button', '', 'Detener');
-    i.para.onclick = () => { acaba(i, 'Detenido. Lo que ya llegó queda guardado.', 'gris', true); if (i.x) i.x.abort(); };
+    i.para = el('button', '', tr('Detener'));
+    i.para.onclick = () => { acaba(i, tr('Detenido. Lo que ya llegó queda guardado.'), 'gris', true); if (i.x) i.x.abort(); };
     c.append(el('span', '', f.name), i.pct);
     i.li.append(c, b, i.nota, i.para);
     $('cola').append(i.li);

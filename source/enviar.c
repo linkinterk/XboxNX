@@ -8,6 +8,7 @@
  * padre que reemplaza al anterior (blobs, árbol, commit y la rama a la fuerza):
  * no se junta historia, y GitHub borra lo que ya nadie usa. */
 #include "enviar.h"
+#include "idioma.h"
 
 #include <curl/curl.h>
 #include <pthread.h>
@@ -59,7 +60,7 @@ static void __attribute__((format(printf, 2, 3))) cambia(EnvEstado e, const char
     va_list ap;
     pthread_mutex_lock(&E.lock);
     va_start(ap, fmt);
-    vsnprintf(E.texto, sizeof(E.texto), fmt, ap);
+    vsnprintf(E.texto, sizeof(E.texto), TR(fmt), ap);
     va_end(ap);
     pthread_mutex_unlock(&E.lock);
     atomic_store(&E.estado, e);

@@ -20,6 +20,7 @@
  * (ksys.c). En red.txt no van contenidos, ni la MAC, ni la serie, ni claves.
  */
 #include "net.h"
+#include "idioma.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -1662,15 +1663,15 @@ void net_exit(void)
 void net_status(char *o, size_t n)
 {
     if (!N.on) {
-        snprintf(o, n, N.want == NET_OFF ? "apagada" : "arranca con el juego");
+        snprintf(o, n, N.want == NET_OFF ? TR("apagada") : TR("arranca con el juego"));
         return;
     }
     char p[64] = "";
     if (N.npeer) {
-        snprintf(p, sizeof(p), " · %u consola%s cerca%s", N.npeer, N.npeer > 1 ? "s" : "",
-                 now_ms() - N.peer_ms > 15000 ? " (ahora en silencio)" : "");
+        snprintf(p, sizeof(p), "%s%u%s", TR(" · consolas cerca: "), N.npeer,
+                 now_ms() - N.peer_ms > 15000 ? TR(" (ahora en silencio)") : "");
     }
-    snprintf(o, n, "%s%s%s%s", N.state < 0 ? "sin Wi-Fi" : N.live ? "Insignia lista" : "System Link listo", p,
-             N.inet_in ? " · Internet contesta" : N.inet_out ? " · Internet aún no contesta" : "",
-             N.mode == NET_LIVE && !N.live ? " · falta la EEPROM" : "");
+    snprintf(o, n, "%s%s%s%s", N.state < 0 ? TR("sin Wi-Fi") : N.live ? TR("Insignia lista") : TR("System Link listo"), p,
+             N.inet_in ? TR(" · Internet contesta") : N.inet_out ? TR(" · Internet aún no contesta") : "",
+             N.mode == NET_LIVE && !N.live ? TR(" · falta la EEPROM") : "");
 }

@@ -1,0 +1,632 @@
+# Los textos de XboxNX en otros idiomas. Una línea por texto, separado con |
+# español|English|Português (Brasil)|Français|Italiano|Deutsch
+# El español es el que está en el código, letra por letra. Lo que falta sale en inglés.
+# Los %s, %d, %u... van en el mismo orden. Después de cambiarlo: python3 tools/idiomas.py
+# XboxNX's texts in other languages, one per line. The Spanish text is the key: do not change it.
+Emulador de Xbox original para Nintendo Switch|Original Xbox emulator for Nintendo Switch|Emulador do Xbox original para Nintendo Switch|Émulateur de la Xbox originale pour Nintendo Switch|Emulatore della prima Xbox per Nintendo Switch|Emulator der ersten Xbox für Nintendo Switch
+Leyendo tus juegos...|Reading your games...|Lendo seus jogos...|Lecture de vos jeux...|Lettura dei tuoi giochi...|Deine Spiele werden gelesen...
+%d de %d  ·  %s|%d of %d  ·  %s|%d de %d  ·  %s|%d sur %d  ·  %s|%d di %d  ·  %s|%d von %d  ·  %s
+No se pudo leer|Could not be read|Não deu para ler|Lecture impossible|Impossibile leggerlo|Nicht lesbar
+Actualizar a la %s|Update to %s|Atualizar para a %s|Passer à la %s|Aggiorna alla %s|Update auf %s
+Versiones|Versions|Versões|Versions|Versioni|Versionen
+Jugar|Play|Jogar|Jouer|Gioca|Spielen
+Pasar juegos|Transfer games|Passar jogos|Transférer|Trasferisci|Übertragen
+Buscar|Refresh|Buscar|Chercher|Cerca|Suchen
+Configuración|Settings|Configurações|Réglages|Impostazioni|Einstellungen
+Salir|Exit|Sair|Quitter|Esci|Beenden
+%d %s en sd:/xbox/  ·  %s|%d %s in sd:/xbox/  ·  %s|%d %s em sd:/xbox/  ·  %s|%d %s dans sd:/xbox/  ·  %s|%d %s in sd:/xbox/  ·  %s|%d %s in sd:/xbox/  ·  %s
+juego|game|jogo|jeu|gioco|Spiel
+juegos|games|jogos|jeux|giochi|Spiele
+No hay juegos todavía|No games yet|Ainda não há jogos|Pas encore de jeux|Ancora nessun gioco|Noch keine Spiele
+Copia tu ISO (.iso o .xiso, de un disco tuyo) a|Copy your ISO (.iso or .xiso, from a disc you own) to|Copie a sua ISO (.iso ou .xiso, de um disco seu) para|Copiez votre ISO (.iso ou .xiso, d'un disque à vous) dans|Copia la tua ISO (.iso o .xiso, da un tuo disco) in|Kopiere deine ISO (.iso oder .xiso, von deiner Disc) nach
+o pulsa A para pasarla por Wi-Fi, desde la computadora o el teléfono.|or press A to send it over Wi-Fi, from your computer or phone.|ou aperte A para passá-la por Wi-Fi, do computador ou do celular.|ou appuyez sur A pour l'envoyer en Wi-Fi, depuis l'ordinateur ou le téléphone.|o premi A per inviarla via Wi-Fi, dal computer o dal telefono.|oder drücke A, um sie per WLAN vom Computer oder Handy zu senden.
+General|General|Geral|Général|Generale|Allgemein
+Secciones|Sections|Seções|Sections|Sezioni|Abschnitte
+Librerías|Libraries|Bibliotecas|Bibliothèques|Librerie|Bibliotheken
+Archivos|Files|Arquivos|Fichiers|File|Dateien
+%s  (partición en +0x%llX)|%s  (partition at +0x%llX)
+Imagen|Image
+%u bytes|%u bytes
+Claves|Keys
+Debug (kit de desarrollo)|Debug (development kit)
+Base|Base
+Punto de entrada|Entry point
+%u funciones (ordinal más alto %u de 366)|%u functions (highest ordinal %u of 366)
+Versión del XDK|XDK version
+%u secciones  ·  %u librerías|%u sections  ·  %u libraries
+Contenido|Contents
+Revisión de etapa 1|Stage 1 check
+Disco leído|Disc read
+Ejecutable de Xbox válido|Valid Xbox executable
+Cabe en los 64 MB|Fits in the 64 MB
+Tabla del kernel encontrada|Kernel table found
+Nombre|Name
+Dirección|Address
+Tamaño|Size
+En disco|On disc
+Permisos|Permissions
+código|code
+escribe|write
+carga|load
+Librería|Library
+Versión|Version|Versão|Version|Versione|Version
+Nota|Note
+ debug| debug
+gráficos · etapa 4|graphics · stage 4
+audio · etapa 3|audio · stage 3
+sistema · etapa 3|system · stage 3
+Raíz del disco|Disc root
+carpeta|folder
+Región %s  ·  versión %u|Region %s  ·  version %u|Região %s  ·  versão %u|Région %s  ·  version %u|Regione %s  ·  versione %u|Region %s  ·  Version %u
+A: jugar|A: play|A: jogar|A : jouer|A: gioca|A: spielen
+Pestaña|Tab|Aba|Onglet|Scheda|Reiter
+Volver|Back|Voltar|Retour|Indietro|Zurück
+%s en la memoria del Xbox|%s in the Xbox memory
+No se pudo cargar|Could not be loaded
+sin datos|no data
+de 64 MB  ·  imagen %u KB|of 64 MB  ·  image %u KB
+Memoria usada|Memory used
+%u de %u|%u of %u
+%u las carga el juego después|%u are loaded later by the game
+Secciones cargadas|Sections loaded
+Algunas no coinciden con su firma|Some do not match their signature
+Coinciden con su firma|They match their signature
+Verificación SHA-1|SHA-1 check
+entrada 0x%08X|entry 0x%08X
+Llamadas al kernel|Kernel calls
+%u listas|%u ready
+%u parciales|%u partial
+%u datos|%u data
+falta|missing|falta|manque|manca|fehlt
+faltan|missing|faltam|manquantes|mancano|fehlen
+Ordinal|Ordinal
+Función del kernel|Kernel function
+Estado|Status|Estado|État|Stato|Status
+lista|ready
+dato|data
+parcial (etapa 3)|partial (stage 3)
+falta (etapa 3)|missing (stage 3)
+Primeras instrucciones|First instructions
+x86 en el punto de entrada|x86 at the entry point
+Etapa 2c|Stage 2c
+A: ejecutar este código x86|A: run this x86 code
+en el intérprete.|in the interpreter.
+Ejecutando|Running|Rodando|En cours|In esecuzione|Läuft
+Hilos terminados|Threads finished
+Bloqueo|Deadlock
+Límite de llamadas|Call limit
+Detenido|Stopped|Parado|Arrêté|Fermato|Angehalten
+Detenido por el juego|Stopped by the game
+evento|event
+evento s|event s
+mutex|mutex
+semáforo|semaphore
+hilo|thread
+timer|timer
+obj|obj
+Controles|Controls|Controles|Manettes|Controlli|Steuerung
+Pantalla|Display|Tela|Écran|Schermo|Bild
+Audio|Audio|Áudio|Son|Audio|Ton
+Red|Network|Rede|Réseau|Rete|Netzwerk
+Sistema|System|Sistema|Système|Sistema|System
+Menú|Menu|Menu|Menu|Menu|Menü
+El juego está en pausa|The game is paused|O jogo está em pausa|Le jeu est en pause|Il gioco è in pausa|Das Spiel ist pausiert
+Se guarda sola, y vale para todos los juegos|Saved automatically, and applies to every game|Salva sozinha e vale para todos os jogos|Enregistré tout seul, et valable pour tous les jeux|Si salva da sola e vale per tutti i giochi|Wird automatisch gespeichert und gilt für alle Spiele
+L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: seguir jugando|L / R: section   ·   Arrows: choose and change   ·   A: accept   ·   B: keep playing|L / R: seção   ·   Setas: escolher e mudar   ·   A: aceitar   ·   B: continuar jogando|L / R : section   ·   Flèches : choisir et changer   ·   A : valider   ·   B : reprendre|L / R: sezione   ·   Frecce: scegli e cambia   ·   A: accetta   ·   B: continua a giocare|L / R: Bereich   ·   Pfeile: wählen und ändern   ·   A: bestätigen   ·   B: weiterspielen
+L / R: sección   ·   Flechas: elegir y cambiar   ·   A: aceptar   ·   B: cerrar   ·   también se toca|L / R: section   ·   Arrows: choose and change   ·   A: accept   ·   B: close   ·   touch works too|L / R: seção   ·   Setas: escolher e mudar   ·   A: aceitar   ·   B: fechar   ·   também dá para tocar|L / R : section   ·   Flèches : choisir et changer   ·   A : valider   ·   B : fermer   ·   tactile aussi|L / R: sezione   ·   Frecce: scegli e cambia   ·   A: accetta   ·   B: chiudi   ·   anche col tocco|L / R: Bereich   ·   Pfeile: wählen und ändern   ·   A: bestätigen   ·   B: schließen   ·   auch per Touch
+Cargando…|Loading…|Carregando…|Chargement…|Caricamento…|Lädt…
+− y + juntos: menú|− and + together: menu|− e + juntos: menu|− et + ensemble : menu|− e + insieme: menu|− und + zusammen: Menü
+%s en el intérprete x86|%s in the x86 interpreter
+Volver al juego|Back to the game|Voltar ao jogo|Retour au jeu|Torna al gioco|Zurück zum Spiel
+Detener|Stop|Parar|Arrêter|Ferma|Beenden
+Jugar otra vez|Play again|Jogar de novo|Rejouer|Gioca ancora|Nochmal spielen
+Biblioteca|Library|Biblioteca|Bibliothèque|Libreria|Bibliothek
+Última imagen|Last image|Última imagem|Dernière image|Ultima immagine|Letztes Bild
+Versiones publicadas en GitHub|Versions published on GitHub|Versões publicadas no GitHub|Versions publiées sur GitHub|Versioni pubblicate su GitHub|Auf GitHub veröffentlichte Versionen
+Buscando versiones...|Looking for versions...|Buscando versões...|Recherche des versions...|Ricerca delle versioni...|Versionen werden gesucht...
+Bajando... %u%%   (no apagues la consola)|Downloading... %u%%   (do not turn off the console)|Baixando... %u%%   (não desligue o console)|Téléchargement... %u%%   (n'éteignez pas la console)|Download... %u%%   (non spegnere la console)|Download... %u%%   (Konsole nicht ausschalten)
+Lista la %s. XboxNX se vuelve a abrir solo...|%s is ready. XboxNX reopens by itself...|A %s está pronta. O XboxNX abre de novo sozinho...|La %s est prête. XboxNX se rouvre tout seul...|La %s è pronta. XboxNX si riapre da solo...|%s ist fertig. XboxNX öffnet sich von selbst neu...
+¿Poner la %s? A: sí · B: no.%s|Install %s? A: yes · B: no.%s|Instalar a %s? A: sim · B: não.%s|Installer la %s ? A : oui · B : non.%s|Installare la %s? A: sì · B: no.%s|%s installieren? A: ja · B: nein.%s
+ Esa no trae esta pantalla: para volver, copia el .nro a mano.| That one does not have this screen: to come back, copy the .nro by hand.| Essa não tem esta tela: para voltar, copie o .nro à mão.| Celle-là n'a pas cet écran : pour revenir, copiez le .nro à la main.| Quella non ha questa schermata: per tornare, copia il .nro a mano.| Die hat diese Seite nicht: Zum Zurückkehren die .nro von Hand kopieren.
+Hay una versión nueva: %s|There is a new version: %s|Há uma versão nova: %s|Nouvelle version : %s|C'è una nuova versione: %s|Neue Version: %s
+Tienes la más nueva.|You have the newest one.|Você tem a mais nova.|Vous avez la plus récente.|Hai la più recente.|Du hast die neueste.
+Pulsa Y para buscar.|Press Y to check.|Aperte Y para buscar.|Appuyez sur Y pour chercher.|Premi Y per cercare.|Drücke Y zum Suchen.
+La más nueva|The newest|A mais nova|La plus récente|La più recente|Die neueste
+Recién puesta|Just installed|Recém-instalada|Tout juste installée|Appena installata|Gerade installiert
+La que tienes|The one you have|A que você tem|Celle que vous avez|Quella che hai|Die du hast
+Poner esta|Install this one|Instalar esta|Installer celle-ci|Installa questa|Diese installieren
+Cancelar|Cancel|Cancelar|Annuler|Annulla|Abbrechen
+Pasar juegos por Wi-Fi  ·  %s libres en la tarjeta SD|Transfer games over Wi-Fi  ·  %s free on the SD card|Passar jogos por Wi-Fi  ·  %s livres no cartão SD|Transférer des jeux en Wi-Fi  ·  %s libres sur la carte SD|Trasferisci giochi via Wi-Fi  ·  %s liberi sulla scheda SD|Spiele per WLAN übertragen  ·  %s frei auf der SD-Karte
+Pasar juegos por Wi-Fi|Transfer games over Wi-Fi|Passar jogos por Wi-Fi|Transférer des jeux en Wi-Fi|Trasferisci giochi via Wi-Fi|Spiele per WLAN übertragen
+No se puede todavía|Not possible yet|Ainda não dá|Pas encore possible|Non ancora possibile|Noch nicht möglich
+Sin Wi-Fi|No Wi-Fi|Sem Wi-Fi|Pas de Wi-Fi|Nessun Wi-Fi|Kein WLAN
+Conecta la consola en sus ajustes de Internet.|Connect the console in its Internet settings.|Conecte o console nas configurações de Internet.|Connectez la console dans ses réglages Internet.|Collega la console nelle sue impostazioni Internet.|Verbinde die Konsole in ihren Internet-Einstellungen.
+Teléfono o computadora en el mismo Wi-Fi|Phone or computer on the same Wi-Fi|Celular ou computador no mesmo Wi-Fi|Téléphone ou ordinateur sur le même Wi-Fi|Telefono o computer sullo stesso Wi-Fi|Handy oder Computer im selben WLAN
+Teléfono: escanea el código con la cámara|Phone: scan the code with the camera|Celular: escaneie o código com a câmera|Téléphone : scannez le code avec l'appareil photo|Telefono: inquadra il codice con la fotocamera|Handy: Code mit der Kamera scannen
+Elige tus ISO (o .zip y .7z) en la página|Choose your ISOs (or .zip and .7z) on the page|Escolha suas ISO (ou .zip e .7z) na página|Choisissez vos ISO (ou .zip et .7z) sur la page|Scegli le tue ISO (o .zip e .7z) nella pagina|Wähle deine ISOs (oder .zip und .7z) auf der Seite
+Computadora: escribe|Computer: type|Computador: digite|Ordinateur : tapez|Computer: scrivi|Computer: Gib
+esto en el navegador|this in the browser|isto no navegador|ceci dans le navigateur|questo nel browser|das im Browser ein
+Las dos cosas abren|Both of them open|As duas coisas abrem|Les deux ouvrent|Entrambi aprono|Beides öffnet
+la misma página.|the same page.|a mesma página.|la même page.|la stessa pagina.|dieselbe Seite.
+FTP: %s   puerto %d   (sin usuario ni clave)|FTP: %s   port %d   (no user or password)|FTP: %s   porta %d   (sem usuário nem senha)|FTP : %s   port %d   (sans identifiant ni mot de passe)|FTP: %s   porta %d   (senza utente né password)|FTP: %s   Port %d   (ohne Benutzer und Passwort)
+Se ve otra Switch: %s|Another Switch found: %s|Outra Switch à vista: %s|Une autre Switch trouvée : %s|Trovata un'altra Switch: %s|Andere Switch gefunden: %s
+Se ven otras Switch: %s y %d más|Other Switches found: %s and %d more|Outras Switch à vista: %s e mais %d|D'autres Switch trouvées : %s et %d de plus|Trovate altre Switch: %s e altre %d|Andere Switch gefunden: %s und %d weitere
+¿De una Switch a otra? Abre esta pantalla en las dos|From one Switch to another? Open this screen on both|De uma Switch para outra? Abra esta tela nas duas|D'une Switch à l'autre ? Ouvrez cet écran sur les deux|Da una Switch all'altra? Apri questa schermata su entrambe|Von Switch zu Switch? Öffne diese Seite auf beiden
+Pulsa A para mandarle un juego.|Press A to send it a game.|Aperte A para mandar um jogo.|Appuyez sur A pour lui envoyer un jeu.|Premi A per inviarle un gioco.|Drücke A, um ihr ein Spiel zu senden.
+y pulsa A en la que tiene el juego.|and press A on the one that has the game.|e aperte A na que tem o jogo.|et appuyez sur A sur celle qui a le jeu.|e premi A su quella che ha il gioco.|und drücke A auf der, die das Spiel hat.
+Esperando juegos...|Waiting for games...|Esperando jogos...|En attente de jeux...|In attesa di giochi...|Warte auf Spiele...
+Aquí se ve cómo van llegando.|You will see them arrive here.|Aqui você vê eles chegando.|Vous les verrez arriver ici.|Qui li vedrai arrivare.|Hier siehst du, wie sie ankommen.
+Listo|Done|Pronto|Terminé|Fatto|Fertig
+Ya llegó. Falta descomprimirlo: deja abierta esta pantalla|It arrived. It still has to be unpacked: leave this screen open|Já chegou. Falta descompactar: deixe esta tela aberta|Il est arrivé. Reste à le décompresser : laissez cet écran ouvert|È arrivato. Resta da estrarlo: lascia aperta questa schermata|Angekommen. Muss noch entpackt werden: Lass diese Seite offen
+Se cortó en %s. Al enviarlo otra vez, sigue donde iba.|It was cut off at %s. Send it again and it continues from there.|Parou em %s. Ao mandar de novo, continua de onde estava.|Coupé à %s. Renvoyez-le et il reprend à cet endroit.|Interrotto a %s. Invialo di nuovo e riprende da lì.|Bei %s abgebrochen. Beim nächsten Senden geht es dort weiter.
+%s%s de %s  ·  %.1f MB/s|%s%s of %s  ·  %.1f MB/s|%s%s de %s  ·  %.1f MB/s|%s%s sur %s  ·  %.1f MB/s|%s%s di %s  ·  %.1f MB/s|%s%s von %s  ·  %.1f MB/s
+Descomprimiendo: |Unpacking: |Descompactando: |Décompression : |Estrazione: |Entpacken: 
+  ·  faltan %u min|  ·  %u min left|  ·  faltam %u min|  ·  reste %u min|  ·  mancano %u min|  ·  noch %u min
+  ·  faltan %u s|  ·  %u s left|  ·  faltam %u s|  ·  reste %u s|  ·  mancano %u s|  ·  noch %u s
+Enviar a otra Switch|Send to another Switch|Enviar a outra Switch|Envoyer à une autre Switch|Invia a un'altra Switch|An andere Switch senden
+Dirección escrita a mano|Address typed by hand|Endereço digitado à mão|Adresse saisie à la main|Indirizzo scritto a mano|Adresse von Hand eingegeben
+Enviar un juego a otra Switch, por el mismo Wi-Fi|Send a game to another Switch, over the same Wi-Fi|Enviar um jogo a outra Switch, pelo mesmo Wi-Fi|Envoyer un jeu à une autre Switch, sur le même Wi-Fi|Invia un gioco a un'altra Switch, sullo stesso Wi-Fi|Ein Spiel an eine andere Switch im selben WLAN senden
+Dirección de la otra Switch|Address of the other Switch|Endereço da outra Switch|Adresse de l'autre Switch|Indirizzo dell'altra Switch|Adresse der anderen Switch
+Sale en su pantalla \"Pasar juegos por Wi-Fi\".|It is on its \"Transfer games over Wi-Fi\" screen.|Aparece na tela dela, \"Passar jogos por Wi-Fi\".|Elle s'affiche sur son écran \"Transférer des jeux en Wi-Fi\".|È nella sua schermata \"Trasferisci giochi via Wi-Fi\".|Sie steht dort auf der Seite \"Spiele per WLAN übertragen\".
+Arriba y abajo: de uno en uno|Up and down: one by one|Cima e baixo: de um em um|Haut et bas : de un en un|Su e giù: di uno in uno|Hoch und runter: in Einerschritten
+Izquierda y derecha: de diez en diez|Left and right: ten by ten|Esquerda e direita: de dez em dez|Gauche et droite : de dix en dix|Sinistra e destra: di dieci in dieci|Links und rechts: in Zehnerschritten
+Lo demás es igual: están en la misma red.|The rest is the same: they are on the same network.|O resto é igual: estão na mesma rede.|Le reste est identique : elles sont sur le même réseau.|Il resto è uguale: sono nella stessa rete.|Der Rest ist gleich: Beide sind im selben Netz.
+¿A cuál Switch?|Which Switch?|Para qual Switch?|Vers quelle Switch ?|A quale Switch?|An welche Switch?
+Buscando la otra Switch...|Looking for the other Switch...|Buscando a outra Switch...|Recherche de l'autre Switch...|Ricerca dell'altra Switch...|Andere Switch wird gesucht...
+En la otra abre XboxNX y entra a:|On the other one, open XboxNX and go to:|Na outra, abra o XboxNX e entre em:|Sur l'autre, ouvrez XboxNX et allez dans :|Sull'altra, apri XboxNX e vai in:|Öffne XboxNX auf der anderen und gehe zu:
++ y −  >  General  >  Pasar juegos por Wi-Fi|+ and −  >  General  >  Transfer games over Wi-Fi|+ e −  >  Geral  >  Passar jogos por Wi-Fi|+ et −  >  Général  >  Transférer des jeux en Wi-Fi|+ e −  >  Generale  >  Trasferisci giochi via Wi-Fi|+ und −  >  Allgemein  >  Spiele per WLAN übertragen
+En cuanto la abra, aparece aquí sola.|As soon as it is open, it shows up here.|Assim que abrir, ela aparece aqui sozinha.|Dès qu'il est ouvert, elle apparaît ici.|Appena è aperta, compare qui da sola.|Sobald sie offen ist, erscheint sie hier.
+¿No sale? Con X escribes su dirección. Hay Wi-Fi|Not showing? With X you type its address. Some guest|Não aparece? Com X você digita o endereço. Há Wi-Fi|Absente ? Avec X, saisissez son adresse. Certains Wi-Fi|Non compare? Con X scrivi il suo indirizzo. Ci sono Wi-Fi|Nicht da? Mit X gibst du ihre Adresse ein. Manche Gäste-
+de invitados que no dejan que se vean entre sí.|Wi-Fi networks keep devices from seeing each other.|de convidados que não deixam um ver o outro.|invités empêchent les appareils de se voir.|per ospiti che non lasciano vedere gli altri dispositivi.|WLANs lassen Geräte einander nicht sehen.
+Ésta: %s  ·  %s|This one: %s  ·  %s|Esta: %s  ·  %s|Celle-ci : %s  ·  %s|Questa: %s  ·  %s|Diese: %s  ·  %s
+Listo: ya está en la otra Switch|Done: it is on the other Switch|Pronto: já está na outra Switch|Terminé : il est sur l'autre Switch|Fatto: è sull'altra Switch|Fertig: Es ist auf der anderen Switch
+%s de %s  ·  %.1f MB/s|%s of %s  ·  %.1f MB/s|%s de %s  ·  %.1f MB/s|%s sur %s  ·  %.1f MB/s|%s di %s  ·  %.1f MB/s|%s von %s  ·  %.1f MB/s
+Usar esta|Use this one|Usar esta|Utiliser celle-ci|Usa questa|Diese benutzen
+Enviar|Send|Enviar|Envoyer|Invia|Senden
+Escribir dirección|Type address|Digitar endereço|Saisir l'adresse|Scrivi indirizzo|Adresse eingeben
+Preparar Insignia (Xbox Live)  ·  cada quien con su propia consola y su cuenta|Set up Insignia (Xbox Live)  ·  everyone with their own console and account|Preparar o Insignia (Xbox Live)  ·  cada um com seu console e sua conta|Préparer Insignia (Xbox Live)  ·  chacun avec sa console et son compte|Prepara Insignia (Xbox Live)  ·  ognuno con la sua console e il suo account|Insignia (Xbox Live) einrichten  ·  jeder mit eigener Konsole und eigenem Konto
+En una computadora, en el mismo Wi-Fi, abre:|On a computer, on the same Wi-Fi, open:|Em um computador, no mesmo Wi-Fi, abra:|Sur un ordinateur, sur le même Wi-Fi, ouvrez :|Su un computer, sullo stesso Wi-Fi, apri:|Öffne auf einem Computer im selben WLAN:
+Sin Wi-Fi: conecta la consola a Internet|No Wi-Fi: connect the console to the Internet|Sem Wi-Fi: conecte o console à Internet|Pas de Wi-Fi : connectez la console à Internet|Nessun Wi-Fi: collega la console a Internet|Kein WLAN: Verbinde die Konsole mit dem Internet
+Esa página explica todo paso a paso, con los enlaces oficiales:|That page explains everything step by step, with the official links:|Essa página explica tudo passo a passo, com os links oficiais:|Cette page explique tout pas à pas, avec les liens officiels :|Quella pagina spiega tutto passo per passo, con i link ufficiali:|Die Seite erklärt alles Schritt für Schritt, mit den offiziellen Links:
+·  generar tu EEPROM y registrarla en Insignia con xemu|·  make your EEPROM and register it with Insignia using xemu|·  gerar sua EEPROM e registrá-la no Insignia com o xemu|·  créer votre EEPROM et l'enregistrer sur Insignia avec xemu|·  creare la tua EEPROM e registrarla su Insignia con xemu|·  deine EEPROM erzeugen und mit xemu bei Insignia anmelden
+·  poner los DNS de Insignia (46.101.64.175) y crear tu cuenta|·  set the Insignia DNS (46.101.64.175) and create your account|·  pôr o DNS do Insignia (46.101.64.175) e criar sua conta|·  mettre le DNS d'Insignia (46.101.64.175) et créer votre compte|·  impostare il DNS di Insignia (46.101.64.175) e creare l'account|·  Insignia-DNS (46.101.64.175) eintragen und dein Konto anlegen
+·  sacar de xemu los tres datos y mandarlos aquí|·  take the three files out of xemu and send them here|·  tirar do xemu os três dados e mandá-los para cá|·  sortir de xemu les trois données et les envoyer ici|·  estrarre da xemu i tre dati e inviarli qui|·  die drei Dateien aus xemu holen und hierher senden
+¿Está en otra red? Baja en ella Preparar_Insignia.html, de|Is it on another network? Download Preparar_Insignia.html there, from|Está em outra rede? Baixe nela o Preparar_Insignia.html, de|Sur un autre réseau ? Téléchargez-y Preparar_Insignia.html, depuis|È in un'altra rete? Scarica lì Preparar_Insignia.html, da|In einem anderen Netz? Lade dort Preparar_Insignia.html von
+y copia a la SD la carpeta que te guarda.|and copy the folder it saves to the SD card.|e copie para o SD a pasta que ele salva.|et copiez sur la SD le dossier qu'il enregistre.|e copia sulla SD la cartella che ti salva.|und kopiere den gespeicherten Ordner auf die SD-Karte.
+No le pases estos archivos a nadie: son tu consola y tu cuenta.|Never give these files to anyone: they are your console and your account.|Não passe estes arquivos a ninguém: são seu console e sua conta.|Ne donnez ces fichiers à personne : c'est votre console et votre compte.|Non dare questi file a nessuno: sono la tua console e il tuo account.|Gib diese Dateien niemandem: Sie sind deine Konsole und dein Konto.
+Está, y es válida|It is there, and valid|Está, e é válida|Présente et valide|C'è, ed è valida|Vorhanden und gültig
+Falta: es la identidad de tu consola|Missing: it is your console's identity|Falta: é a identidade do seu console|Manquante : c'est l'identité de votre console|Manca: è l'identità della tua console|Fehlt: Sie ist die Identität deiner Konsole
+Está, pero no es una EEPROM de Xbox válida|It is there, but it is not a valid Xbox EEPROM|Está, mas não é uma EEPROM de Xbox válida|Présente, mais ce n'est pas une EEPROM Xbox valide|C'è, ma non è una EEPROM Xbox valida|Vorhanden, aber keine gültige Xbox-EEPROM
+Cuenta de Xbox Live|Xbox Live account|Conta do Xbox Live|Compte Xbox Live|Account Xbox Live|Xbox-Live-Konto
+Está|It is there|Está|Présent|C'è|Vorhanden
+Falta: se crea en el menú de Xbox, en xemu|Missing: you create it in the Xbox dashboard, in xemu|Falta: é criada no menu do Xbox, no xemu|Manquant : il se crée dans le menu Xbox, dans xemu|Manca: si crea nel menu della Xbox, in xemu|Fehlt: Wird im Xbox-Menü in xemu angelegt
+Está, pero sin ninguna cuenta|It is there, but without any account|Está, mas sem nenhuma conta|Présent, mais sans aucun compte|C'è, ma senza nessun account|Vorhanden, aber ohne Konto
+Claves del juego|Game keys|Chaves do jogo|Clés du jeu|Chiavi del gioco|Spielschlüssel
+Están las de Halo 2|The Halo 2 ones are there|Estão as do Halo 2|Celles de Halo 2 sont là|Ci sono quelle di Halo 2|Die von Halo 2 sind da
+Están, pero no las de Halo 2|They are there, but not the Halo 2 ones|Estão, mas não as do Halo 2|Présentes, mais pas celles de Halo 2|Ci sono, ma non quelle di Halo 2|Vorhanden, aber nicht die von Halo 2
+Faltan: salen de xemu con el juego abierto|Missing: they come from xemu with the game open|Faltam: saem do xemu com o jogo aberto|Manquantes : elles sortent de xemu, jeu ouvert|Mancano: si prendono da xemu col gioco aperto|Fehlen: Sie kommen aus xemu bei geöffnetem Spiel
+El archivo no mide lo que debe|The file does not have the right size|O arquivo não tem o tamanho certo|Le fichier n'a pas la bonne taille|Il file non ha la dimensione giusta|Die Datei hat nicht die richtige Größe
+Está todo|Everything is there|Está tudo|Tout est là|C'è tutto|Alles ist da
+Insignia está encendida. Abre Halo 2 y entra a Xbox Live.|Insignia is on. Open Halo 2 and go to Xbox Live.|O Insignia está ligado. Abra o Halo 2 e entre no Xbox Live.|Insignia est activé. Ouvrez Halo 2 et allez sur Xbox Live.|Insignia è attivo. Apri Halo 2 ed entra in Xbox Live.|Insignia ist an. Öffne Halo 2 und gehe zu Xbox Live.
+Pulsa A para encender Insignia. Luego abre Halo 2|Press A to turn Insignia on. Then open Halo 2|Aperte A para ligar o Insignia. Depois abra o Halo 2|Appuyez sur A pour activer Insignia. Puis ouvrez Halo 2|Premi A per attivare Insignia. Poi apri Halo 2|Drücke A, um Insignia einzuschalten. Öffne dann Halo 2
+La primera vez pide una actualización: acéptala.|The first time it asks for an update: accept it.|Na primeira vez pede uma atualização: aceite.|La première fois, il demande une mise à jour : acceptez.|La prima volta chiede un aggiornamento: accettalo.|Beim ersten Mal kommt ein Update: Nimm es an.
+y entra a Xbox Live.|and go to Xbox Live.|e entre no Xbox Live.|et allez sur Xbox Live.|ed entra in Xbox Live.|und gehe zu Xbox Live.
+Tus partidas son las mismas con Insignia o sin él.|Your saves are the same with or without Insignia.|Seus jogos salvos são os mesmos com ou sem Insignia.|Vos sauvegardes sont les mêmes avec ou sans Insignia.|I tuoi salvataggi sono gli stessi con o senza Insignia.|Deine Spielstände sind mit und ohne Insignia dieselben.
+Van en sd:/switch/XboxNX. Para jugar solo, o en|They go in sd:/switch/XboxNX. To play alone, or over|Vão em sd:/switch/XboxNX. Para jogar sozinho, ou em|Ils vont dans sd:/switch/XboxNX. Pour jouer seul, ou en|Vanno in sd:/switch/XboxNX. Per giocare da solo, o in|Sie liegen in sd:/switch/XboxNX. Allein oder über
+System Link, no hace falta ninguno.|System Link, you need none of them.|System Link, não precisa de nenhum.|System Link, aucun n'est nécessaire.|System Link, non ne serve nessuno.|System Link brauchst du keine davon.
+Encender Insignia|Turn Insignia on|Ligar o Insignia|Activer Insignia|Attiva Insignia|Insignia einschalten
+ene|Jan|jan|janv.|gen|Jan.
+feb|Feb|fev|févr.|feb|Feb.
+mar|Mar|mar|mars|mar|März
+abr|Apr|abr|avr.|apr|Apr.
+may|May|mai|mai|mag|Mai
+jun|Jun|jun|juin|giu|Juni
+jul|Jul|jul|juil.|lug|Juli
+ago|Aug|ago|août|ago|Aug.
+sep|Sep|set|sept.|set|Sept.
+oct|Oct|out|oct.|ott|Okt.
+nov|Nov|nov|nov.|nov|Nov.
+dic|Dec|dez|déc.|dic|Dez.
+sin fecha|no date|sem data|sans date|senza data|ohne Datum
+Tus partidas guardadas|Your saved games|Seus jogos salvos|Vos sauvegardes|I tuoi salvataggi|Deine Spielstände
+%.60s tiene dos avances distintos|%.60s has two different saves|%.60s tem dois avanços diferentes|%.60s a deux sauvegardes différentes|%.60s ha due salvataggi diversi|%.60s hat zwei verschiedene Spielstände
+Este juego|This game|Este jogo|Ce jeu|Questo gioco|Dieses Spiel
+Uno lo guardaste con Insignia apagado y el otro con Insignia encendido. ¿Con cuál sigues?|You made one with Insignia off and the other with Insignia on. Which one do you want to keep playing?|Um foi salvo com o Insignia desligado e o outro com ele ligado. Com qual você continua?|L'une a été faite sans Insignia et l'autre avec. Laquelle continuez-vous ?|Uno è stato salvato con Insignia spento e l'altro con Insignia attivo. Con quale continui?|Einer entstand ohne Insignia, der andere mit Insignia. Mit welchem machst du weiter?
+Con Insignia|With Insignia|Com Insignia|Avec Insignia|Con Insignia|Mit Insignia
+Sin Insignia|Without Insignia|Sem Insignia|Sans Insignia|Senza Insignia|Ohne Insignia
+Guardado por última vez:|Last saved:|Salvo pela última vez:|Dernière sauvegarde :|Ultimo salvataggio:|Zuletzt gespeichert:
+el más reciente|the most recent|o mais recente|la plus récente|il più recente|der neueste
+El otro no se borra.|The other one is not deleted.|O outro não é apagado.|L'autre n'est pas effacée.|L'altro non viene cancellato.|Der andere wird nicht gelöscht.
+Puedes cambiar cuando quieras: elige el juego, pulsa + y − juntos, y en General está «Avance guardado».|You can change whenever you like: pick the game, press + and − together, and look for “Saved game” in General.|Você pode mudar quando quiser: escolha o jogo, aperte + e − juntos, e em Geral está “Jogo salvo”.|Vous pouvez changer quand vous voulez : choisissez le jeu, appuyez sur + et − ensemble, et dans Général il y a « Sauvegarde ».|Puoi cambiare quando vuoi: scegli il gioco, premi + e − insieme, e in Generale trovi «Salvataggio».|Du kannst jederzeit wechseln: Spiel wählen, + und − zusammen drücken, unter Allgemein steht „Spielstand“.
+Seguir con este|Continue with this one|Continuar com este|Continuer avec celle-ci|Continua con questo|Mit diesem weitermachen
+Cargador|Loader
+Biblioteca de juegos, lectura de la ISO y del default.xbe, pruebas del hardware|Game library, reading of the ISO and default.xbe, hardware tests
+Memoria|Memory
+Los 64 MB del Xbox y el juego cargado en ellos|The 64 MB of the Xbox and the game loaded into them
+CPU (intérprete)|CPU (interpreter)
+Las instrucciones del Pentium III del Xbox, con x87, MMX y SSE|The instructions of the Xbox's Pentium III, with x87, MMX and SSE
+Arranque|Boot
+El hilo de arranque y el registro de cada llamada al kernel|The boot thread and the log of every kernel call
+Kernel: memoria y objetos|Kernel: memory and objects
+Memoria, eventos, semáforos, mutex|Memory, events, semaphores, mutexes
+Kernel: hilos y tiempo|Kernel: threads and time
+Hilos con prioridades, esperas, temporizadores, DPC|Threads with priorities, waits, timers, DPC
+Kernel: archivos|Kernel: files
+D: desde la ISO, disco duro del Xbox en la SD|D: from the ISO, the Xbox hard disk on the SD card
+Kernel: sistema|Kernel: system
+Configuración (EEPROM), cadenas, criptografía, AV, HAL|Settings (EEPROM), strings, cryptography, AV, HAL
+Hardware simulado|Simulated hardware
+Registros del GPU, vblank, interrupciones, USB, red|GPU registers, vblank, interrupts, USB, network
+El chip de audio completo, con sus voces y efectos|The whole audio chip, with its voices and effects
+La imagen del Xbox, cuadros, borrado de pantalla|The Xbox picture, frames, screen clearing
+Dibujo por software|Software drawing
+Vertex shaders, texturas, combiners y mezcla en la CPU|Vertex shaders, textures, combiners and blending on the CPU
+El control de la Switch como control del Xbox (USB y XID)|The Switch controller as an Xbox controller (USB and XID)
+Optimización 1|Optimization 1
+Intérprete ~40% más rápido, dibujo en 3 núcleos, reloj ajustable|Interpreter ~40% faster, drawing on 3 cores, adjustable clock
+Optimización 2|Optimization 2
+Flags perezosos: el intérprete ~70% más rápido que al principio|Lazy flags: the interpreter is ~70% faster than at first
+Optimización 3|Optimization 3
+El audio (DSP) en su propio núcleo, junto al intérprete|The audio (DSP) on its own core, next to the interpreter
+Sonido|Sound|Som|Son|Suono|Ton
+El audio del Xbox por la bocina de la Switch|The Xbox audio through the Switch speaker
+Bloques decodificados|Decoded blocks
+Código entendido una vez y guardado: ~1,8x; MMX del video 2,4x|Code understood once and kept: ~1.8x; video MMX 2.4x
+JIT a ARM64|JIT to ARM64
+Bloques traducidos a código de la Switch (mov, alu, pila, memoria)|Blocks translated to Switch code (mov, alu, stack, memory)
+JIT ampliado|Extended JIT
+x87, SSE, MMX, inc/dec, desplazamientos, call/ret en el JIT|x87, SSE, MMX, inc/dec, shifts, call/ret in the JIT
+Gráficos por GPU|GPU graphics
+Triángulos, texturas y combiners en la gráfica de la Switch|Triangles, textures and combiners on the Switch's graphics chip
+Halo 2 jugable|Halo 2 playable
+La velocidad general, hasta jugarlo casi todo a 30 FPS|Overall speed, until almost all of it plays at 30 FPS
+La gráfica con NVK, resolución automática y texturas nítidas|Graphics with NVK, automatic resolution and sharp textures
+Desde el teléfono, la computadora u otra Switch|From the phone, the computer or another Switch
+Hasta cuatro controles|Up to four controllers
+Cada uno es un jugador, con su vibración|Each one is a player, with its own vibration
+System Link por Wi-Fi e Insignia (Xbox Live)|System Link over Wi-Fi and Insignia (Xbox Live)
+Más juegos|More games
+Cada juego nuevo pide sus arreglos|Every new game needs its own fixes
+30 FPS en todos|30 FPS in all of them
+Los juegos que todavía bajan en las escenas cargadas|The games that still drop in heavy scenes
+Sombras proyectadas|Projected shadows
+Las de un foco sobre el escenario, como en Shaolin Monks|Those of a spotlight over the scene, as in Shaolin Monks
+Cambiar botones y chat de voz|Button remapping and voice chat
+Etapas: %d de %d listas · %d en curso · %d pendientes|Stages: %d of %d done · %d in progress · %d pending
+Etapa|Stage
+Qué hace|What it does
+Lista|Done|Pronta|Terminé|Fatto|Fertig
+En curso|In progress|Em andamento|En cours|In corso|In Arbeit
+Pendiente|Pending|Pendente|À faire|In sospeso|Ausstehend
+¿Me invitas un cafecito?|Would you buy me a coffee?|Me paga um cafezinho?|Vous m'offrez un café ?|Mi offri un caffè?|Spendierst du mir einen Kaffee?
+XboxNX es gratis y así se queda.|XboxNX is free and it will stay that way.|O XboxNX é grátis e vai continuar assim.|XboxNX est gratuit et le restera.|XboxNX è gratis e resterà così.|XboxNX ist kostenlos und bleibt es auch.
+Si te gusta y quieres ayudar a que|If you like it and want to help it|Se você gosta e quer ajudar para que|S'il vous plaît et que vous voulez l'aider à|Se ti piace e vuoi aiutarlo a|Wenn es dir gefällt und du helfen willst,
+siga mejorando, puedes invitarme uno.|keep getting better, you can buy me one.|continue melhorando, pode me pagar um.|continuer de s'améliorer, offrez-m'en un.|migliorare ancora, puoi offrirmene uno.|dass es besser wird, spendier mir einen.
+Este aviso sale una sola vez.|This message shows up only once.|Este aviso aparece uma única vez.|Ce message n'apparaît qu'une seule fois.|Questo avviso compare una volta sola.|Dieser Hinweis erscheint nur einmal.
+Después queda en el menú, en General.|Later it stays in the menu, under General.|Depois fica no menu, em Geral.|Ensuite, il reste dans le menu, sous Général.|Poi resta nel menu, in Generale.|Danach findest du ihn im Menü unter Allgemein.
+Ver cómo|Show me how|Ver como|Voir comment|Vedi come|Zeig mir wie
+Ahora no|Not now|Agora não|Pas maintenant|Non ora|Nicht jetzt
+Invitar un cafecito|Buy me a coffee|Pagar um cafezinho|Offrir un café|Offrimi un caffè|Kaffee spendieren
+¡Gracias!|Thank you!|Obrigado!|Merci !|Grazie!|Danke!
+Esto es solo si quieres ayudar.|This is only if you want to help.|Isto é só se você quiser ajudar.|C'est seulement si vous voulez aider.|È solo se vuoi aiutare.|Nur, wenn du helfen möchtest.
+Se manda desde tu teléfono, no desde aquí.|You send it from your phone, not from here.|Manda-se do seu celular, não daqui.|Cela s'envoie depuis votre téléphone, pas d'ici.|Si invia dal tuo telefono, non da qui.|Du sendest es vom Handy, nicht von hier.
+Escanea esto con la app de tu billetera|Scan this with your wallet app|Escaneie isto com o app da sua carteira|Scannez ceci avec votre application de portefeuille|Inquadra questo con l'app del tuo wallet|Scanne das mit deiner Wallet-App
+Escanea esto con la cámara de tu teléfono|Scan this with your phone's camera|Escaneie isto com a câmera do celular|Scannez ceci avec l'appareil photo du téléphone|Inquadra questo con la fotocamera del telefono|Scanne das mit der Handykamera
+Solo %s por la %s: por otra red se pierde.|Only %s on the %s: on any other network it is lost.|Só %s pela %s: por outra rede se perde.|Seulement %s par le %s : sur un autre réseau, c'est perdu.|Solo %s sulla %s: su un'altra rete si perde.|Nur %s über das %s: Über ein anderes Netz ist es verloren.
+Cambiar|Change|Mudar|Changer|Cambia|Wechseln
+XboxNX se abrió desde el Álbum: así no alcanza la memoria y los juegos no arrancan.|XboxNX was opened from the Album: there is not enough memory that way, and games will not start.|O XboxNX foi aberto pelo Álbum: assim a memória não basta e os jogos não iniciam.|XboxNX a été ouvert depuis l'Album : la mémoire ne suffit pas et les jeux ne démarrent pas.|XboxNX è stato aperto dall'Album: così la memoria non basta e i giochi non partono.|XboxNX wurde über das Album geöffnet: So reicht der Speicher nicht, und Spiele starten nicht.
+Sal, y abre el Homebrew Menu manteniendo R al abrir cualquier juego de la consola.|Exit, and open the Homebrew Menu by holding R while opening any game on the console.|Saia e abra o Homebrew Menu segurando R ao abrir qualquer jogo do console.|Quittez, et ouvrez le Homebrew Menu en maintenant R à l'ouverture de n'importe quel jeu.|Esci e apri l'Homebrew Menu tenendo premuto R mentre apri un gioco qualsiasi.|Beende es und öffne das Homebrew Menu, indem du beim Start eines beliebigen Spiels R hältst.
+La vez anterior XboxNX se cerró (cierre.txt.ant):|XboxNX closed unexpectedly last time (cierre.txt.ant):|Na vez anterior o XboxNX fechou (cierre.txt.ant):|La dernière fois, XboxNX s'est fermé (cierre.txt.ant) :|L'ultima volta XboxNX si è chiuso (cierre.txt.ant):|Beim letzten Mal wurde XboxNX beendet (cierre.txt.ant):
+El juego abrió %.80s|The game opened %.80s|O jogo abriu %.80s|Le jeu a ouvert %.80s|Il gioco ha aperto %.80s|Das Spiel hat %.80s geöffnet
+Cargando en la memoria del Xbox...|Loading into the Xbox memory...|Carregando na memória do Xbox...|Chargement dans la mémoire de la Xbox...|Caricamento nella memoria della Xbox...|Wird in den Xbox-Speicher geladen...
+No hay RAM para los 64 MB del Xbox|Not enough RAM for the 64 MB of the Xbox|Não há RAM para os 64 MB do Xbox|Pas assez de RAM pour les 64 Mo de la Xbox|RAM insufficiente per i 64 MB della Xbox|Nicht genug RAM für die 64 MB der Xbox
+No se pudo preparar el área del kernel|The kernel area could not be prepared
+El juego pidió abrir %.90s, y no está|The game asked to open %.90s, and it is not there|O jogo pediu para abrir %.90s, e não está|Le jeu a demandé %.90s, et il est absent|Il gioco ha chiesto di aprire %.90s, che non c'è|Das Spiel wollte %.90s öffnen, aber es fehlt
+La vez anterior se cerró sin aviso%s · último: %.150s|It closed without warning last time%s · last: %.150s|Na vez anterior fechou sem aviso%s · último: %.150s|La dernière fois, il s'est fermé sans prévenir%s · dernier : %.150s|L'ultima volta si è chiuso senza avviso%s · ultimo: %.150s|Beim letzten Mal ohne Warnung beendet%s · zuletzt: %.150s
+ (informe de Atmosphère en cierre_atmosphere.txt)| (Atmosphère report in cierre_atmosphere.txt)| (relatório do Atmosphère em cierre_atmosphere.txt)| (rapport d'Atmosphère dans cierre_atmosphere.txt)| (rapporto di Atmosphère in cierre_atmosphere.txt)| (Atmosphère-Bericht in cierre_atmosphere.txt)
+Cuadro guardado|Frame saved|Quadro salvo|Image enregistrée|Fotogramma salvato|Bild gespeichert
+No se pudo capturar|Could not capture|Não deu para capturar|Capture impossible|Cattura non riuscita|Aufnahme fehlgeschlagen
+Capturando el cuadro...|Capturing the frame...|Capturando o quadro...|Capture de l'image...|Cattura del fotogramma...|Bild wird aufgenommen...
+%.1f FPS · juego al %.0f%% · %up|%.1f FPS · game at %.0f%% · %up|%.1f FPS · jogo a %.0f%% · %up|%.1f FPS · jeu à %.0f%% · %up|%.1f FPS · gioco al %.0f%% · %up|%.1f FPS · Spiel bei %.0f%% · %up
+consola|console|console|console|console|Konsole
+un solo Joy-Con|a single Joy-Con|um só Joy-Con|un seul Joy-Con|un solo Joy-Con|ein einzelner Joy-Con
+Detenido por ti|Stopped by you|Parado por você|Arrêté par vous|Fermato da te|Von dir beendet
+Guardando volcado de %s...|Saving a dump of %s...|Salvando um volcado de %s...|Enregistrement d'un vidage de %s...|Salvataggio di un dump di %s...|Speicherabbild von %s wird gesichert...
+(sin nombre)|(no name)|(sem nome)|(sans nom)|(senza nome)|(ohne Namen)
+Seguir jugando|Keep playing|Continuar jogando|Reprendre le jeu|Continua a giocare|Weiterspielen
+Mandar captura de lo que se ve|Send a capture of what you see|Mandar captura do que se vê|Envoyer une capture de l'écran|Invia una cattura di ciò che vedi|Aufnahme vom Bildschirm senden
+capturando...|capturing...|capturando...|capture...|cattura...|wird aufgenommen...
+enviando...|sending...|enviando...|envoi...|invio...|wird gesendet...
+solo registros (Insignia)|logs only (Insignia)|só registros (Insignia)|journaux seuls (Insignia)|solo registri (Insignia)|nur Protokolle (Insignia)
+pulsa A|press A|aperte A|appuyez sur A|premi A|A drücken
+Avance guardado|Saved game|Jogo salvo|Sauvegarde|Salvataggio|Spielstand
+el de %s Insignia (%s)|the one %s Insignia (%s)|o %s Insignia (%s)|celle %s Insignia (%s)|quello %s Insignia (%s)|der %s Insignia (%s)
+con|with|com|avec|con|mit
+sin|without|sem|sans|senza|ohne
+%.40s tiene dos avances: con ← y → cambias entre los dos. No se borra ninguno.|%.40s has two saves: ← and → switch between them. Neither is deleted.|%.40s tem dois jogos salvos: com ← e → você troca entre os dois. Nenhum é apagado.|%.40s a deux sauvegardes : ← et → passent de l'une à l'autre. Aucune n'est effacée.|%.40s ha due salvataggi: con ← e → passi dall'uno all'altro. Nessuno viene cancellato.|%.40s hat zwei Spielstände: Mit ← und → wechselst du. Keiner wird gelöscht.
+Idioma del Xbox|Xbox language|Idioma do Xbox|Langue de la Xbox|Lingua della Xbox|Sprache der Xbox
+Región del Xbox|Xbox region|Região do Xbox|Région de la Xbox|Regione della Xbox|Region der Xbox
+Formato de pantalla|Screen format|Formato de tela|Format d'écran|Formato dello schermo|Bildformat
+Velocidad del reloj|Clock speed
+%u ns por instrucción|%u ns per instruction
+Actualizar XboxNX|Update XboxNX|Atualizar o XboxNX|Mettre à jour XboxNX|Aggiorna XboxNX|XboxNX aktualisieren
+hay una nueva: %s|there is a new one: %s|há uma nova: %s|il y en a une nouvelle : %s|ce n'è una nuova: %s|neue vorhanden: %s
+tienes la %s|you have %s|você tem a %s|vous avez la %s|hai la %s|du hast %s
+Datos del juego elegido|Details of the selected game|Dados do jogo escolhido|Détails du jeu choisi|Dati del gioco scelto|Daten zum gewählten Spiel
+Pruebas de la consola|Console tests|Testes do console|Tests de la console|Test della console|Konsolentests
+Datos al tocar la pantalla|Show data when touching the screen|Dados ao tocar na tela|Données en touchant l'écran|Dati toccando lo schermo|Daten beim Berühren zeigen
+Sí|Yes|Sim|Oui|Sì|Ja
+No|No|Não|Non|No|Nein
+Datos al apretar L3 y R3|Show data when pressing L3 and R3|Dados ao apertar L3 e R3|Données en appuyant sur L3 et R3|Dati premendo L3 e R3|Daten bei L3 und R3 zeigen
+Límite de FPS de este juego|FPS limit for this game|Limite de FPS deste jogo|Limite de FPS de ce jeu|Limite di FPS di questo gioco|FPS-Grenze für dieses Spiel
+30 (si va en cámara lenta, quítalo)|30 (if in slow motion, remove it)|30 (se ficar em câmera lenta, tire)|30 (si le jeu est au ralenti, enlevez)|30 (se va al rallentatore, toglilo)|30 (bei Zeitlupe ausschalten)
+Según el juego (30)|As the game sets it (30)|Conforme o jogo (30)|Selon le jeu (30)|Secondo il gioco (30)|Wie im Spiel (30)
+Automático (ahora 30)|Automatic (now 30)|Automático (agora 30)|Automatique (maintenant 30)|Automatico (ora 30)|Automatisch (jetzt 30)
+Automático (ahora no)|Automatic (now off)|Automático (agora não)|Automatique (maintenant non)|Automatico (ora no)|Automatisch (jetzt aus)
+Según el juego (no)|As the game sets it (none)|Conforme o jogo (não)|Selon le jeu (non)|Secondo il gioco (no)|Wie im Spiel (keine)
+Traductor (JIT)|Translator (JIT)
+encendido|on|ligado|activé|attivo|an
+apagado (lento)|off (slow)
+Gráficos en su propio núcleo|Graphics on their own core
+No (más lento)|No (slower)
+Ver el registro del emulador|See the emulator log|Ver o registro do emulador|Voir le journal de l'émulateur|Vedi il registro dell'emulatore|Emulator-Protokoll ansehen
+Detener el juego|Stop the game|Parar o jogo|Arrêter le jeu|Ferma il gioco|Spiel beenden
+A y B del Xbox|Xbox A and B|A e B do Xbox|A et B de la Xbox|A e B della Xbox|A und B der Xbox
+X del Xbox|Xbox X|X do Xbox|X de la Xbox|X della Xbox|X der Xbox
+Y del Xbox|Xbox Y|Y do Xbox|Y de la Xbox|Y della Xbox|Y der Xbox
+Negro y blanco|Black and white|Preto e branco|Noir et blanc|Nero e bianco|Schwarz und Weiß
+Gatillos|Triggers|Gatilhos|Gâchettes|Grilletti|Trigger
+ZL y ZR|ZL and ZR|ZL e ZR|ZL et ZR|ZL e ZR|ZL und ZR
+Start y Back|Start and Back|Start e Back|Start et Back|Start e Back|Start und Back
+Este menú|This menu|Este menu|Ce menu|Questo menu|Dieses Menü
+- y + juntos|- and + together|- e + juntos|- et + ensemble|- e + insieme|- und + zusammen
+Controles conectados|Connected controllers|Controles conectados|Manettes connectées|Controller collegati|Verbundene Controller
+ninguno|none|nenhum|aucune|nessuno|keine
+Cada control es el jugador que marca su luz. Para cambiar el orden: botón HOME, Controles.|Each controller is the player its light shows. To change the order: HOME button, Controllers.|Cada controle é o jogador que a luz marca. Para mudar a ordem: botão HOME, Controles.|Chaque manette est le joueur indiqué par sa lumière. Pour changer l'ordre : bouton HOME, Manettes.|Ogni controller è il giocatore indicato dalla sua luce. Per cambiare l'ordine: tasto HOME, Controller.|Jeder Controller ist der Spieler, den sein Licht anzeigt. Reihenfolge ändern: HOME-Taste, Controller.
+Cambiar los botones|Change the buttons|Mudar os botões|Changer les boutons|Cambia i tasti|Tasten ändern
+pendiente|coming later|pendente|plus tard|più avanti|kommt später
+Suave|Soft|Suave|Douce|Leggera|Schwach
+Normal|Normal|Normal|Normale|Normale|Normal
+Fuerte|Strong|Forte|Forte|Forte|Stark
+Vibración|Vibration|Vibração|Vibration|Vibrazione|Vibration
+La vibración está apagada en la consola: Configuración → Controles y sensores|Vibration is off on the console: System Settings → Controllers and Sensors|A vibração está desligada no console: Configurações → Controles e sensores|La vibration est coupée sur la console : Paramètres → Manettes et capteurs|La vibrazione è spenta sulla console: Impostazioni → Controller e sensori|Vibration ist an der Konsole aus: Systemeinstellungen → Controller und Sensoren
+Halo 2: agacharse caminando|Halo 2: crouch while walking|Halo 2: agachar andando|Halo 2 : s'accroupir en marchant|Halo 2: accovacciarsi camminando|Halo 2: im Gehen ducken
+Resolución interna|Internal resolution|Resolução interna|Résolution interne|Risoluzione interna|Interne Auflösung
+necesita la pantalla directa|needs direct display|precisa da tela direta|nécessite l'affichage direct|richiede lo schermo diretto|braucht direkte Ausgabe
+%ux%u (la del Xbox)|%ux%u (the Xbox's own)|%ux%u (a do Xbox)|%ux%u (celle de la Xbox)|%ux%u (quella della Xbox)|%ux%u (die der Xbox)
+Automática (ahora %ux%u)|Automatic (now %ux%u)|Automática (agora %ux%u)|Automatique (%ux%u)|Automatica (ora %ux%u)|Automatisch (jetzt %ux%u)
+Texturas nítidas a lo lejos|Sharp textures in the distance|Texturas nítidas ao longe|Textures nettes au loin|Texture nitide in lontananza|Scharfe Texturen in der Ferne
+necesita Vulkan|needs Vulkan|precisa do Vulkan|nécessite Vulkan|richiede Vulkan|braucht Vulkan
+Automático (ahora no: la gráfica no alcanza)|Automatic (off now: graphics chip too busy)|Automático (agora não: a placa não dá conta)|Automatique (non : la puce est saturée)|Automatico (ora no: la grafica non ce la fa)|Automatisch (jetzt aus: Grafik ausgelastet)
+Automático|Automatic|Automático|Automatique|Automatico|Automatisch
+Dibujar con Vulkan|Draw with Vulkan|Desenhar com Vulkan|Dessiner avec Vulkan|Disegna con Vulkan|Mit Vulkan zeichnen
+sí|yes|sim|oui|sì|ja
+no|no|não|non|no|nein
+ (al reabrir XboxNX)| (after reopening XboxNX)| (ao reabrir o XboxNX)| (en rouvrant XboxNX)| (riaprendo XboxNX)| (nach Neustart von XboxNX)
+Pantalla directa|Direct display|Tela direta|Affichage direct|Schermo diretto|Direkte Ausgabe
+solo en XboxNX_vulkan.nro|only in XboxNX_vulkan.nro|só no XboxNX_vulkan.nro|seulement dans XboxNX_vulkan.nro|solo in XboxNX_vulkan.nro|nur in XboxNX_vulkan.nro
+Formato|Format|Formato|Format|Formato|Format
+Saltar cuadros|Skip frames|Pular quadros|Sauter des images|Salta fotogrammi|Bilder überspringen
+hasta %u seguidos|up to %u in a row|até %u seguidos|jusqu'à %u de suite|fino a %u di fila|bis zu %u am Stück
+Contador de FPS|FPS counter|Contador de FPS|Compteur de FPS|Contatore FPS|FPS-Anzeige
+Brillo|Brightness|Brilho|Luminosité|Luminosità|Helligkeit
+Contraste|Contrast|Contraste|Contraste|Contrasto|Kontrast
+Saturación|Saturation|Saturação|Saturation|Saturazione|Sättigung
+ (no en pantalla directa)| (not with direct display)| (não na tela direta)| (pas en affichage direct)| (non con lo schermo diretto)| (nicht bei direkter Ausgabe)
+Gamma|Gamma|Gama|Gamma|Gamma|Gamma
+El formato que ve el juego cambia al arrancarlo otra vez. 2x y 3x se ven mejor pero pueden bajar los FPS.|The format the game sees changes when you start it again. 2x and 3x look better but can lower the FPS.|O formato que o jogo vê muda ao iniciá-lo de novo. 2x e 3x ficam melhores, mas podem baixar os FPS.|Le format vu par le jeu change au prochain lancement. 2x et 3x sont plus beaux mais peuvent baisser les FPS.|Il formato che vede il gioco cambia al prossimo avvio. 2x e 3x si vedono meglio ma possono abbassare gli FPS.|Das Format für das Spiel ändert sich beim nächsten Start. 2x und 3x sehen besser aus, können aber FPS kosten.
+apagado|off|desligado|désactivé|spento|aus
+Volumen|Volume|Volume|Volume|Volume|Lautstärke
+con los botones de la Switch|with the Switch buttons|com os botões da Switch|avec les boutons de la Switch|con i tasti della Switch|mit den Tasten der Switch
+Si el juego va lento|If the game runs slowly|Se o jogo ficar lento|Si le jeu est lent|Se il gioco va lento|Wenn das Spiel langsam läuft
+el sonido sigue normal|the sound stays normal|o som continua normal|le son reste normal|il suono resta normale|Ton bleibt normal
+el sonido va lento también|the sound slows down too|o som também fica lento|le son ralentit aussi|anche il suono rallenta|Ton wird auch langsamer
+Si en una escena lenta las voces se adelantan a la imagen, cámbialo.|If the voices get ahead of the picture in a slow scene, change this.|Se em uma cena lenta as vozes se adiantarem à imagem, mude isto.|Si, dans une scène lente, les voix sont en avance sur l'image, changez ceci.|Se in una scena lenta le voci anticipano l'immagine, cambialo.|Wenn in einer langsamen Szene die Stimmen dem Bild vorauslaufen, ändere das.
+Red del Xbox|Xbox network|Rede do Xbox|Réseau de la Xbox|Rete della Xbox|Netzwerk der Xbox
+apagada|off|desligada|désactivé|spenta|aus
+Insignia y System Link|Insignia and System Link|Insignia e System Link|Insignia et System Link|Insignia e System Link|Insignia und System Link
+Preparar Insignia, paso a paso|Set up Insignia, step by step|Preparar o Insignia, passo a passo|Préparer Insignia, pas à pas|Prepara Insignia, passo per passo|Insignia Schritt für Schritt einrichten
+en la biblioteca|in the library|na biblioteca|dans la bibliothèque|nella libreria|in der Bibliothek
+Vale al volver a abrir el juego. Tus partidas son las mismas con Insignia o sin él.|Applies when you reopen the game. Your saves are the same with or without Insignia.|Vale ao reabrir o jogo. Seus jogos salvos são os mesmos com ou sem Insignia.|Valable à la réouverture du jeu. Vos sauvegardes sont les mêmes avec ou sans Insignia.|Vale quando riapri il gioco. I salvataggi sono gli stessi con o senza Insignia.|Gilt nach dem Neustart des Spiels. Deine Spielstände sind mit und ohne Insignia dieselben.
+Vale al volver a abrir el juego.|Applies when you reopen the game.|Vale ao reabrir o jogo.|Valable à la réouverture du jeu.|Vale quando riapri il gioco.|Gilt nach dem Neustart des Spiels.
+Idioma|Language|Idioma|Langue|Lingua|Sprache
+Región|Region|Região|Région|Regione|Region
+Vértices en la gráfica|Vertices on the graphics chip
+Velocidad del procesador|Processor speed|Velocidade do processador|Vitesse du processeur|Velocità del processore|Prozessortakt
+siempre al máximo (%u MHz)|always at maximum (%u MHz)|sempre no máximo (%u MHz)|toujours au maximum (%u MHz)|sempre al massimo (%u MHz)|immer Maximum (%u MHz)
+la pone sys-clk u otro|set by sys-clk or another|o sys-clk ou outro define|fixée par sys-clk ou un autre|la imposta sys-clk o altro|von sys-clk o. Ä. gesetzt
+automática (ahora %u MHz)|automatic (now %u MHz)|automática (agora %u MHz)|automatique (%u MHz)|automatica (ora %u MHz)|automatisch (jetzt %u MHz)
+Gráficos|Graphics|Gráficos|Graphismes|Grafica|Grafik
+%s (hay %s: − en la biblioteca)|%s (there is %s: − in the library)|%s (há %s: − na biblioteca)|%s (il y a %s : − dans la bibliothèque)|%s (c'è %s: − nella libreria)|%s (neu: %s: − in der Bibliothek)
+Enviar los registros a tu GitHub|Send the logs to your GitHub|Enviar os registros ao seu GitHub|Envoyer les journaux à votre GitHub|Invia i registri al tuo GitHub|Protokolle an dein GitHub senden
+falta github_token.txt|github_token.txt is missing|falta github_token.txt|github_token.txt manque|manca github_token.txt|github_token.txt fehlt
+Capturar un cuadro (− y L3 al jugar)|Capture a frame (− and L3 while playing)|Capturar um quadro (− e L3 ao jogar)|Capturer une image (− et L3 en jeu)|Cattura un fotogramma (− e L3 in gioco)|Bild aufnehmen (− und L3 im Spiel)
+Capturar un cuadro|Capture a frame|Capturar um quadro|Capturer une image|Cattura un fotogramma|Bild aufnehmen
+esperando un cuadro|waiting for a frame|esperando um quadro|en attente d'une image|in attesa di un fotogramma|warte auf ein Bild
+guardado: volcados|saved: volcados|salvo: volcados|enregistré : volcados|salvato: volcados|gesichert: volcados
+no se pudo (¿SD llena?)|failed (SD card full?)|não deu (SD cheio?)|échec (carte SD pleine ?)|non riuscito (SD piena?)|fehlgeschlagen (SD-Karte voll?)
+Guardar un volcado (para depurar)|Save a dump (for debugging)|Salvar um dump (para depurar)|Enregistrer un vidage (débogage)|Salva un dump (per il debug)|Speicherabbild sichern (Fehlersuche)
+El idioma y la región los lee el juego al arrancar.|The game reads the language and region when it starts.|O jogo lê o idioma e a região ao iniciar.|Le jeu lit la langue et la région au démarrage.|Il gioco legge lingua e regione all'avvio.|Das Spiel liest Sprache und Region beim Start.
+Vulkan se cerró al abrir. Esta vez se usa OpenGL, más lento. Para volver a probar: menú, Pantalla, Dibujar con Vulkan.|Vulkan closed while opening. OpenGL is used this time, slower. To try again: menu, Display, Draw with Vulkan.|O Vulkan fechou ao abrir. Desta vez se usa OpenGL, mais lento. Para tentar de novo: menu, Tela, Desenhar com Vulkan.|Vulkan s'est fermé à l'ouverture. OpenGL est utilisé cette fois, plus lent. Pour réessayer : menu, Écran, Dessiner avec Vulkan.|Vulkan si è chiuso all'apertura. Stavolta si usa OpenGL, più lento. Per riprovare: menu, Schermo, Disegna con Vulkan.|Vulkan wurde beim Öffnen beendet. Diesmal läuft OpenGL, langsamer. Erneut versuchen: Menü, Bild, Mit Vulkan zeichnen.
+Informe listo: switch/XboxNX/diagnostico.txt%s · X: volver|Report ready: switch/XboxNX/diagnostico.txt%s · X: back|Relatório pronto: switch/XboxNX/diagnostico.txt%s · X: voltar|Rapport prêt : switch/XboxNX/diagnostico.txt%s · X : retour|Rapporto pronto: switch/XboxNX/diagnostico.txt%s · X: indietro|Bericht fertig: switch/XboxNX/diagnostico.txt%s · X: zurück
+ (y va a tu GitHub)| (and it goes to your GitHub)| (e vai ao seu GitHub)| (et il part sur votre GitHub)| (e va sul tuo GitHub)| (und geht an dein GitHub)
+Van los registros, sin imagen: con Insignia encendido lleva datos de tu cuenta (menú +, Red: apagarla) · X: volver|The logs are sent, without the picture: with Insignia on it carries your account data (menu +, Network: turn it off) · X: back|Vão os registros, sem imagem: com o Insignia ligado leva dados da sua conta (menu +, Rede: desligar) · X: voltar|Les journaux partent, sans image : avec Insignia activé, elle contient les données de votre compte (menu +, Réseau : désactiver) · X : retour|Partono i registri, senza immagine: con Insignia attivo contiene dati del tuo account (menu +, Rete: spegnila) · X: indietro|Die Protokolle werden ohne Bild gesendet: Mit Insignia enthält es Kontodaten (Menü +, Netzwerk: ausschalten) · X: zurück
+En qué está el programa: switch/XboxNX (parada...txt) · X: volver|What the program is doing: switch/XboxNX (parada...txt) · X: back|O que o programa está fazendo: switch/XboxNX (parada...txt) · X: voltar|Ce que fait le programme : switch/XboxNX (parada...txt) · X : retour|Cosa sta facendo il programma: switch/XboxNX (parada...txt) · X: indietro|Was das Programm gerade macht: switch/XboxNX (parada...txt) · X: zurück
+El programa se detuvo: el motivo quedó en switch/XboxNX (parada...txt)|The program stopped: the reason is in switch/XboxNX (parada...txt)|O programa parou: o motivo ficou em switch/XboxNX (parada...txt)|Le programme s'est arrêté : la raison est dans switch/XboxNX (parada...txt)|Il programma si è fermato: il motivo è in switch/XboxNX (parada...txt)|Das Programm hat angehalten: Der Grund steht in switch/XboxNX (parada...txt)
+Capturando un cuadro entero... (sigue corriendo, puede tardar)|Capturing a whole frame... (it keeps running, it may take a while)|Capturando um quadro inteiro... (continua rodando, pode demorar)|Capture d'une image entière... (ça continue, cela peut durer)|Cattura di un fotogramma intero... (continua a girare, può volerci un po')|Ganzes Bild wird aufgenommen... (läuft weiter, kann dauern)
+Cuadro capturado, y va a tu GitHub (tarda un poco)|Frame captured, and on its way to your GitHub (it takes a while)|Quadro capturado, e vai ao seu GitHub (demora um pouco)|Image capturée, envoi vers votre GitHub (un peu de patience)|Fotogramma catturato, va sul tuo GitHub (ci vuole un po')|Bild aufgenommen und unterwegs zu deinem GitHub (dauert etwas)
+Guardado en la SD. No se envió: con Insignia encendido lleva datos de tu cuenta (menú +, Red)|Saved on the SD card. Not sent: with Insignia on it carries your account data (menu +, Network)|Salvo no SD. Não foi enviado: com o Insignia ligado leva dados da sua conta (menu +, Rede)|Enregistré sur la SD. Non envoyé : avec Insignia activé, il contient les données de votre compte (menu +, Réseau)|Salvato sulla SD. Non inviato: con Insignia attivo contiene dati del tuo account (menu +, Rete)|Auf der SD-Karte gesichert. Nicht gesendet: Mit Insignia enthält es Kontodaten (Menü +, Netzwerk)
+Cuadro capturado: cuadro.bin y cuadro_ram.bin, en la carpeta del volcado|Frame captured: cuadro.bin and cuadro_ram.bin, in the dump folder|Quadro capturado: cuadro.bin e cuadro_ram.bin, na pasta do dump|Image capturée : cuadro.bin et cuadro_ram.bin, dans le dossier du vidage|Fotogramma catturato: cuadro.bin e cuadro_ram.bin, nella cartella del dump|Bild aufgenommen: cuadro.bin und cuadro_ram.bin im Abbild-Ordner
+No se pudo capturar el cuadro|The frame could not be captured|Não deu para capturar o quadro|L'image n'a pas pu être capturée|Impossibile catturare il fotogramma|Das Bild konnte nicht aufgenommen werden
+Esperando el próximo cuadro para capturarlo...|Waiting for the next frame to capture it...|Esperando o próximo quadro para capturá-lo...|En attente de la prochaine image à capturer...|In attesa del prossimo fotogramma da catturare...|Warte auf das nächste Bild...
+Es demasiado grande|It is too big|É grande demais|Il est trop gros|È troppo grande|Zu groß
+La tarjeta SD está llena|The SD card is full|O cartão SD está cheio|La carte SD est pleine|La scheda SD è piena|Die SD-Karte ist voll
+No se pudo escribir en la tarjeta SD|Could not write to the SD card|Não deu para escrever no cartão SD|Écriture impossible sur la carte SD|Impossibile scrivere sulla scheda SD|Schreiben auf die SD-Karte nicht möglich
+Ese %s está dañado o incompleto: no se puede descomprimir|That %s is damaged or incomplete: it cannot be unpacked|Esse %s está danificado ou incompleto: não dá para descompactar|Ce %s est abîmé ou incomplet : impossible de le décompresser|Quel %s è danneggiato o incompleto: impossibile estrarlo|Diese %s ist beschädigt oder unvollständig und lässt sich nicht entpacken
+Quedó incompleto|It is incomplete|Ficou incompleto|Il est incomplet|È rimasto incompleto|Unvollständig
+No se pudo ponerle su nombre|Could not give it its name|Não deu para dar o nome|Impossible de le renommer|Impossibile dargli il nome|Umbenennen nicht möglich
+Ya había un juego con ese nombre|There was already a game with that name|Já havia um jogo com esse nome|Un jeu portait déjà ce nom|C'era già un gioco con quel nome|Ein Spiel mit diesem Namen gab es schon
+Llegó, pero no parece una ISO de Xbox original|It arrived, but it does not look like an original Xbox ISO|Chegou, mas não parece uma ISO do Xbox original|Il est arrivé, mais ne ressemble pas à une ISO de la Xbox originale|È arrivato, ma non sembra una ISO della prima Xbox|Angekommen, sieht aber nicht nach einer ISO der ersten Xbox aus
+La ISO original está incompleta: le faltan %u MB|The original ISO is incomplete: %u MB are missing|A ISO original está incompleta: faltam %u MB|L'ISO d'origine est incomplète : il manque %u Mo|La ISO originale è incompleta: mancano %u MB|Die Original-ISO ist unvollständig: Es fehlen %u MB
+Quedó incompleto: faltan %u MB|It is incomplete: %u MB are missing|Ficou incompleto: faltam %u MB|Il est incomplet : il manque %u Mo|È incompleto: mancano %u MB|Unvollständig: Es fehlen %u MB
+No se pudo guardar|Could not be saved|Não deu para salvar|Enregistrement impossible|Impossibile salvarlo|Speichern nicht möglich
+Un momento: terminando de guardar lo anterior|One moment: still saving the previous one|Um momento: terminando de salvar o anterior|Un instant : enregistrement du précédent|Un momento: sto salvando il precedente|Moment: Das vorige wird noch gespeichert
+Un momento: se está descomprimiendo uno con ese nombre|One moment: one with that name is being unpacked|Um momento: está descompactando um com esse nome|Un instant : un fichier de ce nom est en décompression|Un momento: se ne sta estraendo uno con quel nome|Moment: Eins mit diesem Namen wird gerade entpackt
+Ya están llegando %d juegos|%d games are already arriving|Já estão chegando %d jogos|%d jeux arrivent déjà|Stanno già arrivando %d giochi|Es kommen schon %d Spiele an
+Ya hay un juego con ese nombre|There is already a game with that name|Já há um jogo com esse nome|Un jeu porte déjà ce nom|C'è già un gioco con quel nome|Ein Spiel mit diesem Namen gibt es schon
+Lo que hay guardado mide otra cosa|What is saved has a different size|O que está salvo tem outro tamanho|Ce qui est enregistré a une autre taille|Quello salvato ha un'altra dimensione|Das Gespeicherte hat eine andere Größe
+No cabe: faltan %.1f GB libres en la tarjeta SD%s|It does not fit: %.1f GB more are needed on the SD card%s|Não cabe: faltam %.1f GB livres no cartão SD%s|Pas assez de place : il manque %.1f Go sur la carte SD%s|Non ci sta: servono altri %.1f GB liberi sulla scheda SD%s|Kein Platz: Es fehlen %.1f GB auf der SD-Karte%s
+, para el comprimido y su ISO|, for the archive and its ISO|, para o compactado e sua ISO|, pour l'archive et son ISO|, per l'archivio e la sua ISO|, für das Archiv und seine ISO
+No hay memoria|Not enough memory|Não há memória|Mémoire insuffisante|Memoria insufficiente|Nicht genug Speicher
+Está llegando otro con el mismo nombre que la ISO|Another one with the same name as the ISO is arriving|Está chegando outro com o mesmo nome da ISO|Un autre du même nom que l'ISO arrive|Ne sta arrivando un altro con lo stesso nome della ISO|Ein anderes mit dem Namen der ISO kommt gerade an
+La ISO no cabe: faltan %.1f GB libres. Haz sitio y vuelve a abrir esta pantalla|The ISO does not fit: %.1f GB more are needed. Make room and open this screen again|A ISO não cabe: faltam %.1f GB livres. Libere espaço e abra esta tela de novo|L'ISO ne tient pas : il manque %.1f Go. Faites de la place et rouvrez cet écran|La ISO non ci sta: servono altri %.1f GB. Fai spazio e riapri questa schermata|Die ISO passt nicht: Es fehlen %.1f GB. Schaffe Platz und öffne diese Seite neu
+No se pudo leer de la tarjeta SD|Could not read from the SD card|Não deu para ler do cartão SD|Lecture de la carte SD impossible|Impossibile leggere dalla scheda SD|Lesen von der SD-Karte nicht möglich
+Esa ISO ya estaba en la consola|That ISO was already on the console|Essa ISO já estava no console|Cette ISO était déjà sur la console|Quella ISO era già sulla console|Diese ISO war schon auf der Konsole
+Adentro no hay ninguna ISO|There is no ISO inside|Não há nenhuma ISO dentro|Il n'y a pas d'ISO à l'intérieur|Dentro non c'è nessuna ISO|Es ist keine ISO darin
+No hay memoria para descomprimirlo|Not enough memory to unpack it|Não há memória para descompactar|Mémoire insuffisante pour le décompresser|Memoria insufficiente per estrarlo|Nicht genug Speicher zum Entpacken
+La consola no dejó abrir la red. Se vuelve a intentar...|The console did not allow opening the network. Trying again...|O console não deixou abrir a rede. Tentando de novo...|La console n'a pas ouvert le réseau. Nouvel essai...|La console non ha aperto la rete. Nuovo tentativo...|Die Konsole hat das Netzwerk nicht geöffnet. Neuer Versuch...
+No se pudo guardar en la tarjeta SD|Could not save to the SD card|Não deu para salvar no cartão SD|Enregistrement impossible sur la carte SD|Impossibile salvare sulla scheda SD|Speichern auf der SD-Karte nicht möglich
+En la consola abre Red, Preparar Insignia|On the console open Network, Set up Insignia|No console abra Rede, Preparar o Insignia|Sur la console, ouvrez Réseau, Préparer Insignia|Sulla console apri Rete, Prepara Insignia|Öffne an der Konsole Netzwerk, Insignia einrichten
+Eso no es un dato de Insignia|That is not an Insignia file|Isso não é um dado do Insignia|Ce n'est pas un fichier d'Insignia|Quello non è un dato di Insignia|Das ist keine Insignia-Datei
+Eso solo se puede desde la página de XboxNX|That can only be done from the XboxNX page
+Solo archivos .iso, .xiso, .zip o .7z, con un nombre no tan largo|Only .iso, .xiso, .zip or .7z files, with a shorter name|Só arquivos .iso, .xiso, .zip ou .7z, com um nome não tão longo|Seulement des fichiers .iso, .xiso, .zip ou .7z, avec un nom plus court|Solo file .iso, .xiso, .zip o .7z, con un nome più corto|Nur .iso-, .xiso-, .zip- oder .7z-Dateien mit kürzerem Namen
+Está llegando ahora|It is arriving now|Está chegando agora|Il arrive en ce moment|Sta arrivando ora|Kommt gerade an
+Se está descomprimiendo ahora|It is being unpacked now|Está sendo descompactado agora|En cours de décompression|Si sta estraendo ora|Wird gerade entpackt
+Sin tamaño|No size
+Los tamaños no cuadran|The sizes do not match
+Se cortó: vuelve a mandarlo y sigue donde iba|It was cut off: send it again and it continues from there|Parou: mande de novo e continua de onde estava|Coupé : renvoyez-le et il reprend à cet endroit|Interrotto: invialo di nuovo e riprende da lì|Abgebrochen: Sende es noch einmal, es geht dort weiter
+No se pudo empezar|Could not start|Não deu para começar|Démarrage impossible|Impossibile iniziare|Start nicht möglich
+Registros: sin conexión con GitHub; salen la próxima vez|Logs: no connection to GitHub; they go next time|Registros: sem conexão com o GitHub; saem na próxima vez|Journaux : pas de connexion à GitHub ; ils partiront la prochaine fois|Registri: nessuna connessione a GitHub; partiranno la prossima volta|Protokolle: keine Verbindung zu GitHub; sie gehen beim nächsten Mal raus
+Registros: GitHub no acepta el token de github_token.txt (¿venció?)|Logs: GitHub does not accept the token in github_token.txt (expired?)
+Registros: GitHub contestó con un error (%ld)|Logs: GitHub answered with an error (%ld)
+Registros: el token no llega a %s/%s (créalo privado y dale permiso)|Logs: the token has no access to %s/%s (create it private and grant access)
+Registros: GitHub no dio %s/%s|Logs: GitHub did not give %s/%s
+Registros: %s/%s es público: no se manda nada hasta que sea privado|Logs: %s/%s is public: nothing is sent until it is private
+Registros: al token le falta el permiso Contents: Read and write|Logs: the token lacks the permission Contents: Read and write
+Registros: GitHub no acepta el token (¿venció?)|Logs: GitHub does not accept the token (expired?)
+Preparando la captura...|Preparing the capture...|Preparando a captura...|Préparation de la capture...|Preparazione della cattura...|Aufnahme wird vorbereitet...
+La captura no se pudo leer de la SD|The capture could not be read from the SD card
+Enviando la captura a tu GitHub (%u de %u)...|Sending the capture to your GitHub (%u of %u)...|Enviando a captura ao seu GitHub (%u de %u)...|Envoi de la capture à votre GitHub (%u sur %u)...|Invio della cattura al tuo GitHub (%u di %u)...|Aufnahme wird an dein GitHub gesendet (%u von %u)...
+Enviando los registros a tu GitHub...|Sending the logs to your GitHub...|Enviando os registros ao seu GitHub...|Envoi des journaux à votre GitHub...|Invio dei registri al tuo GitHub...|Protokolle werden an dein GitHub gesendet...
+Registros: no se pudo leer por_enviar.txt|Logs: por_enviar.txt could not be read
+Registros enviados a tu GitHub (%s)|Logs sent to your GitHub (%s)|Registros enviados ao seu GitHub (%s)|Journaux envoyés à votre GitHub (%s)|Registri inviati al tuo GitHub (%s)|Protokolle an dein GitHub gesendet (%s)
+Registros: no se pudo empezar|Logs: could not start
+Registros: ese token abre toda tu cuenta. Haz uno limitado (github_pat_...)|Logs: that token opens your whole account. Make a limited one (github_pat_...)
+Registros: el token de github_token.txt está mal copiado|Logs: the token in github_token.txt was not copied correctly
+La otra consola no lo aceptó|The other console did not accept it|O outro console não aceitou|L'autre console l'a refusé|L'altra console non l'ha accettato|Die andere Konsole hat es nicht angenommen
+La otra Switch no contesta: deja abierta ahí \"Pasar juegos por Wi-Fi\"|The other Switch does not answer: leave \"Transfer games over Wi-Fi\" open on it|A outra Switch não responde: deixe aberto nela \"Passar jogos por Wi-Fi\"|L'autre Switch ne répond pas : laissez-y ouvert \"Transférer des jeux en Wi-Fi\"|L'altra Switch non risponde: lascia aperto lì \"Trasferisci giochi via Wi-Fi\"|Die andere Switch antwortet nicht: Lass dort \"Spiele per WLAN übertragen\" offen
+La otra Switch ya lo tiene|The other Switch already has it|A outra Switch já tem|L'autre Switch l'a déjà|L'altra Switch ce l'ha già|Die andere Switch hat es schon
+La otra Switch tiene otro juego con ese nombre|The other Switch has a different game with that name|A outra Switch tem outro jogo com esse nome|L'autre Switch a un autre jeu de ce nom|L'altra Switch ha un altro gioco con quel nome|Die andere Switch hat ein anderes Spiel mit diesem Namen
+No cabe en la otra: le faltan %.1f GB libres|It does not fit on the other one: it needs %.1f GB more|Não cabe na outra: faltam %.1f GB livres|Pas assez de place sur l'autre : il manque %.1f Go|Non ci sta sull'altra: servono altri %.1f GB|Passt nicht auf die andere: Es fehlen %.1f GB
+No se pudo leer la ISO de esta tarjeta SD|The ISO on this SD card could not be read|Não deu para ler a ISO deste cartão SD|L'ISO de cette carte SD est illisible|Impossibile leggere la ISO di questa scheda SD|Die ISO auf dieser SD-Karte ist nicht lesbar
+La otra Switch no lo pudo guardar|The other Switch could not save it|A outra Switch não conseguiu salvar|L'autre Switch n'a pas pu l'enregistrer|L'altra Switch non è riuscita a salvarlo|Die andere Switch konnte es nicht speichern
+Se cortó. Se vuelve a intentar...|It was cut off. Trying again...|Parou. Tentando de novo...|Coupé. Nouvel essai...|Interrotto. Nuovo tentativo...|Abgebrochen. Neuer Versuch...
+Detenido. Lo que ya llegó queda guardado: si lo mandas otra vez, sigue donde iba.|Stopped. What already arrived is kept: send it again and it continues from there.|Parado. O que já chegou fica salvo: se mandar de novo, continua de onde estava.|Arrêté. Ce qui est arrivé est gardé : renvoyez-le et il reprend à cet endroit.|Fermato. Quello già arrivato resta salvato: se lo invii di nuovo, riprende da lì.|Angehalten. Das Übertragene bleibt erhalten: Beim nächsten Senden geht es dort weiter.
+No se pudo abrir la ISO|The ISO could not be opened|Não deu para abrir a ISO|Impossible d'ouvrir l'ISO|Impossibile aprire la ISO|Die ISO lässt sich nicht öffnen
+no se pudo preparar la conexión|could not prepare the connection
+no se pudo escribir en la tarjeta SD (¿llena?)|could not write to the SD card (full?)|não deu para escrever no cartão SD (cheio?)|écriture impossible sur la carte SD (pleine ?)|impossibile scrivere sulla scheda SD (piena?)|Schreiben auf die SD-Karte nicht möglich (voll?)
+GitHub pide esperar un rato (%ld)|GitHub asks to wait a while (%ld)|o GitHub pede para esperar um pouco (%ld)|GitHub demande d'attendre un peu (%ld)|GitHub chiede di aspettare un po' (%ld)|GitHub bittet um etwas Geduld (%ld)
+GitHub contestó con un error (%ld)|GitHub answered with an error (%ld)|o GitHub respondeu com um erro (%ld)|GitHub a répondu par une erreur (%ld)|GitHub ha risposto con un errore (%ld)|GitHub meldet einen Fehler (%ld)
+sin conexión con GitHub|no connection to GitHub|sem conexão com o GitHub|pas de connexion à GitHub|nessuna connessione a GitHub|keine Verbindung zu GitHub
+se cortó la conexión|the connection was lost|a conexão caiu|la connexion a été coupée|la connessione è caduta|die Verbindung wurde getrennt
+GitHub no dio ninguna versión|GitHub did not give any version|o GitHub não deu nenhuma versão|GitHub n'a donné aucune version|GitHub non ha dato nessuna versione|GitHub hat keine Version geliefert
+GitHub no dio la firma de esta versión: no se instala|GitHub did not give this version's signature: it is not installed|o GitHub não deu a assinatura desta versão: não se instala|GitHub n'a pas donné la signature de cette version : elle n'est pas installée|GitHub non ha dato la firma di questa versione: non si installa|GitHub hat keine Signatur für diese Version geliefert: Sie wird nicht installiert
+lo que se bajó no coincide con la firma de GitHub: no se instaló|the download does not match GitHub's signature: it was not installed|o que foi baixado não confere com a assinatura do GitHub: não foi instalado|le téléchargement ne correspond pas à la signature de GitHub : rien n'a été installé|il download non corrisponde alla firma di GitHub: non è stato installato|Der Download passt nicht zur GitHub-Signatur: nicht installiert
+el archivo bajado no es un .nro entero: no se instaló|the downloaded file is not a whole .nro: it was not installed|o arquivo baixado não é um .nro inteiro: não foi instalado|le fichier téléchargé n'est pas un .nro complet : rien n'a été installé|il file scaricato non è un .nro completo: non è stato installato|Die geladene Datei ist keine vollständige .nro: nicht installiert
+no se pudo guardar la versión de ahora: no se cambió nada|the current version could not be saved: nothing was changed|não deu para guardar a versão atual: nada mudou|impossible de sauvegarder la version actuelle : rien n'a changé|impossibile salvare la versione attuale: non è cambiato nulla|Die aktuelle Version ließ sich nicht sichern: nichts geändert
+no se pudo poner la versión nueva: sigue la de ahora|the new version could not be installed: you keep the current one|não deu para pôr a versão nova: continua a atual|impossible d'installer la nouvelle version : l'actuelle reste|impossibile installare la nuova versione: resta quella attuale|Die neue Version ließ sich nicht installieren: Die aktuelle bleibt
+la Switch no dejó usar la red|the Switch did not allow using the network|a Switch não deixou usar a rede|la Switch n'a pas permis d'utiliser le réseau|la Switch non ha permesso di usare la rete|Die Switch hat das Netzwerk nicht freigegeben
+no se pudo empezar|could not start|não deu para começar|démarrage impossible|impossibile iniziare|Start nicht möglich
+El zip está dañado o incompleto|The zip is damaged or incomplete|O zip está danificado ou incompleto|Le zip est abîmé ou incomplet|Lo zip è danneggiato o incompleto|Die Zip ist beschädigt oder unvollständig
+No se pudo leer el zip|The zip could not be read|Não deu para ler o zip|Impossible de lire le zip|Impossibile leggere lo zip|Die Zip ist nicht lesbar
+El zip tiene contraseña: descomprímelo en la computadora|The zip has a password: unpack it on the computer|O zip tem senha: descompacte no computador|Le zip a un mot de passe : décompressez-le sur l'ordinateur|Lo zip ha una password: estrailo sul computer|Die Zip hat ein Passwort: Entpacke sie am Computer
+Ese zip usa una compresión que XboxNX no conoce (%u): hazlo normal (Deflate) o en 7z|That zip uses a compression XboxNX does not know (%u): make a normal one (Deflate) or a 7z|Esse zip usa uma compressão que o XboxNX não conhece (%u): faça um normal (Deflate) ou em 7z|Ce zip utilise une compression inconnue de XboxNX (%u) : faites-en un normal (Deflate) ou un 7z|Quello zip usa una compressione che XboxNX non conosce (%u): fanne uno normale (Deflate) o un 7z|Diese Zip nutzt eine unbekannte Kompression (%u): Erstelle sie normal (Deflate) oder als 7z
+El zip está dañado: vuelve a pasarlo|The zip is damaged: send it again|O zip está danificado: passe de novo|Le zip est abîmé : renvoyez-le|Lo zip è danneggiato: invialo di nuovo|Die Zip ist beschädigt: Sende sie noch einmal
+Ese 7z usa una compresión que XboxNX no conoce: hazlo normal (LZMA2)|That 7z uses a compression XboxNX does not know: make a normal one (LZMA2)|Esse 7z usa uma compressão que o XboxNX não conhece: faça um normal (LZMA2)|Ce 7z utilise une compression inconnue de XboxNX : faites-en un normal (LZMA2)|Quel 7z usa una compressione che XboxNX non conosce: fanne uno normale (LZMA2)|Diese 7z nutzt eine unbekannte Kompression: Erstelle sie normal (LZMA2)
+El 7z tiene contraseña: descomprímelo en la computadora|The 7z has a password: unpack it on the computer|O 7z tem senha: descompacte no computador|Le 7z a un mot de passe : décompressez-le sur l'ordinateur|Il 7z ha una password: estrailo sul computer|Die 7z hat ein Passwort: Entpacke sie am Computer
+Ese 7z usa una compresión que XboxNX no conoce (%X): hazlo normal (LZMA2)|That 7z uses a compression XboxNX does not know (%X): make a normal one (LZMA2)|Esse 7z usa uma compressão que o XboxNX não conhece (%X): faça um normal (LZMA2)|Ce 7z utilise une compression inconnue de XboxNX (%X) : faites-en un normal (LZMA2)|Quel 7z usa una compressione che XboxNX non conosce (%X): fanne uno normale (LZMA2)|Diese 7z nutzt eine unbekannte Kompression (%X): Erstelle sie normal (LZMA2)
+No hay memoria: abre XboxNX desde un juego (con R apretado), no desde el Álbum|Not enough memory: open XboxNX from a game (holding R), not from the Album|Não há memória: abra o XboxNX por um jogo (segurando R), não pelo Álbum|Mémoire insuffisante : ouvrez XboxNX depuis un jeu (en tenant R), pas depuis l'Album|Memoria insufficiente: apri XboxNX da un gioco (tenendo R), non dall'Album|Nicht genug Speicher: Öffne XboxNX über ein Spiel (R halten), nicht über das Album
+No se pudo leer el 7z|The 7z could not be read|Não deu para ler o 7z|Impossible de lire le 7z|Impossibile leggere il 7z|Die 7z ist nicht lesbar
+El 7z está dañado: vuelve a pasarlo|The 7z is damaged: send it again|O 7z está danificado: passe de novo|Le 7z est abîmé : renvoyez-le|Il 7z è danneggiato: invialo di nuovo|Die 7z ist beschädigt: Sende sie noch einmal
+Ese 7z tiene contraseña, o usa una compresión que XboxNX no conoce|That 7z has a password, or uses a compression XboxNX does not know|Esse 7z tem senha, ou usa uma compressão que o XboxNX não conhece|Ce 7z a un mot de passe, ou une compression inconnue de XboxNX|Quel 7z ha una password, o usa una compressione che XboxNX non conosce|Diese 7z hat ein Passwort oder nutzt eine unbekannte Kompression
+No hay memoria para abrir el 7z|Not enough memory to open the 7z|Não há memória para abrir o 7z|Mémoire insuffisante pour ouvrir le 7z|Memoria insufficiente per aprire il 7z|Nicht genug Speicher zum Öffnen der 7z
+El 7z está dañado o incompleto|The 7z is damaged or incomplete|O 7z está danificado ou incompleto|Le 7z est abîmé ou incomplet|Il 7z è danneggiato o incompleto|Die 7z ist beschädigt oder unvollständig
+No se pudo leer lo que llegó|What arrived could not be read|Não deu para ler o que chegou|Ce qui est arrivé est illisible|Impossibile leggere quello che è arrivato|Das Übertragene ist nicht lesbar
+No se pudo leer default.xbe|default.xbe could not be read|Não deu para ler default.xbe|Impossible de lire default.xbe|Impossibile leggere default.xbe|default.xbe ist nicht lesbar
+No se pudieron leer las cabeceras del XBE|The XBE headers could not be read
+No es una imagen de Xbox (no se encontro XDVDFS)|It is not an Xbox image (no XDVDFS found)|Não é uma imagem de Xbox (sem XDVDFS)|Ce n'est pas une image Xbox (pas de XDVDFS)|Non è un'immagine Xbox (manca XDVDFS)|Kein Xbox-Abbild (kein XDVDFS gefunden)
+La imagen no tiene default.xbe|The image has no default.xbe|A imagem não tem default.xbe|L'image n'a pas de default.xbe|L'immagine non ha default.xbe|Das Abbild hat keine default.xbe
+arranca con el juego|starts with the game|começa com o jogo|démarre avec le jeu|parte con il gioco|startet mit dem Spiel
+ (ahora en silencio)| (silent now)| (agora em silêncio)| (en silence)| (ora in silenzio)| (gerade still)
+sin Wi-Fi|no Wi-Fi|sem Wi-Fi|pas de Wi-Fi|nessun Wi-Fi|kein WLAN
+Insignia lista|Insignia ready|Insignia pronto|Insignia prêt|Insignia pronto|Insignia bereit
+System Link listo|System Link ready|System Link pronto|System Link prêt|System Link pronto|System Link bereit
+ · Internet contesta| · Internet answers| · a Internet responde| · Internet répond| · Internet risponde| · Internet antwortet
+ · Internet aún no contesta| · Internet does not answer yet| · a Internet ainda não responde| · Internet ne répond pas encore| · Internet non risponde ancora| · Internet antwortet noch nicht
+ · falta la EEPROM| · the EEPROM is missing| · falta a EEPROM| · l'EEPROM manque| · manca la EEPROM| · EEPROM fehlt
+El XBE no es válido|The XBE is not valid
+Cabecera del XBE inválida|Invalid XBE header
+La imagen no cabe en la memoria del juego|The image does not fit in the game's memory
+No se pudieron cargar las cabeceras|The headers could not be loaded
+Sección fuera de la imagen:|Section outside the image:
+Sin memoria para la sección|Not enough memory for the section
+No se pudo leer la sección|The section could not be read
+La tabla del kernel no está en memoria|The kernel table is not in memory
+Un thunk del kernel no es un ordinal|A kernel thunk is not an ordinal
+Ordinal del kernel desconocido:|Unknown kernel ordinal:
+Sin memoria para los datos del reinicio|Not enough memory for the restart data
+Sin memoria para el hilo de arranque|Not enough memory for the boot thread
+Todos los hilos del juego terminaron%s (%u)|All the game's threads ended%s (%u)
+Bloqueo: los %s%u hilos esperan algo que nunca llegará|Deadlock: the %s%u threads wait for something that will never come
+el juego lanzó un error que nadie atrapó: %.80s|the game raised an error that nothing caught: %.80s
+Llamada a un ordinal del kernel desconocido%s (%u)|Call to an unknown kernel ordinal%s (%u)
+El juego pasa a otro ejecutable%s (%u)|The game moves to another executable%s (%u)
+El juego pidió volver al menú del Xbox (HalReturnToFirmware%s %u)|The game asked to return to the Xbox menu (HalReturnToFirmware%s %u)
+El juego pidió apagar la consola%s (%u)|The game asked to turn off the console%s (%u)
+Error fatal del juego (KeBugCheck%s 0x%X)|Fatal game error (KeBugCheck%s 0x%X)
+cabecera muy corta|header too short
+no es un XBE (falta XBEH)|not an XBE (no XBEH)
+secciones o librerias fuera de rango|sections or libraries out of range
+punto de entrada invalido|invalid entry point
+error desconocido|unknown error
+EU/Resto |EU/Other 
+Fabrica |Factory 
+Disco completo XGD1|Full XGD1 disc
+Disco completo XGD2|Full XGD2 disc
+Disco completo XGD3|Full XGD3 disc
+Japonés|Japanese|Japonês|Japonais|Giapponese|Japanisch
+Coreano|Korean|Coreano|Coréen|Coreano|Koreanisch
+Chino|Chinese|Chinês|Chinois|Cinese|Chinesisch
+Norteamérica (NTSC)|North America (NTSC)|América do Norte (NTSC)|Amérique du Nord (NTSC)|Nord America (NTSC)|Nordamerika (NTSC)
+Japón (NTSC-J)|Japan (NTSC-J)|Japão (NTSC-J)|Japon (NTSC-J)|Giappone (NTSC-J)|Japan (NTSC-J)
+Europa (PAL 60 Hz)|Europe (PAL 60 Hz)|Europa (PAL 60 Hz)|Europe (PAL 60 Hz)|Europa (PAL 60 Hz)|Europa (PAL 60 Hz)
+la del juego|the game's own|a do jogo|celle du jeu|quella del gioco|die des Spiels
+Idioma: %s · Región: %s · %s|Language: %s · Region: %s · %s|Idioma: %s · Região: %s · %s|Langue : %s · Région : %s · %s|Lingua: %s · Regione: %s · %s|Sprache: %s · Region: %s · %s
+Idioma de XboxNX|XboxNX language|Idioma do XboxNX|Langue de XboxNX|Lingua di XboxNX|Sprache von XboxNX
+Automático (%s)|Automatic (%s)|Automático (%s)|Automatique (%s)|Automatico (%s)|Automatisch (%s)
+El de la Switch (%s)|The Switch's (%s)|O da Switch (%s)|Celle de la Switch (%s)|Quella della Switch (%s)|Die der Switch (%s)
+ · consolas cerca: | · consoles nearby: | · consoles por perto: | · consoles proches : | · console vicine: | · Konsolen in der Nähe: 
+B y A|B and A|B e A|B et A|B e A|B und A
+R y L|R and L|R e L|R et L|R e L|R und L
++ y -|+ and -|+ e -|+ et -|+ e -|+ und -
+Discos|Discs|Discos|Disques|Dischi|Discs
+red Bitcoin|Bitcoin network|rede Bitcoin|réseau Bitcoin|rete Bitcoin|Bitcoin-Netz
+red Solana|Solana network|rede Solana|réseau Solana|rete Solana|Solana-Netz
+y|and|e|et|e|und
+bien|OK|OK|OK|OK|OK
+ · perfil copiado| · profile copied| · perfil copiado| · profil copié| · profilo copiato| · Profil kopiert
+ · perfil sin copiar| · profile not copied| · perfil não copiado| · profil non copié| · profilo non copiato| · Profil nicht kopiert
+EEPROM %s · claves %s · cuenta %s%s · juego versión %X|EEPROM %s · keys %s · account %s%s · game version %X|EEPROM %s · chaves %s · conta %s%s · jogo versão %X|EEPROM %s · clés %s · compte %s%s · jeu version %X|EEPROM %s · chiavi %s · account %s%s · gioco versione %X|EEPROM %s · Schlüssel %s · Konto %s%s · Spielversion %X
+la de tu consola (versión %s)|your console's (version %s)|a do seu console (versão %s)|celle de votre console (version %s)|quella della tua console (versione %s)|die deiner Konsole (Version %s)
+eeprom_consola.bin no es válida: se usa una inventada|eeprom_consola.bin is not valid: a made-up one is used|eeprom_consola.bin não é válida: usa-se uma inventada|eeprom_consola.bin n'est pas valide : une inventée est utilisée|eeprom_consola.bin non è valida: se ne usa una inventata|eeprom_consola.bin ist ungültig: eine erfundene wird benutzt
+inventada|made up|inventada|inventée|inventata|erfunden
+se lee al arrancar un juego|read when a game starts|lida ao iniciar um jogo|lue au lancement d'un jeu|letta all'avvio di un gioco|wird beim Spielstart gelesen
+falta la EEPROM de tu consola|your console's EEPROM is missing|falta a EEPROM do seu console|l'EEPROM de votre console manque|manca la EEPROM della tua console|die EEPROM deiner Konsole fehlt
+se mira al arrancar un juego|checked when a game starts|verificado ao iniciar um jogo|vérifié au lancement d'un jeu|si controlla all'avvio di un gioco|wird beim Spielstart geprüft
+para ver los datos|to see the data|para ver os dados|pour voir les données|per vedere i dati|zeigt die Daten
+menú y salir|menu and exit|menu e sair|menu et quitter|menu e uscita|Menü und Beenden
+− y + juntos:|− and + together:|− e + juntos:|− et + ensemble :|− e + insieme:|− und + zusammen:
+juego al %.0f%%|game at %.0f%%|jogo a %.0f%%|jeu à %.0f%%|gioco al %.0f%%|Spiel bei %.0f%%
+12 horas|12|24|24|24|24
+a. m.|AM
+p. m.|PM

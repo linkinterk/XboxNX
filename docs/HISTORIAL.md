@@ -302,3 +302,8 @@ v0.20.71: el borde de las superficies (GTA: San Andreas, captura de la calle sac
 32x32 quedaba abierto en (0,0). (3) `tex_one` (`source/vk/vkr.c`): lo dibujado y leído como X8R8G8B8, R5G6B5 o X1R5G5B5 tiene alfa 1.
 (4) `pk_build`: los volúmenes de sombra (esténcil que suma o resta, sin escribir profundidad) se miran enteros y no por muestras.
 Prueba: `bordes` en `tests/vk_e2e_test.c`.
+
+v0.20.72: los idiomas (`source/idioma.c`, `idiomas/textos.txt` -> `tools/idiomas.py` -> `source/idioma_textos.h`). El español del código
+es la clave. `gfx_text` y las demás traducen lo que les llega entero; lo que se arma con snprintf lleva `TR("...")`. `g_traduce` es débil:
+sin `idioma.c`, las pruebas quedan en español. Un texto traducido que no cabe baja hasta un 25 % de tamaño antes de cortarse. Los
+registros siguen en español. `tests/idioma_test.c`; `PREVIEW_IDIOMA=1 PREVIEW_FALTA=1` en `tools/preview.c` lista lo que falta.

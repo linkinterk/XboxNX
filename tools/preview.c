@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../source/idioma.h"
 #include "../source/gfx.h"
 #include "../source/ui.h"
 #include "../source/hw.h"
@@ -67,7 +68,7 @@ static unsigned char *read_file(const char *path, size_t *len)
 static Game g_game;
 
 #ifndef PREVIEW_VER
-#define PREVIEW_VER "0.20.71" /* la del Makefile: -DPREVIEW_VER */
+#define PREVIEW_VER "0.20.72" /* la del Makefile: -DPREVIEW_VER */
 #endif
 
 /* Una sección del menú: {nombre, valor, "" si se puede cambiar y "-" si no}; como menu_build de main.c */
@@ -84,8 +85,25 @@ static void seccion(UiState *s, int tab, int row, const char *const (*m)[3], int
     ui_draw(s);
 }
 
+/* v0.20.72: PREVIEW_IDIOMA=1..5 (idioma.h); con PREVIEW_FALTA, lo que quedó sin traducir va a stderr */
+static const char *(*g_tr)(const char *);
+static const char *mira(const char *t)
+{
+    const char *r = g_tr(t);
+    if (r == t) {
+        fprintf(stderr, "FALTA %s\n", t);
+    }
+    return r;
+}
+
 int main(int argc, char **argv)
 {
+    if (getenv("PREVIEW_IDIOMA")) {
+        idioma_poner(atoi(getenv("PREVIEW_IDIOMA")));
+        if (getenv("PREVIEW_FALTA") && g_traduce) {
+            g_tr = g_traduce, g_traduce = mira;
+        }
+    }
     if (argc < 4) {
         return 2;
     }
@@ -243,7 +261,7 @@ int main(int argc, char **argv)
     ui_draw(&s);
     save(argv[3], "2_biblioteca");
     { /* v0.20.22: la configuración (+ y −), y dónde se toca la barra de abajo */
-        static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
+        static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Idioma de XboxNX", "Español"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
                                            {"Actualizar XboxNX", "tienes la " PREVIEW_VER}, {"Datos del juego elegido", "pulsa A"},
                                            {"Pruebas de la consola", "pulsa A"}, {"Invitar un cafecito", "pulsa A"}};
         bool d;

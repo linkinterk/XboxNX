@@ -37,7 +37,7 @@ typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, U
 #define UI_MENU_TABS 6
 #define UI_MENU_ROWS 11
 typedef struct UiMenuRow {
-    char label[48], value[72];
+    char label[64], value[160];
     bool on;     /* se puede cambiar o apretar */
     bool action; /* A la ejecuta (si no, ←/→ la cambian) */
 } UiMenuRow;
@@ -45,7 +45,7 @@ typedef struct UiMenuRow {
 typedef struct UiState {
     UiScreen screen;
     const char *version;
-    char mandos[96];    /* v0.20.60: qué control tiene cada jugador ("1: Joy-Con · 2: Pro") */
+    char mandos[160];    /* v0.20.60: qué control tiene cada jugador ("1: Joy-Con · 2: Pro") */
     unsigned mandos_cambios;
     /* biblioteca */
     const UiCard *cards;
@@ -77,12 +77,12 @@ typedef struct UiState {
     unsigned res_paso;       /* v0.20.51: la resolución que se usa ahora (resauto.h) */
     bool detalle;        /* v0.20.56: el filtro de las texturas, encendido */
     bool wide;               /* v0.18.84: la imagen estirada a 16:9 (toda la pantalla) */
-    char console[96];        /* v0.18.84: idioma, región y pantalla (en la biblioteca) */
+    char console[160];        /* v0.18.84: idioma, región y pantalla (en la biblioteca) */
     bool menu;               /* v0.20.0: el menú encima del juego (el juego espera) */
     int menu_tab, menu_row, menu_n;
     UiMenuRow menu_rows[UI_MENU_ROWS];
-    char menu_note[120];
-    char toast[160];         /* un aviso en el registro (el volcado) */
+    char menu_note[260];
+    char toast[300];         /* un aviso en el registro (el volcado) */
     int ver_sel, ver_first;  /* v0.20.16: la pantalla de versiones */
     bool ver_ask;            /* A otra vez para confirmar */
     RecInfo rec;             /* v0.20.30: la pantalla de pasar juegos */
@@ -101,7 +101,7 @@ typedef struct UiState {
     int cafe_sel;            /* la vía elegida (cafe.h) */
     unsigned cafe_ms;        /* desde que se abrió: el humito */
     bool album;              /* abierto desde el Álbum: poca memoria */
-    char last_crash[240];    /* el cierre de la vez anterior (cierre.txt) */
+    char last_crash[400];    /* el cierre de la vez anterior (cierre.txt) */
     /* pruebas */
     const ProbeResult *probe;
     bool exc_tried, exc_ok;

@@ -5,6 +5,7 @@
  * al lado (.nuevo) y solo reemplaza al .nro si el tamaño, la firma SHA-256 que
  * da GitHub y la cabecera están bien. El de antes queda como .anterior. */
 #include "actualizar.h"
+#include "idioma.h"
 
 #include <curl/curl.h>
 #include <pthread.h>
@@ -379,11 +380,11 @@ static int pide(const char *url, Salida *s)
         return falla("no se pudo escribir en la tarjeta SD (¿llena?)");
     }
     if (r == CURLE_HTTP_RETURNED_ERROR) {
-        snprintf(A.err, sizeof(A.err), code == 403 || code == 429 ? "GitHub pide esperar un rato (%ld)" : "GitHub contestó con un error (%ld)", code);
+        snprintf(A.err, sizeof(A.err), code == 403 || code == 429 ? TR("GitHub pide esperar un rato (%ld)") : TR("GitHub contestó con un error (%ld)"), code);
         return -1;
     }
-    snprintf(A.err, sizeof(A.err), "%s: %.100s", r == CURLE_COULDNT_RESOLVE_HOST || r == CURLE_COULDNT_CONNECT ? "sin conexión con GitHub" :
-             "se cortó la conexión", curl_easy_strerror(r));
+    snprintf(A.err, sizeof(A.err), "%s: %.100s", r == CURLE_COULDNT_RESOLVE_HOST || r == CURLE_COULDNT_CONNECT ? TR("sin conexión con GitHub") :
+             TR("se cortó la conexión"), curl_easy_strerror(r));
     return -1;
 }
 

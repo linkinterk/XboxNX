@@ -27,6 +27,7 @@
 #endif
 
 #include "net.h"
+#include "idioma.h"
 #include "disc.h"
 #include "kernel.h"
 #include "hw.h"
@@ -1348,7 +1349,7 @@ static size_t keys_walk(const char *dir, int depth, unsigned *left, uint8_t *b, 
 
 static char g_live[200] = "se mira al arrancar un juego";
 static bool g_live_on;
-const char *kernel_live_info(void) { return g_live; }
+const char *kernel_live_info(void) { return TR(g_live); }
 
 /* ¿Hay una EEPROM de consola con la que entrar? */
 bool kernel_live_ready(const char *hdd_root)
@@ -1442,10 +1443,10 @@ const char *kernel_eeprom_info(void)
 {
     static char t[96];
     switch (g_eeprom_src) {
-    case 2: snprintf(t, sizeof(t), "la de tu consola (versión %s)", g_eeprom_ver); break;
-    case -1: snprintf(t, sizeof(t), "eeprom_consola.bin no es válida: se usa una inventada"); break;
-    case 1: snprintf(t, sizeof(t), "inventada"); break;
-    default: snprintf(t, sizeof(t), "se lee al arrancar un juego"); break;
+    case 2: snprintf(t, sizeof(t), TR("la de tu consola (versión %s)"), g_eeprom_ver); break;
+    case -1: snprintf(t, sizeof(t), "%s", TR("eeprom_consola.bin no es válida: se usa una inventada")); break;
+    case 1: snprintf(t, sizeof(t), "%s", TR("inventada")); break;
+    default: snprintf(t, sizeof(t), "%s", TR("se lee al arrancar un juego")); break;
     }
     return t;
 }
@@ -1665,8 +1666,8 @@ bool kernel_net_identity(Kernel *k, bool live, uint8_t mac[6])
     bool id = g_eeprom_src == 2;
     /* sin claves aquí ni en h2nx, los dos firman con ceros: el perfil vale igual */
     int prof = id ? import_profiles(k, title) : 0;
-    snprintf(g_live, sizeof(g_live), "EEPROM %s · claves %s · cuenta %s%s · juego versión %X", id ? "bien" : "falta", keys ? "bien" : "faltan",
-             acct ? "bien" : "falta", prof > 0 ? " · perfil copiado" : prof < 0 ? " · perfil sin copiar" : "",
+    snprintf(g_live, sizeof(g_live), TR("EEPROM %s · claves %s · cuenta %s%s · juego versión %X"), id ? TR("bien") : TR("falta"), keys ? TR("bien") : TR("faltan"),
+             acct ? TR("bien") : TR("falta"), prof > 0 ? TR(" · perfil copiado") : prof < 0 ? TR(" · perfil sin copiar") : "",
              cert ? (unsigned)vm_rd32(k->vm, cert + 0xAC) : 0u);
     return id;
 }

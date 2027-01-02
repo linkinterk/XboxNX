@@ -5,6 +5,7 @@
  * superficies grises y el verde de la época de Xbox aclarado para leerse.
  */
 #include "resauto.h"
+#include "idioma.h"
 #include "net.h"
 #include "qr.h"
 #include "cafe.h"
@@ -240,7 +241,7 @@ static void draw_loading(const UiState *s)
     }
     if (s->load_name && s->load_total > 0) {
         char line[300];
-        snprintf(line, sizeof(line), "%d de %d  ·  %s", s->load_done + 1, s->load_total, s->load_name);
+        snprintf(line, sizeof(line), TR("%d de %d  ·  %s"), s->load_done + 1, s->load_total, s->load_name);
         gfx_text_center(0, UI_W, 462, 20, C_ON_VAR, line);
     }
 }
@@ -304,7 +305,7 @@ static void library_bar(bool games)
     /* v0.20.30: sin juegos, A abre la pantalla para pasarlos */
     const char *nv = act_nueva();
     char t[48];
-    snprintf(t, sizeof(t), nv ? "Actualizar a la %s" : "Versiones", nv);
+    snprintf(t, sizeof(t), nv ? TR("Actualizar a la %s") : TR("Versiones"), nv);
     Hint h[] = {{"A", games ? "Jugar" : "Pasar juegos"}, {"Y", "Buscar"}, {"−", t}, {"+ −", "Configuración"}, {"+", "Salir"}};
     bottom_bar_hot(h, 5, nv ? 2 : -1);
 }
@@ -312,7 +313,7 @@ static void library_bar(bool games)
 static void draw_library(const UiState *s)
 {
     char sub[192];
-    snprintf(sub, sizeof(sub), "%d %s en sd:/xbox/  ·  %s", s->ncards, s->ncards == 1 ? "juego" : "juegos",
+    snprintf(sub, sizeof(sub), TR("%d %s en sd:/xbox/  ·  %s"), s->ncards, s->ncards == 1 ? TR("juego") : TR("juegos"),
              s->console);
     top_bar(s, s->ncards ? sub : "Emulador de Xbox original para Nintendo Switch");
 
@@ -370,23 +371,23 @@ static void page_general(const UiState *s)
     const XbeInfo *x = &g->xbe;
     char b[96];
     int y = PANEL_Y + 24;
-    snprintf(b, sizeof(b), "%s  (partición en +0x%llX)", xdisc_kind(&g->disc), (unsigned long long)g->disc.part_off);
+    snprintf(b, sizeof(b), TR("%s  (partición en +0x%llX)"), xdisc_kind(&g->disc), (unsigned long long)g->disc.part_off);
     kv(&y, "Imagen", b, C_ON);
-    snprintf(b, sizeof(b), "%u bytes", (unsigned)g->xbe_file.size);
+    snprintf(b, sizeof(b), TR("%u bytes"), (unsigned)g->xbe_file.size);
     kv(&y, "default.xbe", b, C_ON);
     kv(&y, "Claves", x->debug_keys ? "Debug (kit de desarrollo)" : "Retail", C_ON);
     snprintf(b, sizeof(b), "0x%08X  ·  %u KB en RAM", (unsigned)x->base, (unsigned)(x->sizeof_image >> 10));
     kv(&y, "Base", b, C_ON);
     snprintf(b, sizeof(b), "0x%08X", (unsigned)x->entry);
     kv(&y, "Punto de entrada", b, C_ON);
-    snprintf(b, sizeof(b), "%u funciones (ordinal más alto %u de 366)", g->kernel_imports, (unsigned)g->max_ordinal);
+    snprintf(b, sizeof(b), TR("%u funciones (ordinal más alto %u de 366)"), g->kernel_imports, (unsigned)g->max_ordinal);
     kv(&y, "Kernel", b, C_ON);
     unsigned xdk = game_xdk_build(g);
     if (xdk) {
         snprintf(b, sizeof(b), "%u", xdk);
         kv(&y, "Versión del XDK", b, C_ON);
     }
-    snprintf(b, sizeof(b), "%u secciones  ·  %u librerías", x->nsections, x->nlibs);
+    snprintf(b, sizeof(b), TR("%u secciones  ·  %u librerías"), x->nsections, x->nlibs);
     kv(&y, "Contenido", b, C_ON);
 
     y += 10;
@@ -471,7 +472,7 @@ static void page_libs(const UiState *s)
         }
         char b[48];
         gfx_text(PANEL_X + xs[0], y, 19, C_ON, l->name);
-        snprintf(b, sizeof(b), "%u.%u.%u%s", l->major, l->minor, l->build, l->debug_build ? " debug" : "");
+        snprintf(b, sizeof(b), "%u.%u.%u%s", l->major, l->minor, l->build, l->debug_build ? TR(" debug") : "");
         gfx_text(PANEL_X + xs[1], y, 19, C_ON_VAR, b);
         if (!strncmp(l->name, "D3D8", 4)) {
             chip(PANEL_X + xs[2], y - 2, "gráficos · etapa 4", C_GREEN_BG, C_GREEN);
@@ -530,7 +531,7 @@ static void draw_detail(const UiState *s)
                  (unsigned)(x->title_id & 0xFFFF), (unsigned)x->title_id);
         gfx_text_fit(64, 474, 19, 328, C_ON_VAR, b);
         region_text(x->region, reg, sizeof(reg));
-        snprintf(b, sizeof(b), "Región %s  ·  versión %u", reg, (unsigned)x->version);
+        snprintf(b, sizeof(b), TR("Región %s  ·  versión %u"), reg, (unsigned)x->version);
         gfx_text_fit(64, 502, 19, 328, C_ON_VAR, b);
         chip(64, 548, xdisc_kind(&g->disc), C_GREEN_BG, C_GREEN);
         chip(64, 584, "A: jugar", C_GREEN_BG, C_GREEN);
@@ -596,7 +597,7 @@ static void draw_memory(const UiState *s)
     const UiCard *c = &s->cards[s->sel];
     const LoadReport *r = s->load;
     char sub[320];
-    snprintf(sub, sizeof(sub), "%s en la memoria del Xbox", c->title[0] ? c->title : c->file);
+    snprintf(sub, sizeof(sub), TR("%s en la memoria del Xbox"), c->title[0] ? c->title : c->file);
     top_bar(s, sub);
 
     if (!r || !r->ok) {
@@ -612,19 +613,19 @@ static void draw_memory(const UiState *s)
     char v[64], d[96];
     int tw = (UI_W - 80 - 3 * 16) / 4, x = 40, y = 104;
     snprintf(v, sizeof(v), "%.1f MB", r->ram_used_kb / 1024.0);
-    snprintf(d, sizeof(d), "de 64 MB  ·  imagen %u KB", (unsigned)r->backed_kb);
+    snprintf(d, sizeof(d), TR("de 64 MB  ·  imagen %u KB"), (unsigned)r->backed_kb);
     stat_tile(x, y, tw, "Memoria usada", v, d, 3);
     x += tw + 16;
-    snprintf(v, sizeof(v), "%u de %u", r->sections_loaded, r->sections_total);
-    snprintf(d, sizeof(d), "%u las carga el juego después", r->sections_later);
+    snprintf(v, sizeof(v), TR("%u de %u"), r->sections_loaded, r->sections_total);
+    snprintf(d, sizeof(d), TR("%u las carga el juego después"), r->sections_later);
     stat_tile(x, y, tw, "Secciones cargadas", v, d, 0);
     x += tw + 16;
-    snprintf(v, sizeof(v), "%u de %u", r->sha_ok, r->sections_loaded);
-    snprintf(d, sizeof(d), "%s", r->sha_bad ? "Algunas no coinciden con su firma" : "Coinciden con su firma");
+    snprintf(v, sizeof(v), TR("%u de %u"), r->sha_ok, r->sections_loaded);
+    snprintf(d, sizeof(d), "%s", r->sha_bad ? TR("Algunas no coinciden con su firma") : TR("Coinciden con su firma"));
     stat_tile(x, y, tw, "Verificación SHA-1", v, d, r->sha_bad ? (r->sha_ok ? 2 : 1) : 0);
     x += tw + 16;
     snprintf(v, sizeof(v), "%u", r->nimports);
-    snprintf(d, sizeof(d), "entrada 0x%08X", (unsigned)r->entry);
+    snprintf(d, sizeof(d), TR("entrada 0x%08X"), (unsigned)r->entry);
     stat_tile(x, y, tw, "Llamadas al kernel", v, d, 3);
 
     /* barra: listas / datos / faltan */
@@ -640,16 +641,16 @@ static void draw_memory(const UiState *s)
     char lg[64];
     int lx = bx + bw + 30;
     gfx_circle(lx + 8, by + 13, 8, C_GREEN_MID);
-    snprintf(lg, sizeof(lg), "%u listas", r->n_impl);
+    snprintf(lg, sizeof(lg), TR("%u listas"), r->n_impl);
     lx += 24 + gfx_text(lx + 24, by + 1, 19, C_ON, lg) + 28;
     gfx_circle(lx + 8, by + 13, 8, HEX(0x8D7A2E));
-    snprintf(lg, sizeof(lg), "%u parciales", r->n_partial);
+    snprintf(lg, sizeof(lg), TR("%u parciales"), r->n_partial);
     lx += 24 + gfx_text(lx + 24, by + 1, 19, C_ON, lg) + 28;
     gfx_circle(lx + 8, by + 13, 8, HEX(0x78909C));
-    snprintf(lg, sizeof(lg), "%u datos", r->n_data);
+    snprintf(lg, sizeof(lg), TR("%u datos"), r->n_data);
     lx += 24 + gfx_text(lx + 24, by + 1, 19, C_ON, lg) + 28;
     gfx_circle(lx + 8, by + 13, 8, C_WARN);
-    snprintf(lg, sizeof(lg), "%u %s", r->n_todo, r->n_todo == 1 ? "falta" : "faltan");
+    snprintf(lg, sizeof(lg), "%u %s", r->n_todo, r->n_todo == 1 ? TR("falta") : TR("faltan"));
     gfx_text(lx + 24, by + 1, 19, C_ON, lg);
 
     /* lista de importaciones */
@@ -1618,7 +1619,7 @@ static void draw_menu(const UiState *s)
         }
         gfx_text_fit(x + 18, y + 8, 19, r->value[0] ? 300 : w - 36, r->on ? C_ON : C_ON_VAR, r->label);
         if (r->value[0]) {
-            char v[96];
+            char v[200];
             bool arrows = sel && r->on && !r->action;
             snprintf(v, sizeof(v), "%s%s%s", arrows ? "<  " : "", r->value, arrows ? "  >" : "");
             int tw = gfx_text_width(18, v), max = w - 350;
@@ -1695,7 +1696,7 @@ static void draw_xbox_screen(const UiState *s)
             }
             snprintf(t, sizeof(t), "%.1f FPS", fps);
             gfx_text(22, 16, 26, fps >= 25.0 ? C_GREEN : C_ON, t);
-            snprintf(t, sizeof(t), "juego al %.0f%%", spd * 100.0);
+            snprintf(t, sizeof(t), TR("juego al %.0f%%"), spd * 100.0);
             gfx_text(22, 48, 17, C_ON_VAR, t);
             if (mw) {
                 snprintf(t, sizeof(t), "%dx%d", img.w, img.h);
@@ -1766,7 +1767,7 @@ static void draw_xbox_screen(const UiState *s)
             ovl_text(ly, C_ON, e);
             ly += 22;
             snprintf(e, sizeof(e), "Textura 0: %s modo %u fmt %02X %ux%u en %08X · combiners %X final %08X %08X · 1er píxel %08X",
-                     L->tex_on ? "sí" : "no", L->tex_mode, (unsigned)L->tex_fmt, (unsigned)L->tex_w, (unsigned)L->tex_h,
+                     L->tex_on ? TR("sí") : TR("no"), L->tex_mode, (unsigned)L->tex_fmt, (unsigned)L->tex_w, (unsigned)L->tex_h,
                      (unsigned)L->tex_pa, (unsigned)L->cctl, (unsigned)L->fcw0, (unsigned)L->fcw1, (unsigned)L->first_px);
             ovl_text(ly, C_ON, e);
             ly += 22;
@@ -1824,7 +1825,7 @@ static void draw_xbox_screen(const UiState *s)
             unsigned mem_u, mem_t;
             crash_heap(&mem_u, &mem_t);
             snprintf(e, sizeof(e), "JIT %s: %llu traducidos, búfer %.1f de %.0f MB, vaciado %u veces · %llu decodificados (%llu bloques, %llu compartiendo casilla) · código reescrito %llu veces · montón en uso %u de %u MB",
-                     js.on ? "activo" : "apagado", (unsigned long long)js.compiled, js.used / 1048576.0,
+                     js.on ? "activo" : TR("apagado"), (unsigned long long)js.compiled, js.used / 1048576.0,
                      js.size / 1048576.0, js.flushes, (unsigned long long)js.decodes, (unsigned long long)js.blocks,
                      (unsigned long long)js.chained,
                      (unsigned long long)r->cpu.vm->rewrites, mem_u, mem_t);
@@ -1855,7 +1856,7 @@ static void draw_xbox_screen(const UiState *s)
             {
                 const GpuStats *gs = gpu_stats();
                 snprintf(e, sizeof(e), "GPU %s · %u dibujos (vértices en GPU %u · %u shaders%s, %s: compilar %.1f s · %u de otras veces, %u ya listos · %u dibujos esperaron) · %u por software · %u subidas (%.0f MB) · %u copias · en gpu_draw %.1f s (vértices %.1f s, texturas %.1f s, llamada %.1f s), leer cuadros %.1f s (glReadPixels %.1f s; %s, BGRA %u µs, RGBA %u µs), superficies %u, borrados %u color %u Z (%u cambiaron de FBO, %u nuevos), visibilidad %u (%.1f s; pruebas %u, informes %u, sin DMA %u, por otro subcanal %u clase %X) · %s",
-                         gpu_enabled() ? "activa" : gpu_ready() ? "apagada (L3)" : "no", gs->draws, gs->vs_draws, gs->vs_progs,
+                         gpu_enabled() ? "activa" : gpu_ready() ? "apagada (L3)" : TR("no"), gs->draws, gs->vs_draws, gs->vs_progs,
                          gs->vs_bad ? " · fallos" : "", gs->sso ? "por etapas" : "enteros", gs->ns_link / 1e9, gs->vs_known,
                          gs->vs_pre, gs->vs_deferred, gs->fallbacks, gs->uploads, gs->upload_bytes / 1048576.0, gs->flushes,
                          gs->ns_draw / 1e9, gs->ns_vbuf / 1e9, gs->ns_tex / 1e9, gs->ns_call / 1e9, gs->ns_read / 1e9, gs->ns_rp / 1e9, gs->rp_cs == 1 ? "por compute shader" : gs->rp_cs == 2 ? "el compute no coincidió" : gs->rp_cs == 3 ? "sin compute" : gs->rp_mode == 2 ? "usa RGBA" : gs->rp_mode == 1 ? "usa BGRA" : "probando", gs->rp_us[0], gs->rp_us[1], gs->surfaces, gs->clears_c, gs->clears_z, gs->clear_bind, gs->clear_new, gs->queries, gs->ns_query / 1e9, hw_stats()->zpass_tests, hw_stats()->reports, hw_stats()->reports_noinst, hw_stats()->reports_other, hw_stats()->other_class, gpu_info());
@@ -1939,7 +1940,7 @@ static void draw_run(const UiState *s)
                           (s->prof[i] + 5) / 10);
         }
     } else {
-        snprintf(sub, sizeof(sub), "%s en el intérprete x86", c->title[0] ? c->title : c->file);
+        snprintf(sub, sizeof(sub), TR("%s en el intérprete x86"), c->title[0] ? c->title : c->file);
     }
     top_bar(s, sub);
     if (!r) {
@@ -2307,24 +2308,24 @@ static void draw_versions(const UiState *s)
     top_bar(s, "Versiones publicadas en GitHub");
     const ActVersion *v = act_version(s->ver_sel);
     if (e == ACT_BUSCANDO) {
-        snprintf(t, sizeof(t), "Buscando versiones...");
+        snprintf(t, sizeof(t), TR("Buscando versiones..."));
     } else if (e == ACT_BAJANDO) {
-        snprintf(t, sizeof(t), "Bajando... %u%%   (no apagues la consola)", act_avance() / 10);
+        snprintf(t, sizeof(t), TR("Bajando... %u%%   (no apagues la consola)"), act_avance() / 10);
         bg = C_GREEN_BG, fg = C_GREEN;
     } else if (e == ACT_ERROR) {
         snprintf(t, sizeof(t), "%s", act_error());
         bg = C_ERROR_BG, fg = C_ERROR;
     } else if (act_instalada()) {
-        snprintf(t, sizeof(t), "Lista la %s. XboxNX se vuelve a abrir solo...", act_instalada());
+        snprintf(t, sizeof(t), TR("Lista la %s. XboxNX se vuelve a abrir solo..."), act_instalada());
         bg = C_GREEN_BG, fg = C_GREEN;
     } else if (s->ver_ask && v) {
         bool vieja = act_comparar(v->version, "0.20.16") < 0;
-        snprintf(t, sizeof(t), "¿Poner la %s? A: sí · B: no.%s", v->version,
-                 vieja ? " Esa no trae esta pantalla: para volver, copia el .nro a mano." : "");
+        snprintf(t, sizeof(t), TR("¿Poner la %s? A: sí · B: no.%s"), v->version,
+                 vieja ? TR(" Esa no trae esta pantalla: para volver, copia el .nro a mano.") : "");
         bg = C_WARN_BG, fg = C_WARN;
     } else {
         const char *nv = act_nueva();
-        snprintf(t, sizeof(t), nv ? "Hay una versión nueva: %s" : n ? "Tienes la más nueva." : "Pulsa Y para buscar.", nv);
+        snprintf(t, sizeof(t), nv ? TR("Hay una versión nueva: %s") : n ? TR("Tienes la más nueva.") : TR("Pulsa Y para buscar."), nv);
         fg = nv ? C_GREEN : C_ON;
     }
     gfx_rrect(40, 100, UI_W - 80, 60, 18, bg);
@@ -2402,7 +2403,7 @@ static void draw_recibir(const UiState *s)
     const RecInfo *r = &s->rec;
     char t[256], a[32], b[32];
     fmt_size(r->libre, a, sizeof(a));
-    snprintf(t, sizeof(t), r->libre ? "Pasar juegos por Wi-Fi  ·  %s libres en la tarjeta SD" : "Pasar juegos por Wi-Fi", a);
+    snprintf(t, sizeof(t), r->libre ? TR("Pasar juegos por Wi-Fi  ·  %s libres en la tarjeta SD") : TR("Pasar juegos por Wi-Fi"), a);
     top_bar(s, t);
 
     int x = 40, w = 560, y = 104, h = BOTBAR_Y - 20 - y;
@@ -2434,13 +2435,13 @@ static void draw_recibir(const UiState *s)
         gfx_text_fit(x2, y + 270, 16, w2, C_ON_VAR, "Las dos cosas abren");
         gfx_text_fit(x2, y + 292, 16, w2, C_ON_VAR, "la misma página.");
         gfx_rect(x + 28, y + 382, w - 56, 1, C_OUTLINE);
-        snprintf(t, sizeof(t), "FTP: %s   puerto %d   (sin usuario ni clave)", r->ip, REC_FTP);
+        snprintf(t, sizeof(t), TR("FTP: %s   puerto %d   (sin usuario ni clave)"), r->ip, REC_FTP);
         gfx_text_fit(x + 28, y + 398, 17, w - 56, C_ON_VAR, t);
         gfx_rect(x + 28, y + 428, w - 56, 1, C_OUTLINE);
         if (r->notras) { /* v0.20.38 */
-            snprintf(t, sizeof(t), r->notras == 1 ? "Se ve otra Switch: %s" : "Se ven otras Switch: %s y %d más", r->otra[0].nombre, r->notras - 1);
+            snprintf(t, sizeof(t), r->notras == 1 ? TR("Se ve otra Switch: %s") : TR("Se ven otras Switch: %s y %d más"), r->otra[0].nombre, r->notras - 1);
         } else {
-            snprintf(t, sizeof(t), "¿De una Switch a otra? Abre esta pantalla en las dos");
+            snprintf(t, sizeof(t), TR("¿De una Switch a otra? Abre esta pantalla en las dos"));
         }
         gfx_text_fit(x + 28, y + 448, 18, w - 56, r->notras ? C_GREEN : C_ON_VAR, t);
         gfx_text_fit(x + 28, y + 476, 18, w - 56, C_ON, r->notras ? "Pulsa A para mandarle un juego." : "y pulsa A en la que tiene el juego.");
@@ -2472,22 +2473,22 @@ static void draw_recibir(const UiState *s)
             gfx_rrect(x + 24, iy + 32, bw, 6, 3, C_GREEN);
         }
         if (it->estado == REC_LISTO) {
-            snprintf(t, sizeof(t), it->nota[0] ? "%s" : "Listo", it->nota);
+            snprintf(t, sizeof(t), it->nota[0] ? "%s" : TR("Listo"), it->nota);
         } else if (it->estado == REC_MAL) {
             snprintf(t, sizeof(t), "%s", it->nota);
         } else if (it->estado == REC_ABRIENDO && !it->total) { /* v0.20.45 */
-            snprintf(t, sizeof(t), "Ya llegó. Falta descomprimirlo: deja abierta esta pantalla");
+            snprintf(t, sizeof(t), TR("Ya llegó. Falta descomprimirlo: deja abierta esta pantalla"));
         } else if (it->estado == REC_CORTADO) {
-            snprintf(t, sizeof(t), "Se cortó en %s. Al enviarlo otra vez, sigue donde iba.", a);
+            snprintf(t, sizeof(t), TR("Se cortó en %s. Al enviarlo otra vez, sigue donde iba."), a);
         } else if (!it->total) {
             snprintf(t, sizeof(t), "%s  ·  %.1f MB/s", a, it->mbs);
         } else {
             unsigned s1 = it->mbs > 0.05 ? (unsigned)((double)(it->total - it->hecho) / 1e6 / it->mbs) : 0;
-            int n = snprintf(t, sizeof(t), "%s%s de %s  ·  %.1f MB/s", it->estado == REC_ABRIENDO ? "Descomprimiendo: " : "", a, b, it->mbs);
+            int n = snprintf(t, sizeof(t), TR("%s%s de %s  ·  %.1f MB/s"), it->estado == REC_ABRIENDO ? TR("Descomprimiendo: ") : "", a, b, it->mbs);
             if (s1 >= 60) {
-                snprintf(t + n, sizeof(t) - (size_t)n, "  ·  faltan %u min", (s1 + 59) / 60);
+                snprintf(t + n, sizeof(t) - (size_t)n, TR("  ·  faltan %u min"), (s1 + 59) / 60);
             } else if (s1) {
-                snprintf(t + n, sizeof(t) - (size_t)n, "  ·  faltan %u s", s1);
+                snprintf(t + n, sizeof(t) - (size_t)n, TR("  ·  faltan %u s"), s1);
             }
         }
         gfx_text_fit(x + 24, iy + 46, 17, w - 48, col, t);
@@ -2521,7 +2522,7 @@ bool ui_mandar_consola(const UiState *s, int i, RecOtra *o)
     }
     memset(o, 0, sizeof(*o));
     snprintf(o->ip, sizeof(o->ip), "%s", s->man_mano);
-    snprintf(o->nombre, sizeof(o->nombre), "Dirección escrita a mano");
+    snprintf(o->nombre, sizeof(o->nombre), TR("Dirección escrita a mano"));
     o->puerto = REC_WEB;
     return true;
 }
@@ -2597,7 +2598,7 @@ static void draw_mandar(const UiState *s)
         }
         gfx_text_fit(x + 28, y + h - 92, 17, w - 56, C_ON_VAR, "¿No sale? Con X escribes su dirección. Hay Wi-Fi");
         gfx_text_fit(x + 28, y + h - 68, 17, w - 56, C_ON_VAR, "de invitados que no dejan que se vean entre sí.");
-        snprintf(t, sizeof(t), "Ésta: %s  ·  %s", r->nombre, r->ip);
+        snprintf(t, sizeof(t), TR("Ésta: %s  ·  %s"), r->nombre, r->ip);
         gfx_text_fit(x + 28, y + h - 36, 17, w - 56, C_ON_VAR, t);
     }
 
@@ -2633,14 +2634,14 @@ static void draw_mandar(const UiState *s)
         if (m->nota[0]) {
             snprintf(t, sizeof(t), "%s", m->nota);
         } else if (m->estado == MAN_LISTO) {
-            snprintf(t, sizeof(t), "Listo: ya está en la otra Switch");
+            snprintf(t, sizeof(t), TR("Listo: ya está en la otra Switch"));
         } else {
             fmt_size(m->hecho, a, sizeof(a));
             fmt_size(m->total, b, sizeof(b));
-            int q = snprintf(t, sizeof(t), "%s de %s  ·  %.1f MB/s", a, b, m->mbs);
+            int q = snprintf(t, sizeof(t), TR("%s de %s  ·  %.1f MB/s"), a, b, m->mbs);
             unsigned s1 = m->mbs > 0.05 ? (unsigned)((double)(m->total - m->hecho) / 1e6 / m->mbs) : 0;
             if (s1) {
-                snprintf(t + q, sizeof(t) - (size_t)q, s1 >= 60 ? "  ·  faltan %u min" : "  ·  faltan %u s", s1 >= 60 ? (s1 + 59) / 60 : s1);
+                snprintf(t + q, sizeof(t) - (size_t)q, s1 >= 60 ? TR("  ·  faltan %u min") : TR("  ·  faltan %u s"), s1 >= 60 ? (s1 + 59) / 60 : s1);
             }
         }
         gfx_text_fit(x + 24, py + 76, 18, w - 48, col, t);
@@ -2732,11 +2733,15 @@ void ui_fecha(int64_t t, char *o, size_t n)
     time_t v = (time_t)t;
     struct tm *tm = t > 0 ? localtime(&v) : NULL;
     if (!tm) {
-        snprintf(o, n, "sin fecha");
+        snprintf(o, n, TR("sin fecha"));
         return;
     }
-    snprintf(o, n, "%d %s, %d:%02d %s", tm->tm_mday, m[tm->tm_mon % 12], tm->tm_hour % 12 ? tm->tm_hour % 12 : 12, tm->tm_min,
-             tm->tm_hour < 12 ? "a. m." : "p. m.");
+    if (TR("12 horas")[0] == '2') { /* donde se usa la hora de 24 */
+        snprintf(o, n, "%d %s, %d:%02d", tm->tm_mday, TR(m[tm->tm_mon % 12]), tm->tm_hour, tm->tm_min);
+        return;
+    }
+    snprintf(o, n, "%d %s, %d:%02d %s", tm->tm_mday, TR(m[tm->tm_mon % 12]), tm->tm_hour % 12 ? tm->tm_hour % 12 : 12, tm->tm_min,
+             tm->tm_hour < 12 ? TR("a. m.") : TR("p. m."));
 }
 
 #define PAR_Y 250
@@ -2758,7 +2763,7 @@ static void draw_partidas(const UiState *s)
 {
     char t[120], f[48];
     top_bar(s, "Tus partidas guardadas");
-    snprintf(t, sizeof(t), "%.60s tiene dos avances distintos", s->sel < s->ncards ? s->cards[s->sel].title : "Este juego");
+    snprintf(t, sizeof(t), TR("%.60s tiene dos avances distintos"), s->sel < s->ncards ? s->cards[s->sel].title : TR("Este juego"));
     gfx_text_center(40, UI_W - 80, 124, 30, C_ON, t);
     gfx_text_center(40, UI_W - 80, 174, 20, C_ON_VAR, "Uno lo guardaste con Insignia apagado y el otro con Insignia encendido. ¿Con cuál sigues?");
     int64_t a[2] = {s->part.con ? s->part.de_otra : s->part.de_ahora, s->part.con ? s->part.de_ahora : s->part.de_otra};
@@ -2835,7 +2840,7 @@ static void draw_stages(const UiState *s)
         n[k_stages[i].state]++;
     }
     char sub[96];
-    snprintf(sub, sizeof(sub), "Etapas: %d de %d listas · %d en curso · %d pendientes", n[0], NSTAGES, n[1], n[2]);
+    snprintf(sub, sizeof(sub), TR("Etapas: %d de %d listas · %d en curso · %d pendientes"), n[0], NSTAGES, n[1], n[2]);
     top_bar(s, sub);
     int x = 40, w = UI_W - 80, y = 104;
     gfx_rrect(x, y, w, BOTBAR_Y - 20 - y, 20, C_SURF);
@@ -2989,7 +2994,7 @@ static void draw_cafe(const UiState *s)
         }
         gfx_text_center(x, w, CAFE_Y + 456 - tam / 2, tam, C_GREEN, v->dir);
         if (v->red[0]) {
-            snprintf(t, sizeof(t), "Solo %s por la %s: por otra red se pierde.", v->nombre, v->red);
+            snprintf(t, sizeof(t), TR("Solo %s por la %s: por otra red se pierde."), v->nombre, TR(v->red));
             gfx_text_center(x, w, CAFE_Y + 488, 18, C_WARN, t);
         }
     }

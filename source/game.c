@@ -2,6 +2,7 @@
  * XboxNX — análisis de un juego.
  */
 #include "game.h"
+#include "idioma.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -82,7 +83,7 @@ static int read_xbe(const XDisc *d, const XDiscFile *xf, XbeInfo *x, char *err, 
     uint8_t first[0x1000];
     uint32_t len = xf->size < sizeof(first) ? xf->size : (uint32_t)sizeof(first);
     if (!xdisc_read(d, xf, 0, first, len)) {
-        snprintf(err, cap, "No se pudo leer default.xbe");
+        snprintf(err, cap, TR("No se pudo leer default.xbe"));
         return XBE_ERR_SHORT;
     }
     uint32_t hsize = len >= 0x10C ? (uint32_t)first[0x108] | ((uint32_t)first[0x109] << 8) |
@@ -98,7 +99,7 @@ static int read_xbe(const XDisc *d, const XDiscFile *xf, XbeInfo *x, char *err, 
     }
     if (!xdisc_read(d, xf, 0, hdr, hsize)) {
         free(hdr);
-        snprintf(err, cap, "No se pudieron leer las cabeceras del XBE");
+        snprintf(err, cap, TR("No se pudieron leer las cabeceras del XBE"));
         return XBE_ERR_SHORT;
     }
     int rc = xbe_parse(hdr, hsize, x);

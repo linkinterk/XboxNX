@@ -12,6 +12,7 @@
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE
 #include "recibir.h"
+#include "idioma.h"
 #include "descomprime.h"
 #include "disc.h"
 #include "recibir_pagina.h"
@@ -439,7 +440,7 @@ static bool agranda(Sub *s)
     close(s->fd);
     s->fd = -1;
     if (s->parte >= NPARTES) {
-        snprintf(s->nota, sizeof(s->nota), "Es demasiado grande");
+        snprintf(s->nota, sizeof(s->nota), TR("Es demasiado grande"));
         return false;
     }
     char p[512];
@@ -492,7 +493,7 @@ static bool escribe(Sub *s, const uint8_t *b, size_t n)
     }
     if (n && !s->nota[0]) {
         snprintf(s->nota, sizeof(s->nota), "%s",
-                 errno == ENOSPC || libre() < n ? "La tarjeta SD está llena" : "No se pudo escribir en la tarjeta SD");
+                 errno == ENOSPC || libre() < n ? TR("La tarjeta SD está llena") : TR("No se pudo escribir en la tarjeta SD"));
     }
     return !n;
 }
@@ -562,10 +563,10 @@ static bool termina_arc(Sub *s)
         const char *q = strrchr(s->nombre, '.') + 1;
         if (s->total) { /* llegó tal como está en la computadora: volver a mandarlo no lo arregla */
             borra_medias(s->nombre);
-            snprintf(s->nota, sizeof(s->nota), "Ese %s está dañado o incompleto: no se puede descomprimir", q);
+            snprintf(s->nota, sizeof(s->nota), TR("Ese %s está dañado o incompleto: no se puede descomprimir"), q);
             return true;
         }
-        snprintf(s->nota, sizeof(s->nota), "Quedó incompleto");
+        snprintf(s->nota, sizeof(s->nota), TR("Quedó incompleto"));
         return false;
     }
     borra_listo(s->nombre);
@@ -573,7 +574,7 @@ static bool termina_arc(Sub *s)
         ruta_parte(a, sizeof(a), s->nombre, k);
         ruta_listo(b, sizeof(b), s->nombre, k);
         if (rename(a, b) != 0) {
-            snprintf(s->nota, sizeof(s->nota), "No se pudo ponerle su nombre");
+            snprintf(s->nota, sizeof(s->nota), TR("No se pudo ponerle su nombre"));
             return false;
         }
     }
@@ -591,7 +592,7 @@ static bool termina(Sub *s)
     }
     if (entero(s->nombre, &t)) {
         if (!s->cambiar) {
-            snprintf(s->nota, sizeof(s->nota), "Ya había un juego con ese nombre");
+            snprintf(s->nota, sizeof(s->nota), TR("Ya había un juego con ese nombre"));
             return false;
         }
         ruta(b, sizeof(b), s->nombre);
@@ -611,7 +612,7 @@ static bool termina(Sub *s)
             ruta_trozo(b, sizeof(b), s->nombre, k);
         }
         if (rename(a, b) != 0) {
-            snprintf(s->nota, sizeof(s->nota), "No se pudo ponerle su nombre");
+            snprintf(s->nota, sizeof(s->nota), TR("No se pudo ponerle su nombre"));
             return false;
         }
     }
@@ -625,7 +626,7 @@ static bool termina(Sub *s)
         ruta(b, sizeof(b), s->nombre);
     }
     if (!xdisc_open(&d, b)) {
-        snprintf(s->nota, sizeof(s->nota), "Llegó, pero no parece una ISO de Xbox original");
+        snprintf(s->nota, sizeof(s->nota), TR("Llegó, pero no parece una ISO de Xbox original"));
         return true;
     }
     uint64_t fin = xdisc_fin(&d), hay = xdisc_image_size(&d);
@@ -635,7 +636,7 @@ static bool termina(Sub *s)
     }
     unsigned faltan = (unsigned)((fin - hay) >> 20) + 1;
     if (s->total) { /* llegó tal como está en la computadora */
-        snprintf(s->nota, sizeof(s->nota), "La ISO original está incompleta: le faltan %u MB", faltan);
+        snprintf(s->nota, sizeof(s->nota), TR("La ISO original está incompleta: le faltan %u MB"), faltan);
         return true;
     }
     /* por FTP no se sabe cuánto medía: se cortó. Otra vez a medias, para seguir */
@@ -648,7 +649,7 @@ static bool termina(Sub *s)
         }
         rename(b, a);
     }
-    snprintf(s->nota, sizeof(s->nota), "Quedó incompleto: faltan %u MB", faltan);
+    snprintf(s->nota, sizeof(s->nota), TR("Quedó incompleto: faltan %u MB"), faltan);
     return false;
 }
 
@@ -844,24 +845,24 @@ static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar
     Sub *s = NULL;
     *cod = 503;
     if (sigue_guardando(n)) {
-        snprintf(err, cap, "Un momento: terminando de guardar lo anterior");
+        snprintf(err, cap, TR("Un momento: terminando de guardar lo anterior"));
         return NULL;
     }
     if (X.on && (!strcmp(X.nombre, n) || (X.s.usada && !strcmp(X.s.nombre, n)))) {
-        snprintf(err, cap, "Un momento: se está descomprimiendo uno con ese nombre");
+        snprintf(err, cap, TR("Un momento: se está descomprimiendo uno con ese nombre"));
         return NULL;
     }
     for (int i = 0; i < NSUB; i++) {
         s = s ? s : R.sub[i].usada ? NULL : &R.sub[i];
     }
     if (!s) {
-        snprintf(err, cap, "Ya están llegando %d juegos", NSUB);
+        snprintf(err, cap, TR("Ya están llegando %d juegos"), NSUB);
         return NULL;
     }
     *cod = 409;
     uint64_t t;
     if (!cambiar && entero(n, &t)) {
-        snprintf(err, cap, "Ya hay un juego con ese nombre");
+        snprintf(err, cap, TR("Ya hay un juego con ese nombre"));
         return NULL;
     }
     unsigned partes;
@@ -869,15 +870,15 @@ static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar
         borra_medias(n);
     }
     if (a_medias(n, &partes) != desde) {
-        snprintf(err, cap, "Lo que hay guardado mide otra cosa");
+        snprintf(err, cap, TR("Lo que hay guardado mide otra cosa"));
         return NULL;
     }
     /* un comprimido y su ISO, que mide lo mismo o más, están los dos un rato */
     uint64_t lib = libre(), hace = total - (total ? desde : 0) + (arc_nombre(n) ? total : 0);
     if (hace > lib) {
         *cod = 507;
-        snprintf(err, cap, "No cabe: faltan %.1f GB libres en la tarjeta SD%s", (double)(hace - lib) / 1073741824.0 + 0.05,
-                 arc_nombre(n) ? ", para el comprimido y su ISO" : "");
+        snprintf(err, cap, TR("No cabe: faltan %.1f GB libres en la tarjeta SD%s"), (double)(hace - lib) / 1073741824.0 + 0.05,
+                 arc_nombre(n) ? TR(", para el comprimido y su ISO") : "");
         return NULL;
     }
     char p[512];
@@ -891,14 +892,14 @@ static Sub *sub_abre(const char *n, uint64_t desde, uint64_t total, bool cambiar
     int fd = ok ? open(p, O_WRONLY | O_CREAT, 0666) : -1;
     if (fd < 0 || lseek(fd, (off_t)en, SEEK_SET) != (off_t)en) {
         apunta("%s: no se pudo abrir para seguir en %llu (error %d)", n, (unsigned long long)desde, errno);
-        snprintf(err, cap, "No se pudo escribir en la tarjeta SD");
+        snprintf(err, cap, TR("No se pudo escribir en la tarjeta SD"));
         if (fd >= 0) {
             close(fd);
         }
         return NULL;
     }
     if (!sub_empieza(s, n, desde, total, cambiar, fd, partes, en)) {
-        snprintf(err, cap, "No hay memoria");
+        snprintf(err, cap, TR("No hay memoria"));
         return NULL;
     }
     if (!desde || desde != R.ultimo) { /* no en cada tramo */
@@ -936,20 +937,20 @@ static int abre_quiere(void *u, const char *nombre, uint64_t largo)
     pthread_mutex_unlock(&R.mx);
     X.guarda = true;
     if (llega) {
-        snprintf(X.nota, sizeof(X.nota), "Está llegando otro con el mismo nombre que la ISO");
+        snprintf(X.nota, sizeof(X.nota), TR("Está llegando otro con el mismo nombre que la ISO"));
         return -1;
     }
     borra_medias(n);
     uint64_t lib = libre();
     if (largo + (16u << 20) > lib) {
-        snprintf(X.nota, sizeof(X.nota), "La ISO no cabe: faltan %.1f GB libres. Haz sitio y vuelve a abrir esta pantalla",
+        snprintf(X.nota, sizeof(X.nota), TR("La ISO no cabe: faltan %.1f GB libres. Haz sitio y vuelve a abrir esta pantalla"),
                  (double)(largo + (16u << 20) - lib) / 1073741824.0 + 0.05);
         return -1;
     }
     ruta_parte(p, sizeof(p), n, 1);
     int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0 || !sub_empieza(&X.s, n, 0, largo, false, fd, 1, 0)) {
-        snprintf(X.nota, sizeof(X.nota), "No se pudo escribir en la tarjeta SD");
+        snprintf(X.nota, sizeof(X.nota), TR("No se pudo escribir en la tarjeta SD"));
         return -1;
     }
     X.guarda = false;
@@ -1013,6 +1014,21 @@ static bool abre_sigue(void *u)
     return !X.para;
 }
 
+/* ¿Puede salir bien en otro intento? (sin memoria, o con la tarjeta que no se deja leer) */
+static bool es_pasajero(const char *nota)
+{
+    static const char *const t[] = {"No hay memoria", "No hay memoria para descomprimirlo", "No hay memoria para abrir el 7z",
+                                    "No hay memoria: abre XboxNX desde un juego (con R apretado), no desde el Álbum",
+                                    "No se pudo leer de la tarjeta SD", "No se pudo leer el zip", "No se pudo leer el 7z",
+                                    "No se pudo leer lo que llegó"};
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        if (!strcmp(nota, t[i]) || !strcmp(nota, TR(t[i]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void *abre_hilo(void *arg)
 {
     nucleo(1, 7, PRIO_ABRE);
@@ -1037,7 +1053,7 @@ static void *abre_hilo(void *arg)
         apunta("%s: se dejó de descomprimir", X.nombre);
     } else {
         /* sin sitio, sin memoria o con la tarjeta fallando, se guarda para otro intento */
-        bool deja = !bien && (X.guarda || strstr(nota, "memoria") || strstr(nota, "leer"));
+        bool deja = !bien && (X.guarda || es_pasajero(nota));
         if (!deja) {
             borra_listo(X.nombre);
         }
@@ -1354,7 +1370,7 @@ static void abre_puertos(void)
     R.web = abre_puerto(P.web);
     R.ftp = abre_puerto(P.ftp);
     pthread_mutex_lock(&R.mx);
-    snprintf(R.info.error, sizeof(R.info.error), "%s", R.web < 0 ? "La consola no dejó abrir la red. Se vuelve a intentar..." : "");
+    snprintf(R.info.error, sizeof(R.info.error), "%s", R.web < 0 ? TR("La consola no dejó abrir la red. Se vuelve a intentar...") : "");
     pthread_mutex_unlock(&R.mx);
 }
 
@@ -2452,7 +2468,7 @@ bool recibir_abre(const char *dir, const char *version, const char *insignia)
     R.on = pthread_create(&R.th, &at, trabajo, NULL) == 0;
     pthread_attr_destroy(&at);
     if (!R.on) {
-        snprintf(R.info.error, sizeof(R.info.error), "No se pudo empezar");
+        snprintf(R.info.error, sizeof(R.info.error), TR("No se pudo empezar"));
     }
     return R.on;
 }

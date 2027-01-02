@@ -7,6 +7,7 @@
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE
 #include "mandar.h"
+#include "idioma.h"
 #include "disc.h"
 
 #include <ctype.h>
@@ -93,7 +94,7 @@ static void pon(ManEstado e, const char *f, ...)
     M.info.estado = e;
     M.info.hecho = M.hecho;
     M.info.mbs = e == MAN_YENDO ? M.mbs : 0;
-    vsnprintf(M.info.nota, sizeof(M.info.nota), f, v);
+    vsnprintf(M.info.nota, sizeof(M.info.nota), TR(f), v);
     pthread_mutex_unlock(&M.mx);
     va_end(v);
 }

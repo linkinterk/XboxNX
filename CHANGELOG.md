@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.72
+
+- **XboxNX en seis idiomas:** español, inglés, portugués, francés, italiano y alemán. Toma solo el de la Switch; con la consola en otro idioma, sale en inglés. Para elegir otro: Menú → General → Idioma de XboxNX. Las pantallas técnicas, fuera del español, salen en inglés.
+- **La página para pasar juegos** sale en el idioma del teléfono o de la computadora, y la guía de Insignia también está en inglés.
+- **¿Falta tu idioma, o hay algo mal traducido?** Los textos están en [idiomas/textos.txt](idiomas/textos.txt), una línea por texto.
+
+*XboxNX now speaks Spanish, English, Portuguese, French, Italian and German, and follows your Switch's language.*
+
 ## 0.20.71
 
 - **GTA San Andreas, los triángulos claros y oscuros del suelo.** La sombra del jugador se dibuja primero en una textura chica, con un marco negro alrededor, y después se pega sobre los triángulos del suelo. El marco quedaba abierto en una esquina, y el color de ese único punto se estiraba por un pedazo entero del suelo. Ahora cierra.

@@ -16,6 +16,7 @@
 #include <switch.h>
 
 #include "game.h"
+#include "idioma.h"
 #include "gfx.h"
 #include "kernel.h"
 #include "net.h"
@@ -46,7 +47,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.71"
+#define APP_VER   "0.20.72"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -168,6 +169,8 @@ static bool g_avanzado;
 static bool g_pfifo_want = true; /* v0.18.79: el push buffer en su hilo (ajustes) */
 /* v0.18.84: idioma y región de la consola, y la pantalla a 16:9 (ajustes) */
 static unsigned g_lang = 5, g_region;
+static unsigned g_idioma_menu; /* v0.20.72: el de XboxNX: 0 el de la Switch; si no, el de idioma.h + 1 */
+static int g_idioma_switch = IDIOMA_EN;
 static bool g_wide;
 /* v0.18.89 (de la 0.18.86.4): la imagen del juego */
 static unsigned g_res;       /* v0.20.51: la resolución: 0 automática; si no, el paso (resauto.h) + 1 */
@@ -221,9 +224,15 @@ static void imagen_aplicar(void) { gfx_set_adjust(g_brillo, g_contraste, g_satur
 static void console_apply(void)
 {
     kernel_set_console(g_lang, g_region, g_wide);
-    snprintf(g_ui.console, sizeof(g_ui.console), "Idioma: %s · Región: %s · %s", kernel_language_name(g_lang),
+    snprintf(g_ui.console, sizeof(g_ui.console), TR("Idioma: %s · Región: %s · %s"), kernel_language_name(g_lang),
              kernel_region_name(g_region), g_wide ? "16:9" : "4:3");
     g_ui.wide = g_wide;
+}
+
+static void idioma_aplicar(void)
+{
+    idioma_poner(g_idioma_menu ? (int)g_idioma_menu - 1 : g_idioma_switch);
+    console_apply();
 }
 
 static void ajustes_guardar(void)
@@ -236,6 +245,7 @@ static void ajustes_guardar(void)
         fprintf(f, "resolucion=%u\nfps=%d\n", g_res, g_fps_on ? 1 : 0); /* v0.20.51 (antes, escala) */
         fprintf(f, "texturas_nitidas=%d\n", g_detalle ? 1 : 0); /* v0.20.56 */
         fprintf(f, "red=%d\n", net_mode()); /* v0.23.0 */
+        fprintf(f, "idioma_menu=%u\n", g_idioma_menu); /* v0.20.72 */
         fprintf(f, "vibracion=%u\n", g_vibra); /* v0.20.26 */
         fprintf(f, "agacharse_caminando=%d\n", g_agacha ? 1 : 0); /* v0.20.28 */
         fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
@@ -307,6 +317,8 @@ static void ajustes_leer(void)
             hw_pfifo_set(g_pfifo_want);
         } else if (sscanf(line, "idioma=%u", &v) == 1 && v >= 1 && v <= 9) {
             g_lang = v;
+        } else if (sscanf(line, "idioma_menu=%u", &v) == 1 && v <= IDIOMA_N) {
+            g_idioma_menu = v;
         } else if (sscanf(line, "region=%u", &v) == 1 && (v == 0 || v == 1 || v == 2 || v == 4)) {
             g_region = v;
         } else if (sscanf(line, "ancha=%u", &v) == 1) {
@@ -513,7 +525,7 @@ static void relaunch(void)
     start_run();
     if (g_load.ok) {
         g_ui.run_screen = screen;
-        snprintf(g_ui.toast, sizeof(g_ui.toast), "El juego abrió %.80s", strrchr(g_next_path, '\\') ? strrchr(g_next_path, '\\') + 1 : g_next_path);
+        snprintf(g_ui.toast, sizeof(g_ui.toast), TR("El juego abrió %.80s"), strrchr(g_next_path, '\\') ? strrchr(g_next_path, '\\') + 1 : g_next_path);
     }
 }
 
@@ -563,9 +575,9 @@ static void load_into_memory(void)
     u64 t0 = armGetSystemTick();
     gpu_reset(); /* lo de la ejecución anterior ya no vale */
     if (!vm_init(&g_vm)) {
-        snprintf(g_load.error, sizeof(g_load.error), "No hay RAM para los 64 MB del Xbox");
+        snprintf(g_load.error, sizeof(g_load.error), TR("No hay RAM para los 64 MB del Xbox"));
     } else if ((gpu_set_ram(g_vm.ram, VM_RAM_SIZE), crash_set_flat(g_vm.flat), !kernel_init(&g_kernel, &g_vm))) {
-        snprintf(g_load.error, sizeof(g_load.error), "No se pudo preparar el área del kernel");
+        snprintf(g_load.error, sizeof(g_load.error), TR("No se pudo preparar el área del kernel"));
     } else {
         /* D: es la ISO; el disco duro del Xbox, carpetas en la SD */
         /* v0.23.0: con Insignia, otro disco duro: la cuenta y lo que baja Xbox Live.
@@ -576,7 +588,7 @@ static void load_into_memory(void)
         kio_set_partidas(&g_kernel, HDD_ROOT);
         game_use_xbe(&g_game, NULL, NULL);
         if (relaunch_apply()) {
-            snprintf(g_load.error, sizeof(g_load.error), "El juego pidió abrir %.90s, y no está", g_kernel.boot_path);
+            snprintf(g_load.error, sizeof(g_load.error), TR("El juego pidió abrir %.90s, y no está"), g_kernel.boot_path);
         } else
         if (loader_load(&g_vm, &g_kernel, &g_game, &g_load)) {
             if (g_next_on) {
@@ -700,8 +712,8 @@ static void cierre_anterior(void)
         }
     }
     if (!g_ui.last_crash[0]) {
-        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), "La vez anterior se cerró sin aviso%s · último: %.150s",
-                 atm ? " (informe de Atmosphère en cierre_atmosphere.txt)" : "", last);
+        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), TR("La vez anterior se cerró sin aviso%s · último: %.150s"),
+                 atm ? TR(" (informe de Atmosphère en cierre_atmosphere.txt)") : "", last);
     }
 }
 
@@ -968,9 +980,9 @@ static void direct_overlay(double fps, double spd)
     char t[64];
     int cs = hw_capture_state();
     if (g_cap_t && armTicksToNs(now - g_cap_t) < 20000000000ull && cs) { /* v0.22.1 */
-        snprintf(t, sizeof(t), "%s", cs == 3 ? "Cuadro guardado" : cs < 0 ? "No se pudo capturar" : "Capturando el cuadro...");
+        snprintf(t, sizeof(t), "%s", cs == 3 ? TR("Cuadro guardado") : cs < 0 ? TR("No se pudo capturar") : TR("Capturando el cuadro..."));
     } else
-    snprintf(t, sizeof(t), "%.1f FPS · juego al %.0f%% · %up", fps, spd * 100.0, res_lineas((int)g_ui.res_paso));
+    snprintf(t, sizeof(t), TR("%.1f FPS · juego al %.0f%% · %up"), fps, spd * 100.0, res_lineas((int)g_ui.res_paso));
     gfx_target(px, GPU_OV_W, GPU_OV_H, GPU_OV_W);
     gfx_clear(HEX(0x000000));
     int w = gfx_text_width(20, t) + 24;
@@ -1285,8 +1297,8 @@ static u64 mandos_lee(bool al_juego)
                 if (!(son >> (4 * j + i) & 1)) {
                     continue;
                 }
-                p += (size_t)(otro ? snprintf(g_ui.mandos + p, sizeof(g_ui.mandos) - p, " y %s", n[i])
-                                   : snprintf(g_ui.mandos + p, sizeof(g_ui.mandos) - p, "%s%u: %s", p ? " · " : "", j + 1, n[i]));
+                p += (size_t)(otro ? snprintf(g_ui.mandos + p, sizeof(g_ui.mandos) - p, " %s %s", TR("y"), TR(n[i]))
+                                   : snprintf(g_ui.mandos + p, sizeof(g_ui.mandos) - p, "%s%u: %s", p ? " · " : "", j + 1, TR(n[i])));
                 otro = true;
             }
         }
@@ -1402,6 +1414,22 @@ static bool fila_idioma(UiMenuRow *r, bool hit, int d)
         g_lang = d > 0 ? (g_lang >= 9 ? 1 : g_lang + 1) : (g_lang <= 1 ? 9 : g_lang - 1);
     }
     MENU_VAL(r, "%s", kernel_language_name(g_lang));
+    return hit;
+}
+
+/* v0.20.72: el idioma de XboxNX. Su nombre va en el mismo idioma: así se encuentra siempre. */
+static bool fila_idioma_menu(bool hit, int d)
+{
+    if (hit) {
+        g_idioma_menu = (g_idioma_menu + IDIOMA_N + 1 + (unsigned)d) % (IDIOMA_N + 1);
+        idioma_aplicar();
+    }
+    UiMenuRow *r = menu_add("Idioma de XboxNX", true, false);
+    if (g_idioma_menu) {
+        MENU_VAL(r, "%s", idioma_nombre((int)g_idioma_menu - 1));
+    } else {
+        MENU_VAL(r, TR("El de la Switch (%s)"), idioma_nombre(g_idioma_switch));
+    }
     return hit;
 }
 
@@ -1590,7 +1618,7 @@ static int menu_step(int v, int d, int step, int lo, int hi)
 static void detener(void)
 {
     g_run.state = RUN_CPU_STOP;
-    snprintf(g_run.end, sizeof(g_run.end), "Detenido por ti");
+    snprintf(g_run.end, sizeof(g_run.end), TR("Detenido por ti"));
     env_enviar("se detuvo el juego"); /* v0.20.19 */
     g_ui.run_screen = false;
     g_ui.screen = UI_LIBRARY;
@@ -1601,8 +1629,8 @@ static void detener(void)
 static void volcado(void)
 {
     /* v0.18.89 (de la 0.18.86.4): cada uno en volcados/<juego>_<TitleID>_<n> */
-    snprintf(g_ui.toast, sizeof(g_ui.toast), "Guardando volcado de %s...",
-             g_game.xbe_rc == XBE_OK && g_game.xbe.title_name[0] ? g_game.xbe.title_name : "(sin nombre)");
+    snprintf(g_ui.toast, sizeof(g_ui.toast), TR("Guardando volcado de %s..."),
+             g_game.xbe_rc == XBE_OK && g_game.xbe.title_name[0] ? g_game.xbe.title_name : TR("(sin nombre)"));
     present();
     hw_pfifo_hold(true); /* v0.18.79: el hilo del push buffer, quieto mientras tanto */
     gpu_flush_all(); /* lo que está en la GPU, a la RAM */
@@ -1640,7 +1668,7 @@ static void menu_build(int act)
                 const int cs = hw_capture_state();
                 const bool ya = cs == 1 || cs == 2 || (cs == 3 && env_estado() == ENV_ENVIANDO);
                 r = menu_add("Mandar captura de lo que se ve", !ya, true);
-                MENU_VAL(r, "%s", cs == 1 || cs == 2 ? "capturando..." : ya ? "enviando..." : g_ram_live ? "solo registros (Insignia)" : "pulsa A");
+                MENU_VAL(r, "%s", cs == 1 || cs == 2 ? TR("capturando...") : ya ? TR("enviando...") : g_ram_live ? TR("solo registros (Insignia)") : TR("pulsa A"));
                 if (HIT && act == 2 && !ya) {
                     menu_close();
                     g_ui.run_screen = true;
@@ -1654,7 +1682,7 @@ static void menu_build(int act)
             }
         } else { /* v0.20.22: lo que cambiaban R, L y ZR en la biblioteca */
             r = menu_add("Pasar juegos por Wi-Fi", g_ui.screen == UI_LIBRARY, true); /* v0.20.30 */
-            MENU_VAL(r, "pulsa A");
+            MENU_VAL(r, TR("pulsa A"));
             if (HIT && act == 2) {
                 menu_close();
                 pasar_juegos();
@@ -1673,9 +1701,10 @@ static void menu_build(int act)
                     kernel_partidas_otra(HDD_ROOT, tid, &pa);
                 }
                 ui_fecha(pa.de_ahora, fe, sizeof(fe));
-                MENU_VAL(r, "el de %s Insignia (%s)", pa.con ? "con" : "sin", fe);
-                snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%.40s tiene dos avances: con ← y → cambias entre los dos. No se borra ninguno.", g_cards[g_ui.sel].title);
+                MENU_VAL(r, TR("el de %s Insignia (%s)"), pa.con ? TR("con") : TR("sin"), fe);
+                snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), TR("%.40s tiene dos avances: con ← y → cambias entre los dos. No se borra ninguno."), g_cards[g_ui.sel].title);
             }
+            save |= fila_idioma_menu(act && sel == g_ui.menu_n, d);
             r = menu_add("Idioma del Xbox", true, false);
             save |= fila_idioma(r, HIT, d);
             r = menu_add("Región del Xbox", true, false);
@@ -1691,18 +1720,18 @@ static void menu_build(int act)
                 g_kernel.ns_per_instr = g_nspi;
                 save = true;
             }
-            MENU_VAL(r, "%u ns por instrucción", g_nspi);
+            MENU_VAL(r, TR("%u ns por instrucción"), g_nspi);
         }
         if (!vivo) {
             r = menu_add("Actualizar XboxNX", true, true);
-            MENU_VAL(r, act_nueva() ? "hay una nueva: %s" : "tienes la %s", act_nueva() ? act_nueva() : APP_VER);
+            MENU_VAL(r, act_nueva() ? TR("hay una nueva: %s") : TR("tienes la %s"), act_nueva() ? act_nueva() : APP_VER);
             if (HIT && act == 2) {
                 menu_close();
                 ver_versiones();
             }
             if (g_ui.screen == UI_LIBRARY && g_ncards) { /* v0.20.29: antes, al abrirlo */
                 r = menu_add("Datos del juego elegido", true, true);
-                MENU_VAL(r, "pulsa A");
+                MENU_VAL(r, TR("pulsa A"));
                 if (HIT && act == 2) {
                     menu_close();
                     open_detail();
@@ -1711,7 +1740,7 @@ static void menu_build(int act)
             }
             if (g_ui.screen == UI_LIBRARY) {
                 r = menu_add("Pruebas de la consola", true, true);
-                MENU_VAL(r, "pulsa A");
+                MENU_VAL(r, TR("pulsa A"));
                 if (HIT && act == 2) {
                     menu_close();
                     if (!g_probe_done) {
@@ -1723,7 +1752,7 @@ static void menu_build(int act)
             }
             if (g_ui.screen == UI_LIBRARY && cafe_vias()) { /* v0.20.63 */
                 r = menu_add("Invitar un cafecito", true, true);
-                MENU_VAL(r, "pulsa A");
+                MENU_VAL(r, TR("pulsa A"));
                 if (HIT && act == 2) {
                     menu_close();
                     ver_cafe();
@@ -1731,15 +1760,16 @@ static void menu_build(int act)
             }
             break;
         }
+        save |= fila_idioma_menu(act && sel == g_ui.menu_n, d);
         r = menu_add("Datos al tocar la pantalla", true, false); /* v0.20.32 */
         if (HIT) {
             g_ui.touch = g_toque = !g_toque, save = true;
             g_ui.run_diag = false;
         }
-        MENU_VAL(r, "%s", g_toque ? "Sí" : "No");
+        MENU_VAL(r, "%s", g_toque ? TR("Sí") : TR("No"));
         r = menu_add("Datos al apretar L3 y R3", true, false); /* v0.20.62 */
         TOGGLE(g_l3r3);
-        MENU_VAL(r, "%s", g_l3r3 ? "Sí" : "No");
+        MENU_VAL(r, "%s", g_l3r3 ? TR("Sí") : TR("No"));
         if (vivo) { /* v0.20.39; v0.20.43: solo con un juego abierto, y para él */
             r = menu_add("Límite de FPS de este juego", true, false);
             if (HIT) {
@@ -1748,18 +1778,18 @@ static void menu_build(int act)
                 limite_aplicar();
             }
             unsigned v = limite_de(g_game.xbe.title_id);
-            MENU_VAL(r, "%s", v == 1 ? "No" : v ? "30 (si va en cámara lenta, quítalo)" : limite_auto() ? "Según el juego (30)" : limite_a_ratos() ? (hw_flip_min() == 2 ? "Automático (ahora 30)" : "Automático (ahora no)") : "Según el juego (no)");
+            MENU_VAL(r, "%s", v == 1 ? TR("No") : v ? TR("30 (si va en cámara lenta, quítalo)") : limite_auto() ? TR("Según el juego (30)") : limite_a_ratos() ? (hw_flip_min() == 2 ? TR("Automático (ahora 30)") : TR("Automático (ahora no)")) : TR("Según el juego (no)"));
         }
         if (g_avanzado) {
             r = menu_add("Traductor (JIT)", true, false);
             if (HIT) g_run.cpu.jit_hot = g_run.cpu.jit_hot ? 0 : 4;
-            MENU_VAL(r, "%s", g_run.cpu.jit_hot ? "encendido" : "apagado (lento)");
+            MENU_VAL(r, "%s", g_run.cpu.jit_hot ? TR("encendido") : TR("apagado (lento)"));
             r = menu_add("Gráficos en su propio núcleo", true, false); /* v0.20.29: antes ZL + ZR en el registro */
             if (HIT) {
                 hw_pfifo_set(!hw_pfifo_wanted());
                 save = true;
             }
-            MENU_VAL(r, "%s", hw_pfifo_wanted() ? "Sí" : "No (más lento)");
+            MENU_VAL(r, "%s", hw_pfifo_wanted() ? TR("Sí") : TR("No (más lento)"));
         }
         menu_add("Ver el registro del emulador", true, true);
         if (HIT && act == 2) {
@@ -1776,12 +1806,12 @@ static void menu_build(int act)
         static const char *const m[][2] = {{"A y B del Xbox", "B y A"}, {"X del Xbox", "Y"}, {"Y del Xbox", "X"},
                                            {"Negro y blanco", "R y L"}, {"Gatillos", "ZL y ZR"}, {"Start y Back", "+ y -"},
                                            {"Este menú", "- y + juntos"}};
-        MENU_VAL(menu_add("Controles conectados", false, false), "%s", g_ui.mandos[0] ? g_ui.mandos : "ninguno"); /* v0.20.60 */
-        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s", "Cada control es el jugador que marca su luz. Para cambiar el orden: botón HOME, Controles.");
+        MENU_VAL(menu_add("Controles conectados", false, false), "%s", g_ui.mandos[0] ? g_ui.mandos : TR("ninguno")); /* v0.20.60 */
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s", TR("Cada control es el jugador que marca su luz. Para cambiar el orden: botón HOME, Controles."));
         for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
             MENU_VAL(menu_add(m[i][0], false, false), "%s", m[i][1]);
         }
-        MENU_VAL(menu_add("Cambiar los botones", false, false), "pendiente");
+        MENU_VAL(menu_add("Cambiar los botones", false, false), TR("pendiente"));
         { /* v0.20.26 */
             static const char *const nv[VIBRA_N] = {"No", "Suave", "Normal", "Fuerte"};
             r = menu_add("Vibración", true, false);
@@ -1791,11 +1821,11 @@ static void menu_build(int act)
             }
             MENU_VAL(r, "%s", nv[g_vibra]);
             if (g_vibra && !vibra_permitida()) {
-                snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "La vibración está apagada en la consola: Configuración → Controles y sensores");
+                snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), TR("La vibración está apagada en la consola: Configuración → Controles y sensores"));
             }
             r = menu_add("Halo 2: agacharse caminando", true, false); /* v0.20.28 */
             if (HIT) g_agacha = !g_agacha, save = true;
-            MENU_VAL(r, "%s", g_agacha ? "Sí" : "No");
+            MENU_VAL(r, "%s", g_agacha ? TR("Sí") : TR("No"));
         }
         break;
     }
@@ -1807,32 +1837,32 @@ static void menu_build(int act)
             float sx, sy;
             res_escala(g_res ? (int)g_res - 1 : (int)g_ui.res_paso, g_wide, &sx, &sy);
             unsigned rw = (unsigned)(640 * sx + 0.5f), rh = (unsigned)(480 * sy + 0.5f);
-            MENU_VAL(r, !dr ? "necesita la pantalla directa" : g_res == 1 ? "%ux%u (la del Xbox)" : g_res ? "%ux%u" : "Automática (ahora %ux%u)", rw, rh);
+            MENU_VAL(r, !dr ? TR("necesita la pantalla directa") : g_res == 1 ? TR("%ux%u (la del Xbox)") : g_res ? "%ux%u" : TR("Automática (ahora %ux%u)"), rw, rh);
         }
         r = menu_add("Texturas nítidas a lo lejos", vk, false); /* v0.20.56 */
         if (HIT && vk) g_detalle = !g_detalle, save = true;
-        MENU_VAL(r, "%s", !vk ? "necesita Vulkan" : !g_detalle ? "No" : g_detauto.apagado ? "Automático (ahora no: la gráfica no alcanza)" : "Automático");
+        MENU_VAL(r, "%s", !vk ? TR("necesita Vulkan") : !g_detalle ? TR("No") : g_detauto.apagado ? TR("Automático (ahora no: la gráfica no alcanza)") : TR("Automático"));
 #ifdef XBOXNX_VULKAN
         bool fv = opt_file("vulkan_render.txt"), fd = opt_file("vulkan_directo.txt");
         r = menu_add("Dibujar con Vulkan", true, false);
         if (HIT) opt_file_set("vulkan_render.txt", fv = !fv);
-        MENU_VAL(r, "%s%s", fv ? "sí" : "no", fv != vk ? " (al reabrir XboxNX)" : "");
+        MENU_VAL(r, "%s%s", fv ? TR("sí") : TR("no"), fv != vk ? TR(" (al reabrir XboxNX)") : "");
         r = menu_add("Pantalla directa", fv, false);
         if (HIT && fv) opt_file_set("vulkan_directo.txt", fd = !fd);
-        MENU_VAL(r, "%s%s", fd ? "sí" : "no", fd != dr && fv ? " (al reabrir XboxNX)" : "");
+        MENU_VAL(r, "%s%s", fd ? TR("sí") : TR("no"), fd != dr && fv ? TR(" (al reabrir XboxNX)") : "");
 #else
         (void)vk;
-        MENU_VAL(menu_add("Vulkan", false, false), "solo en XboxNX_vulkan.nro");
+        MENU_VAL(menu_add("Vulkan", false, false), TR("solo en XboxNX_vulkan.nro"));
 #endif
         r = menu_add("Formato", true, false);
         TOGGLE(g_wide);
         MENU_VAL(r, "%s", g_wide ? "16:9" : "4:3");
         r = menu_add("Saltar cuadros", true, false);
         if (HIT) hw_set_frameskip((unsigned)menu_step((int)hw_frameskip(), d, 1, 1, 6)), save = true;
-        if (hw_frameskip() <= 1) MENU_VAL(r, "no"); else MENU_VAL(r, "hasta %u seguidos", hw_frameskip() - 1);
+        if (hw_frameskip() <= 1) MENU_VAL(r, TR("no")); else MENU_VAL(r, TR("hasta %u seguidos"), hw_frameskip() - 1);
         r = menu_add("Contador de FPS", dr, false);
         if (dr) TOGGLE(g_fps_on);
-        MENU_VAL(r, "%s", g_fps_on ? "sí" : "no");
+        MENU_VAL(r, "%s", g_fps_on ? TR("sí") : TR("no"));
         r = menu_add("Brillo", true, false);
         if (HIT) g_brillo = menu_step(g_brillo, d, 5, -50, 50), save = true;
         MENU_VAL(r, "%+d", g_brillo);
@@ -1841,28 +1871,28 @@ static void menu_build(int act)
         MENU_VAL(r, "%d%%", g_contraste);
         r = menu_add("Saturación", true, false);
         if (HIT) g_saturacion = menu_step(g_saturacion, d, 10, 0, 200), save = true;
-        MENU_VAL(r, "%d%%%s", g_saturacion, dr ? " (no en pantalla directa)" : "");
+        MENU_VAL(r, "%d%%%s", g_saturacion, dr ? TR(" (no en pantalla directa)") : "");
         r = menu_add("Gamma", true, false);
         if (HIT) g_gamma = menu_step(g_gamma, d, 10, 50, 200), save = true;
         MENU_VAL(r, "%d%%", g_gamma);
         snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s",
-                 "El formato que ve el juego cambia al arrancarlo otra vez. 2x y 3x se ven mejor pero pueden bajar los FPS.");
+                 TR("El formato que ve el juego cambia al arrancarlo otra vez. 2x y 3x se ven mejor pero pueden bajar los FPS."));
         break;
     }
     case 3: /* Audio */
         r = menu_add("Sonido", true, false);
         if (HIT) sound_set_on(!sound_on());
-        MENU_VAL(r, "%s", sound_on() ? "encendido" : "apagado");
-        MENU_VAL(menu_add("Volumen", false, false), "con los botones de la Switch");
+        MENU_VAL(r, "%s", sound_on() ? TR("encendido") : TR("apagado"));
+        MENU_VAL(menu_add("Volumen", false, false), TR("con los botones de la Switch"));
         r = menu_add("Si el juego va lento", sound_on(), false); /* v0.20.67 */
         if (HIT && sound_on()) sound_set_propio(!sound_propio()), save = true;
-        MENU_VAL(r, "%s", sound_propio() ? "el sonido sigue normal" : "el sonido va lento también");
-        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s", "Si en una escena lenta las voces se adelantan a la imagen, cámbialo.");
+        MENU_VAL(r, "%s", sound_propio() ? TR("el sonido sigue normal") : TR("el sonido va lento también"));
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s", TR("Si en una escena lenta las voces se adelantan a la imagen, cámbialo."));
         break;
     case 4: /* Red */
         r = menu_add("Red del Xbox", true, false);
         if (HIT) net_set_mode((net_mode() + 3 + d) % 3), save = true;
-        MENU_VAL(r, "%s", net_mode() == NET_OFF ? "apagada" : net_mode() == NET_LINK ? "System Link (Wi-Fi)" : "Insignia y System Link");
+        MENU_VAL(r, "%s", net_mode() == NET_OFF ? TR("apagada") : net_mode() == NET_LINK ? "System Link (Wi-Fi)" : TR("Insignia y System Link"));
         {
             char st[160];
             net_status(st, sizeof(st));
@@ -1870,15 +1900,15 @@ static void menu_build(int act)
         }
         MENU_VAL(menu_add("Xbox Live", false, false), "%.70s", kernel_live_info());
         r = menu_add("Preparar Insignia, paso a paso", g_ui.screen == UI_LIBRARY, true); /* v0.20.33 */
-        MENU_VAL(r, g_ui.screen == UI_LIBRARY ? "pulsa A" : "en la biblioteca");
+        MENU_VAL(r, g_ui.screen == UI_LIBRARY ? TR("pulsa A") : TR("en la biblioteca"));
         if (HIT && act == 2 && g_ui.screen == UI_LIBRARY) {
             menu_close();
             preparar_insignia();
             break;
         }
         snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s",
-                 net_mode() == NET_LIVE ? "Vale al volver a abrir el juego. Tus partidas son las mismas con Insignia o sin él."
-                                        : "Vale al volver a abrir el juego.");
+                 net_mode() == NET_LIVE ? TR("Vale al volver a abrir el juego. Tus partidas son las mismas con Insignia o sin él.")
+                                        : TR("Vale al volver a abrir el juego."));
         break;
     default: /* Sistema */
         if (vivo) {
@@ -1894,7 +1924,7 @@ static void menu_build(int act)
             if (sv0 < 0) sv0 = sv;
             r = menu_add("Vértices en la gráfica", fv, false);
             if (HIT && fv) opt_file_set("sin_vertices_gpu.txt", sv = !sv);
-            MENU_VAL(r, "%s%s", sv ? "no" : "sí", (int)sv != sv0 && fv ? " (al reabrir XboxNX)" : "");
+            MENU_VAL(r, "%s%s", sv ? TR("no") : TR("sí"), (int)sv != sv0 && fv ? TR(" (al reabrir XboxNX)") : "");
         }
 #endif
         r = menu_add("Velocidad del procesador", true, false); /* v0.20.69 */
@@ -1902,11 +1932,11 @@ static void menu_build(int act)
         {
             const unsigned *mhz;
             const int n = clocks_escalones(&mhz);
-            MENU_VAL(r, !g_reloj_auto ? "siempre al máximo (%u MHz)" : clocks_otro() ? "la pone sys-clk u otro" : "automática (ahora %u MHz)", mhz[g_relojauto.listo ? g_relojauto.nivel : n - 1]);
+            MENU_VAL(r, !g_reloj_auto ? TR("siempre al máximo (%u MHz)") : clocks_otro() ? TR("la pone sys-clk u otro") : TR("automática (ahora %u MHz)"), mhz[g_relojauto.listo ? g_relojauto.nivel : n - 1]);
         }
         MENU_VAL(menu_add("EEPROM", false, false), "%s", kernel_eeprom_info());
         MENU_VAL(menu_add("Gráficos", false, false), "%s", gpu_info());
-        MENU_VAL(menu_add("Versión", false, false), act_nueva() ? "%s (hay %s: − en la biblioteca)" : "%s", APP_VER, act_nueva());
+        MENU_VAL(menu_add("Versión", false, false), act_nueva() ? TR("%s (hay %s: − en la biblioteca)") : "%s", APP_VER, act_nueva());
         { /* v0.22.0: el cuadro para repetirlo en la PC, sin el volcado entero */
             int cs = hw_capture_state();
             bool puede = g_run.state == RUN_ACTIVE && cs != 1 && cs != 2;
@@ -1921,8 +1951,8 @@ static void menu_build(int act)
             {
                 char et[200];
                 env_texto(et, sizeof(et));
-                MENU_VAL(r, "%.90s", !env_hay() ? "falta github_token.txt" : env_estado() == ENV_ENVIANDO ? "enviando..." :
-                         env_estado() == ENV_NADA ? "pulsa A" : et);
+                MENU_VAL(r, "%.90s", !env_hay() ? TR("falta github_token.txt") : env_estado() == ENV_ENVIANDO ? TR("enviando...") :
+                         env_estado() == ENV_NADA ? TR("pulsa A") : et);
             }
             r = menu_add(g_l3r3 ? "Capturar un cuadro (− y L3 al jugar)" : "Capturar un cuadro", puede, true);
             if (HIT && act == 2 && capture_start(false)) {
@@ -1930,11 +1960,11 @@ static void menu_build(int act)
                 menu_close(); /* el cuadro que sigue */
             }
             const char *nm = strrchr(g_cap_dir, '/');
-            MENU_VAL(r, "%s%s", cs == 1 ? "esperando un cuadro" : cs == 2 ? "capturando..." : cs == 3 ? "guardado: volcados" :
-                     cs < 0 ? "no se pudo (¿SD llena?)" : "pulsa A", cs == 3 && nm ? nm : "");
+            MENU_VAL(r, "%s%s", cs == 1 ? TR("esperando un cuadro") : cs == 2 ? TR("capturando...") : cs == 3 ? TR("guardado: volcados") :
+                     cs < 0 ? TR("no se pudo (¿SD llena?)") : TR("pulsa A"), cs == 3 && nm ? nm : "");
             if (vivo) {
                 r = menu_add("Guardar un volcado (para depurar)", puede, true);
-                MENU_VAL(r, "pulsa A");
+                MENU_VAL(r, TR("pulsa A"));
                 if (HIT && act == 2) {
                     menu_close();
                     volcado();
@@ -1942,7 +1972,7 @@ static void menu_build(int act)
             }
         }
         if (vivo) {
-            snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "El idioma y la región los lee el juego al arrancar.");
+            snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), TR("El idioma y la región los lee el juego al arrancar."));
         }
         break;
     }
@@ -2110,7 +2140,7 @@ int main(int argc, char **argv)
     if (!probar && opt_file("vulkan_render.txt")) {
         opt_file_set("vulkan_render.txt", false);
         remove(GPU_FALLO);
-        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), "Vulkan se cerró al abrir. Esta vez se usa OpenGL, más lento. Para volver a probar: menú, Pantalla, Dibujar con Vulkan.");
+        snprintf(g_ui.last_crash, sizeof(g_ui.last_crash), TR("Vulkan se cerró al abrir. Esta vez se usa OpenGL, más lento. Para volver a probar: menú, Pantalla, Dibujar con Vulkan."));
         probar = true;
     }
 #endif
@@ -2186,7 +2216,8 @@ int main(int argc, char **argv)
     ui_thread_start(); /* etapa 5: la pantalla en el núcleo 2 mientras se juega */
     ajustes_leer(); /* el reloj y los cuadros que dejaste la última vez */
     imagen_aplicar();
-    console_apply(); /* v0.18.84: idioma, región y pantalla */
+    g_idioma_switch = idioma_del_xbox(idioma_switch());
+    idioma_aplicar(); /* v0.20.72; y v0.18.84: idioma, región y pantalla */
     s32 prev_touches = 0;
 
     g_ui.version = APP_VER;
@@ -2495,20 +2526,20 @@ int main(int argc, char **argv)
                     g_ui.run_screen = false;
                     if (g_run.state == RUN_ACTIVE && diag_on()) {
                         diag_full(&g_run, "se salió de la pantalla del juego");
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "Informe listo: switch/XboxNX/diagnostico.txt%s · X: volver",
-                                 env_enviar("L3 y R3: se salió de la pantalla del juego") ? " (y va a tu GitHub)" : "");
+                        snprintf(g_ui.toast, sizeof(g_ui.toast), TR("Informe listo: switch/XboxNX/diagnostico.txt%s · X: volver"),
+                                 env_enviar("L3 y R3: se salió de la pantalla del juego") ? TR(" (y va a tu GitHub)") : "");
                         /* v0.20.49: y lo que se estaba viendo (con Insignia no: ver más abajo) */
                         if (env_hay() && !g_ram_live) {
                             capture_start(true);
                         } else if (env_hay()) {
-                            snprintf(g_ui.toast, sizeof(g_ui.toast), "Van los registros, sin imagen: con Insignia encendido lleva datos "
-                                                                     "de tu cuenta (menú +, Red: apagarla) · X: volver");
+                            snprintf(g_ui.toast, sizeof(g_ui.toast), TR("Van los registros, sin imagen: con Insignia encendido lleva datos "
+                                                                     "de tu cuenta (menú +, Red: apagarla) · X: volver"));
                         }
                     }
                     if (g_game.other && g_run.state == RUN_ACTIVE) {
                         /* v0.20.7: un actualizador que parece pegado: en qué está */
                         parada();
-                        snprintf(g_ui.toast, sizeof(g_ui.toast), "En qué está el programa: switch/XboxNX (parada...txt) · X: volver");
+                        snprintf(g_ui.toast, sizeof(g_ui.toast), TR("En qué está el programa: switch/XboxNX (parada...txt) · X: volver"));
                     }
                     dirty = true;
                 } else {
@@ -2539,7 +2570,7 @@ int main(int argc, char **argv)
                     diag_full(&g_run, g_run.end);
                     env_enviar("el programa se detuvo solo"); /* v0.20.19 */
                     g_ui.run_screen = false;
-                    snprintf(g_ui.toast, sizeof(g_ui.toast), "El programa se detuvo: el motivo quedó en switch/XboxNX (parada...txt)");
+                    snprintf(g_ui.toast, sizeof(g_ui.toast), TR("El programa se detuvo: el motivo quedó en switch/XboxNX (parada...txt)"));
                 }
                 int cs = hw_capture_state();
                 if (g_mira && !g_run.mira) {
@@ -2550,11 +2581,11 @@ int main(int argc, char **argv)
                     /* v0.20.20: con Insignia no: la RAM lleva la identidad de la consola */
                     bool va = cs == 3 && !g_ram_live && env_captura(g_cap_path);
                     snprintf(g_ui.toast, sizeof(g_ui.toast), "%s",
-                             cs == 2 ? "Capturando un cuadro entero... (sigue corriendo, puede tardar)"
-                             : va ? "Cuadro capturado, y va a tu GitHub (tarda un poco)"
-                             : cs == 3 && g_ram_live && env_hay() ? "Guardado en la SD. No se envió: con Insignia encendido lleva datos de tu cuenta (menú +, Red)"
-                             : cs == 3 ? "Cuadro capturado: cuadro.bin y cuadro_ram.bin, en la carpeta del volcado"
-                             : cs < 0 ? "No se pudo capturar el cuadro" : "Esperando el próximo cuadro para capturarlo...");
+                             cs == 2 ? TR("Capturando un cuadro entero... (sigue corriendo, puede tardar)")
+                             : va ? TR("Cuadro capturado, y va a tu GitHub (tarda un poco)")
+                             : cs == 3 && g_ram_live && env_hay() ? TR("Guardado en la SD. No se envió: con Insignia encendido lleva datos de tu cuenta (menú +, Red)")
+                             : cs == 3 ? TR("Cuadro capturado: cuadro.bin y cuadro_ram.bin, en la carpeta del volcado")
+                             : cs < 0 ? TR("No se pudo capturar el cuadro") : TR("Esperando el próximo cuadro para capturarlo..."));
                 }
                 dirty = true;
                 if (k & HidNpadButton_B) {

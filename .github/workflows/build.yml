@@ -65,6 +65,9 @@ jobs:
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/sound_test tests/sound_test.c source/sound.c source/estira.c source/apu/vp/resample.c -lm && ASAN_OPTIONS=detect_leaks=0 ./build-test/sound_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize=alignment -g -Isource -o build-test/arc_test tests/arc_test.c source/descomprime.c source/7z/*.c && ASAN_OPTIONS=allocator_may_return_null=1 timeout 300 python3 tests/arc_test.py ./build-test/arc_test # v0.20.45
           python3 tools/pagina.py --revisa
+          python3 tools/idiomas.py && git diff --exit-code source/idioma_textos.h
+          gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/idioma_test tests/idioma_test.c
+          ./build-test/idioma_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize=alignment -g -Isource -o build-test/recibir_test tests/recibir_test.c source/recibir.c source/descomprime.c source/7z/*.c source/disc.c -lpthread && gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize=alignment -g -Isource -o build-test/mandar_test tests/mandar_test.c source/mandar.c source/recibir.c source/descomprime.c source/7z/*.c source/disc.c -lpthread && timeout 300 python3 tests/recibir_test.py ./build-test/recibir_test ./build-test/mandar_test # v0.20.30, v0.20.38
           sudo apt-get update -qq && sudo apt-get install -y -qq libcurl4-openssl-dev zlib1g-dev qemu-utils
           python3 tests/insignia_datos.py build-test/insignia && node tests/insignia_test.mjs build-test/insignia # v0.20.33
