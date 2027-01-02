@@ -13,6 +13,10 @@ void sound_exit(void);
 /* Encender / apagar (A en el registro, con el juego corriendo). */
 void sound_set_on(bool on);
 bool sound_on(void);
+/* v0.20.67: si el juego va lento, el sonido sigue a su velocidad (true, como en un
+ * Xbox) o va más lento con la imagen (false, como antes). */
+void sound_set_propio(bool on);
+bool sound_propio(void);
 /* v0.20.29: para resumen.txt (muestras por canal; empalmes, cuántos; forzados: los
  * que no pudieron esperar un buen lugar) */
 typedef struct SoundStats {
@@ -28,6 +32,7 @@ const char *sound_info(void);
 unsigned sound_take(int16_t *out, unsigned n);
 /* v0.18.76: la salida estirada (n múltiplo de 256) y meter muestras como el APU. */
 void sound_render_test(int16_t *out, unsigned n);
+void sound_ritmo_test(void); /* v0.20.67: que el chip siga a la salida, como en la Switch */
 void sound_push_test(const int16_t *st, unsigned n);
 #endif
 

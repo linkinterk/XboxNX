@@ -67,7 +67,7 @@ static unsigned char *read_file(const char *path, size_t *len)
 static Game g_game;
 
 #ifndef PREVIEW_VER
-#define PREVIEW_VER "0.20.66" /* la del Makefile: -DPREVIEW_VER */
+#define PREVIEW_VER "0.20.67" /* la del Makefile: -DPREVIEW_VER */
 #endif
 
 /* Una sección del menú: {nombre, valor, "" si se puede cambiar y "-" si no}; como menu_build de main.c */
@@ -266,7 +266,7 @@ int main(int argc, char **argv)
             static const char *const pa[][3] = {{"Resolución interna", "Automática (ahora 1920x1080)", ""}, {"Texturas nítidas a lo lejos", "Automático", ""}, {"Dibujar con Vulkan", "sí", ""},
                                                 {"Pantalla directa", "sí", ""}, {"Formato", "16:9", ""}, {"Saltar cuadros", "no", ""}, {"Contador de FPS", "sí", ""}, {"Brillo", "+0", ""},
                                                 {"Contraste", "100%", ""}, {"Saturación", "100% (no en pantalla directa)", ""}, {"Gamma", "100%", ""}};
-            static const char *const au[][3] = {{"Sonido", "encendido", ""}, {"Volumen", "con los botones de la Switch", "-"}};
+            static const char *const au[][3] = {{"Sonido", "encendido", ""}, {"Volumen", "con los botones de la Switch", "-"}, {"Si el juego va lento", "el sonido sigue normal", ""}};
             static const char *const re[][3] = {{"Red del Xbox", "Insignia y System Link", ""}, {"Estado", "arranca con el juego", "-"}, {"Xbox Live", "se mira al arrancar un juego", "-"},
                                                 {"Preparar Insignia, paso a paso", "pulsa A", "!"}};
             static const char *const si[][3] = {{"Vértices en la gráfica", "sí", ""}, {"EEPROM", "se lee al arrancar un juego", "-"}, {"Gráficos", "Vulkan (vkr de h2nx)", "-"},

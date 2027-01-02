@@ -19,6 +19,8 @@ void apu_set_output(void (*fn)(void *, const int16_t *, unsigned), void *ctx)
     (void)ctx;
 }
 
+void apu_set_ritmo(ApuRitmoFn fn) { (void)fn; } /* v0.20.67: lo prueba ritmo_test */
+
 static int fails;
 #define CHECK(c)                                                                 \
     do {                                                                         \

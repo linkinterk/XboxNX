@@ -258,3 +258,15 @@ tiene acceso directo o las zonas se enciman, devuelven "no" sin tocar nada y sig
 las instrucciones del juego. Para otro juego: buscar en su `perfil.txt` las funciones
 que pesan, y una entrada más en la tabla. En el repo no hay código de ningún juego,
 solo las huellas. `tests/rutinas_test.c` las compara con las mismas cuentas en C.
+
+v0.20.67: el chip de sonido a su ritmo (`source/apu/apu.c`, `adelanta` y `ya_hecho`;
+`source/sound.c`, `falta`). Los cuadros del chip tocaban con la hora del juego, que va
+atrasada si el procesador no llega. Ahora la salida dice cuántas muestras le faltan
+para no quedarse sin sonido, y si al juego todavía no le toca un cuadro, el chip lo
+hace igual (`g_extra` cuenta los que lleva de más). Cuando el juego recupera un atraso
+de golpe, los que ya se hicieron se dejan pasar si a la salida le sobra. Con la hora
+del juego quieta 0,2 s el chip para también. El contador de muestras (XGSCNT) cuenta
+los de más, y nunca va hacia atrás. `apu_calla` lo detiene antes de soltar la RAM al
+cambiar de juego. `tests/ritmo_test.c`: un tono de 440 Hz con el juego al 100, 70 y
+50 % y con parones de 120 ms sale sin un solo empalme; con lo de antes, al 70 %, todo
+el tiempo torcido.

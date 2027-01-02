@@ -39,5 +39,7 @@ void estira_nuevo(Estira *e);
 unsigned estira_cabe(Estira *e);
 int16_t *estira_donde(Estira *e);
 void estira_puso(Estira *e, unsigned n);
+/* v0.20.67: lo que queda por tocar sin tener que repetir nada. */
+unsigned estira_queda(const Estira *e);
 /* EST_TRAMO muestras estéreo. */
 void estira_saca(Estira *e, int16_t *out);

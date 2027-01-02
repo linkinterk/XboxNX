@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.67
+
+- **El sonido ya no se corta ni suena a robot cuando el juego se atrasa.** En todos los juegos, el sonido iba atado a la velocidad del juego: si bajaba al 70 %, faltaba un 30 % del sonido y se rellenaba repitiendo pedacitos, hasta 24 por segundo en GTA San Andreas. Ahora el chip de sonido va a su propio ritmo, como en un Xbox de verdad, y el sonido sale entero y en su tono.
+- **Los parones cortos tampoco cortan el sonido:** si el juego se queda quieto menos de dos décimas de segundo, el chip sigue tocando.
+- **Menú → Audio → Si el juego va lento:** el sonido sigue normal (así viene), o va lento también, como antes. Lo segundo sirve si en una escena lenta las voces se adelantan a la imagen.
+
 ## 0.20.66
 
 - **Max Payne, los tirones en las partes cargadas.** El registro mostró en qué se iba el tiempo cuando bajaba de 30: el juego mueve los huesos y la piel de los personajes con el procesador, y casi la mitad eran unas veinte funciones de cuentas (vector por matriz, matriz por matriz, copiar una matriz tres veces seguidas...). Ahora cada una es una rutina hecha a mano para la Switch, y da **el mismo resultado, bit por bit**. El código que mueve los huesos quedó en menos de la mitad.

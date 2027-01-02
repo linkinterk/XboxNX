@@ -46,7 +46,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.66"
+#define APP_VER   "0.20.67"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -239,6 +239,7 @@ static void ajustes_guardar(void)
         fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
         fprintf(f, "l3r3_datos=%d\n", g_l3r3 ? 1 : 0); /* v0.20.62 */
         fprintf(f, "cafe_visto=%d\n", g_cafe_visto ? 1 : 0); /* v0.20.63 */
+        fprintf(f, "sonido_propio=%d\n", sound_propio() ? 1 : 0); /* v0.20.67 */
         for (unsigned i = 0; i < g_nlimites; i++) { /* v0.20.43 */
             if (g_limites[i].v) {
                 fprintf(f, "limite=%08X:%u\n", g_limites[i].titulo, g_limites[i].v);
@@ -321,6 +322,8 @@ static void ajustes_leer(void)
             g_ui.touch = g_toque = v != 0;
         } else if (sscanf(line, "l3r3_datos=%u", &v) == 1) {
             g_l3r3 = v != 0;
+        } else if (sscanf(line, "sonido_propio=%u", &v) == 1) {
+            sound_set_propio(v != 0);
         } else if (sscanf(line, "cafe_visto=%u", &v) == 1) {
             g_cafe_visto = v != 0;
         } else if (!strncmp(line, "limite=", 7)) { /* v0.20.43: el de antes, para todos los juegos, ya no vale */
@@ -549,6 +552,7 @@ static void load_into_memory(void)
     net_detach(); /* v0.23.0 */
     hw_pfifo_detach(); /* v0.18.79: el hilo del push buffer suelta el juego anterior (antes de soltar su RAM) */
     gpu_ram_suelta(0, VM_RAM_SIZE); /* v0.20.58: lo que falte copiar, ya no */
+    apu_calla(); /* v0.20.67: y el del sonido */
     vm_free(&g_vm);
     memset(&g_load, 0, sizeof(g_load));
     u64 t0 = armGetSystemTick();
@@ -1830,6 +1834,10 @@ static void menu_build(int act)
         if (HIT) sound_set_on(!sound_on());
         MENU_VAL(r, "%s", sound_on() ? "encendido" : "apagado");
         MENU_VAL(menu_add("Volumen", false, false), "con los botones de la Switch");
+        r = menu_add("Si el juego va lento", sound_on(), false); /* v0.20.67 */
+        if (HIT && sound_on()) sound_set_propio(!sound_propio()), save = true;
+        MENU_VAL(r, "%s", sound_propio() ? "el sonido sigue normal" : "el sonido va lento también");
+        snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), "%s", "Si en una escena lenta las voces se adelantan a la imagen, cámbialo.");
         break;
     case 4: /* Red */
         r = menu_add("Red del Xbox", true, false);

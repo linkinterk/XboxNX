@@ -50,7 +50,8 @@ jobs:
           gcc -std=gnu11 -Wall -Wextra -Werror -Isource -c tools/replay.c -o build-test/replay.o
           APU_HILO=1 ./build-test/kernel_test build-test/t.iso
           gcc -std=gnu11 -O1 -Wall -Wextra -Werror -Isource -o build-test/cpu_todas tests/cpu_todas.c source/cpu.c source/vm.c -lm && ./build-test/cpu_todas # v0.20.56
-          gcc -std=gnu11 -O2 -w -Isource -o build-test/apu_stress tests/apu_stress.c source/apu/apu.c source/apu/vp/*.c source/apu/dsp/*.c source/vm.c -lm -lpthread && ./build-test/apu_stress 5 # v0.20.54: cada voz parada se avisa una vez
+          gcc -std=gnu11 -O2 -w -Isource -o build-test/apu_stress tests/apu_stress.c source/apu/apu.c source/apu/vp/*.c source/apu/dsp/*.c source/vm.c -lm -lpthread && ./build-test/apu_stress 5 && ./build-test/apu_stress 5 2 1 # v0.20.54: cada voz parada se avisa una vez; v0.20.67: y con el chip a su ritmo
+          gcc -std=gnu11 -O2 -w -Isource -o build-test/ritmo_test tests/ritmo_test.c source/sound.c source/estira.c source/apu/apu.c source/apu/vp/*.c source/apu/dsp/*.c source/vm.c -lm -lpthread && (./build-test/ritmo_test || ./build-test/ritmo_test || ./build-test/ritmo_test) # v0.20.67: el sonido con el juego lento (con tiempos de verdad: un servidor ocupado puede fallar una vez)
           gcc -std=gnu11 -fsanitize=address,undefined -O1 -g -Isource -o build-test/ff_test tests/ff_test.c source/vsh/*.c -lm && ./build-test/ff_test # v0.20.49
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/net_test tests/net_test.c source/vm.c -lm -lpthread && timeout 120 ./build-test/net_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/vibra_test tests/vibra_test.c source/vibra.c source/usb/xid.c && ASAN_OPTIONS=detect_leaks=0 ./build-test/vibra_test

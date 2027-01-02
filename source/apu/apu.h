@@ -17,6 +17,7 @@ typedef struct ApuStats {
     uint64_t lag_ns;    /* lo atrasado que iba la última vez (tiempo del juego) */
     unsigned logs;
     bool gp_running, ep_running;
+    uint64_t de_mas, ya_hechos; /* v0.20.67: cuadros hechos sin esperar al juego, y los que por eso no se repitieron */
     uint64_t queued; /* v0.22.15: órdenes que quedaron en la cola (antes esperaban el candado) */
 } ApuStats;
 
@@ -48,5 +49,11 @@ const ApuStats *apu_stats(void);
 void apu_diag(char *o, unsigned n);
 unsigned apu_sueltas(const char **foto);
 void apu_set_output(ApuOutFn fn, void *ctx);
+/* v0.20.67: cuántas muestras le faltan a la salida para no quedarse sin sonido
+ * (negativo: le sobran; 0: está bien). Con esto el chip va a su ritmo aunque el
+ * juego se atrase. Se llama desde el hilo de los cuadros. NULL: con el juego. */
+typedef int (*ApuRitmoFn)(void);
+void apu_set_ritmo(ApuRitmoFn fn);
+void apu_calla(void); /* antes de soltar la RAM del juego */
 
 #endif

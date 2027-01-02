@@ -27,6 +27,8 @@
 /* Lo que se puede tocar sin quedarse sin con qué empalmar. */
 static unsigned guardado(const Estira *e) { return e->wr - e->rd > MEZ ? e->wr - e->rd - MEZ : 0; }
 
+unsigned estira_queda(const Estira *e) { return guardado(e); }
+
 void estira_nuevo(Estira *e)
 {
     memset(e, 0, sizeof(*e));

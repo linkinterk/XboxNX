@@ -65,6 +65,8 @@ static void isr(void)
     W(NV_PAPU_FECTL, (R(NV_PAPU_FECTL) & ~0x60u) | 0x80);
     W(NV_PAPU_FECTL, R(NV_PAPU_FECTL) & 0xFFFFFF1F);
 }
+/* v0.20.67: la salida pide 20 ms de más y después le sobran 20 (el chip a su ritmo) */
+static int pide(void) { return now() / 20000000u % 2 ? 256 : -256; }
 int main(int argc, char **argv)
 {
     int secs = argc > 1 ? atoi(argv[1]) : 5;
@@ -74,6 +76,7 @@ int main(int argc, char **argv)
     K->vm = &VM;
     apu_set_threaded(true);
     if (!apu_init(K)) return 1;
+    if (argc > 3) apu_set_ritmo(pide);
     for (int i = 0; i < 64; i++) wr(SGE + i * 8, 0x400000 + i * 4096);
     for (int i = 0; i < 0x40000; i += 4) wr(0x400000 + i, rand());
     W(NV_PAPU_VPVADDR, VBASE); W(NV_PAPU_VPSGEADDR, SGE); W(NV_PAPU_VPSSLADDR, 0x380000);
@@ -142,6 +145,10 @@ int main(int argc, char **argv)
            (unsigned long long)ops, (unsigned long long)traps, (unsigned long long)gpw, (unsigned long long)s->frames,
            (unsigned long long)s->skipped, (unsigned long long)s->queued, (double)total / calls, worst / 1e3);
     printf("interrupciones %llu, sin trampa %llu, soltadas sin aviso %llu\n", (unsigned long long)isrs, (unsigned long long)vacias, (unsigned long long)propias);
+    if (argc > 3) {
+        printf("a su ritmo: %llu cuadros de más, %llu ya hechos\n", (unsigned long long)s->de_mas, (unsigned long long)s->ya_hechos);
+        if (!s->de_mas || !s->ya_hechos) return 1;
+    }
     (void)fixes;
     return traps > 20 ? 0 : 1;
 }

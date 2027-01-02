@@ -48,6 +48,20 @@ static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t g_target_ns; /* con __atomic */
 static bool g_thread_on;
 
+/* v0.20.67: el chip, a su ritmo. En un Xbox el sonido no sabe si el juego se
+ * atrasa: el chip toca 48000 muestras por segundo, pase lo que pase. Aquí sus
+ * cuadros iban con la hora del juego, y con el juego al 70 % faltaba un 30 % del
+ * sonido, que se rellenaba repitiendo pedacitos (24 por segundo en GTA San
+ * Andreas: voz de robot). Ahora, si a la salida le va a faltar sonido, el chip
+ * hace cuadros de más sin esperar al juego; y si después el juego se pone al día
+ * de golpe, los que ya hizo no los repite. Lo pide la salida (sound.c). */
+#define VIVO_NS 200000000u       /* el juego detenido más que esto: el chip también */
+static ApuRitmoFn g_falta;       /* muestras que le faltan a la salida (negativo: le sobran) */
+static int64_t g_extra;          /* cuadros que lleva de más; con __atomic */
+static uint64_t g_visto;         /* la hora del juego la última vez que pasó por aquí; con __atomic */
+static uint64_t g_visto_ant, g_visto_t; /* del hilo de los cuadros: cuándo cambió */
+static bool g_mudo;              /* se va a soltar la RAM del juego: ni un cuadro más */
+
 /* v0.22.15: la cola del procesador de voces. En el Xbox el juego deja sus
  * órdenes en una cola y sigue; aquí cada una tomaba g_mx, que el hilo de los
  * cuadros tiene mientras mezcla las voces: en un combate de Halo 2, hasta el
@@ -253,7 +267,18 @@ static void update_irq(MCPXAPUState *d)
 }
 
 /* XGSCNT: el contador global de muestras a 48 kHz */
-static uint32_t gscnt_now(void) { return (uint32_t)(nc_ke_now_ns() * 6 / 125000); }
+static uint32_t g_gscnt_ult;
+static uint32_t gscnt_now(void)
+{
+    /* v0.20.67: con los cuadros de más, como las voces; y nunca hacia atrás */
+    uint32_t v = (uint32_t)(nc_ke_now_ns() * 6 / 125000 + (uint64_t)__atomic_load_n(&g_extra, __ATOMIC_RELAXED) * 32u);
+    uint32_t u = __atomic_load_n(&g_gscnt_ult, __ATOMIC_RELAXED);
+    if (u - v - 1 < 4800u) {
+        return u;
+    }
+    __atomic_store_n(&g_gscnt_ult, v, __ATOMIC_RELAXED);
+    return v;
+}
 
 static uint64_t regs_read(void *opaque, uint32_t addr, unsigned int size)
 {
@@ -522,6 +547,66 @@ static void se_frame_(MCPXAPUState *d)
 static unsigned g_trampa_cuadros; /* la trampa, confirmada y sin soltar */
 static unsigned g_off_frames; /* cuadros parados con VOICE_OFF esperando */
 
+/* Un cuadro (con g_mx tomado); false: el FE está detenido y no se hizo. */
+static bool un_cuadro(MCPXAPUState *d)
+{
+    if (d->set_irq) {
+        d->set_irq = false;
+        update_irq(d);
+    }
+    /* walk_spin: hasta que el recorrido de las listas termine (lo suelta
+     * mcpx_apu_vp_frame), el juego que detiene el FE lo espera */
+    apu_spin_lock(&d->vp.walk_spin);
+    if (frames_stopped(d)) {
+        apu_spin_unlock(&d->vp.walk_spin);
+        g_en_cuadro = false;
+        return false;
+    }
+    se_frame(d);
+    return true;
+}
+
+/* v0.20.67: la salida se va a quedar sin sonido y al juego no le toca todavía:
+ * un cuadro de más. false: no hizo falta (o el juego está detenido). */
+static bool adelanta(MCPXAPUState *d)
+{
+    ApuRitmoFn falta = __atomic_load_n(&g_falta, __ATOMIC_ACQUIRE);
+    uint64_t v = __atomic_load_n(&g_visto, __ATOMIC_RELAXED), t;
+    if (!falta || !v || g_mudo) {
+        return false;
+    }
+    t = mono_ns();
+    if (v != g_visto_ant) {
+        g_visto_ant = v;
+        g_visto_t = t;
+    }
+    if (t - g_visto_t > VIVO_NS || falta() <= 0) {
+        return false;
+    }
+    g_en_cuadro = true;
+    if (!un_cuadro(d)) {
+        return false;
+    }
+    g_en_cuadro = false;
+    __atomic_fetch_add(&g_extra, 1, __ATOMIC_RELAXED);
+    g_stats.de_mas++;
+    return true;
+}
+
+/* El juego se pone al día y el cuadro que toca ya se hizo antes: se deja pasar,
+ * si a la salida le sobra y nadie espera al chip. */
+static bool ya_hecho(MCPXAPUState *d)
+{
+    ApuRitmoFn falta = __atomic_load_n(&g_falta, __ATOMIC_ACQUIRE);
+    if (!falta || g_extra <= 0 || d->set_irq || __atomic_load_n(&d->gp_boost_frames, __ATOMIC_RELAXED) ||
+        mcpx_apu_vp_off_pending() || frames_stopped(d) || falta() >= 0) {
+        return false;
+    }
+    __atomic_fetch_sub(&g_extra, 1, __ATOMIC_RELAXED);
+    g_stats.ya_hechos++;
+    return true;
+}
+
 /* Los cuadros pendientes hasta now (con g_mx tomado). */
 static void run_frames(MCPXAPUState *d, uint64_t now)
 {
@@ -533,7 +618,11 @@ static void run_frames(MCPXAPUState *d, uint64_t now)
         g_stats.skipped += (now - 100000000ull - g_next_frame_ns) / GP_FRAME_NS;
         __atomic_store_n(&g_next_frame_ns, now - 100000000ull, __ATOMIC_RELAXED);
     }
-    while (g_next_frame_ns <= now && !g_quit) {
+    while (g_next_frame_ns <= now && !g_quit && !g_mudo) {
+        if (ya_hecho(d)) {
+            __atomic_store_n(&g_next_frame_ns, g_next_frame_ns + GP_FRAME_NS, __ATOMIC_RELAXED);
+            continue;
+        }
         g_en_cuadro = g_thread_on;
         __atomic_store_n(&g_next_frame_ns, g_next_frame_ns + GP_FRAME_NS, __ATOMIC_RELAXED);
         uint32_t fectl = d->regs[NV_PAPU_FECTL];
@@ -550,16 +639,7 @@ static void run_frames(MCPXAPUState *d, uint64_t now)
             g_trampa_cuadros = 0;
             mcpx_apu_vp_trampa_otra(d);
         }
-        if (d->set_irq) {
-            d->set_irq = false;
-            update_irq(d);
-        }
-        /* walk_spin: hasta que el recorrido de las listas termine (lo suelta
-         * mcpx_apu_vp_frame), el juego que detiene el FE lo espera */
-        apu_spin_lock(&d->vp.walk_spin);
-        if (frames_stopped(d)) {
-            apu_spin_unlock(&d->vp.walk_spin);
-            g_en_cuadro = false;
+        if (!un_cuadro(d)) {
             /* VOICE_OFF esperando cuadros que no vienen: avisados a los 64 */
             if (!mcpx_apu_vp_off_pending()) {
                 g_off_frames = 0;
@@ -570,7 +650,6 @@ static void run_frames(MCPXAPUState *d, uint64_t now)
             continue;
         }
         g_off_frames = 0;
-        se_frame(d);
         if (g_thread_on && g_next_frame_ns <= __atomic_load_n(&g_target_ns, __ATOMIC_RELAXED)) {
             /* entre cuadro y cuadro, la CPU puede tocar los registros */
             mx_unlock();
@@ -592,7 +671,12 @@ static void *frame_thread(void *arg)
         }
         MCPXAPUState *d = g_state;
         uint64_t target = __atomic_load_n(&g_target_ns, __ATOMIC_RELAXED);
-        if (!d || target < g_next_frame_ns) {
+        if (!d || g_mudo || target < g_next_frame_ns) {
+            if (d && adelanta(d)) {
+                mx_unlock(); /* entre cuadro y cuadro, la CPU */
+                mx_lock();
+                continue;
+            }
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);
             ts.tv_nsec += 2000000; /* a lo más 2 ms dormido (un aviso perdido) */
@@ -642,6 +726,7 @@ static void start_thread(void)
 void apu_tick(Kernel *k)
 {
     g_k = k;
+    __atomic_store_n(&g_visto, k->now_ns, __ATOMIC_RELAXED);
     q_drain(false);
     if (!g_state || k->now_ns < __atomic_load_n(&g_next_frame_ns, __ATOMIC_RELAXED)) {
         return;
@@ -783,6 +868,20 @@ const ApuStats *apu_stats(void)
     return &g_stats;
 }
 
+void apu_set_ritmo(ApuRitmoFn fn) { __atomic_store_n(&g_falta, fn, __ATOMIC_RELEASE); }
+
+/* v0.20.67: antes de soltar la RAM del juego (se abre otro): el hilo de los
+ * cuadros termina el que tenga y no hace más hasta el próximo apu_init. */
+void apu_calla(void)
+{
+    mx_lock();
+    g_mudo = true;
+    while (g_dsp_busy) {
+        pthread_cond_wait(&g_cv_dsp, &g_mx);
+    }
+    mx_unlock();
+}
+
 void apu_set_output(ApuOutFn fn, void *ctx)
 {
     g_out = fn;
@@ -840,6 +939,10 @@ static bool apu_init_locked(Kernel *k)
     memset(d->regs, 0, sizeof(d->regs));
     mcpx_apu_vp_reset(d);
     g_state = d;
+    g_mudo = false;
+    __atomic_store_n(&g_extra, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_visto, 0, __ATOMIC_RELAXED);
+    g_gscnt_ult = 0;
     g_irq = false;
     g_next_frame_ns = GP_FRAME_NS;
     g_off_frames = 0;

@@ -9,7 +9,8 @@
  * 300 ms no). v0.18.76: se estiraba con pedazos de 10 ms, todo el tiempo, y
  * las voces sonaban robóticas. v0.20.29: sale tal cual, y solo cuando falta se
  * repite un ciclo de la onda donde mejor empalma (estira.c). Si el juego se
- * para del todo, se apaga despacio en vez de cortar.
+ * para del todo, se apaga despacio en vez de cortar. v0.20.67: y ya casi nunca
+ * falta: el chip hace lo que la salida necesita aunque el juego vaya lento.
  */
 #include "sound.h"
 #include "estira.h"
@@ -63,6 +64,26 @@ static unsigned ring_take(int16_t *out, unsigned n)
 }
 
 static _Atomic int64_t g_alarga; /* v0.20.50 */
+/* v0.20.67: lo que queda por tocar, para que el chip sepa si tiene que hacer más
+ * aunque el juego vaya atrasado (apu_set_ritmo). */
+static _Atomic uint32_t g_tocado;     /* de lo que entró al anillo, cuánto ya salió */
+static _Atomic int g_meta = 960;      /* lo que quiere tener guardado el estirado */
+static atomic_bool g_propio = true;
+#define MARGEN 768  /* sobre eso, lo que se lleva la consola de una vez (512) y lo que da el chip (256) */
+#define HOLGURA 1200 /* lo que el juego puede adelantarse en un cuadro suyo sin que sobre */
+
+static int falta(void)
+{
+    if (!atomic_load(&g_on) || !atomic_load(&g_propio)) {
+        return 0;
+    }
+    int hay = (int)(atomic_load_explicit(&g_w, memory_order_relaxed) - atomic_load_explicit(&g_tocado, memory_order_acquire));
+    int f = atomic_load(&g_meta) + MARGEN - hay;
+    return f > 0 || f < -HOLGURA ? f : 0;
+}
+
+void sound_set_propio(bool on) { atomic_store(&g_propio, on); }
+bool sound_propio(void) { return atomic_load(&g_propio); }
 /* ---- v0.20.29: si el juego va lento, repetir un ciclo de vez en cuando (estira.c) ---- */
 static Estira s_est;
 
@@ -80,6 +101,8 @@ static void sound_render(int16_t *out, unsigned n)
         estira_saca(&s_est, out + 2 * k);
         atomic_fetch_add(s_est.espera ? &g_silence : &g_out, EST_TRAMO);
     }
+    atomic_store(&g_meta, (int)s_est.meta);
+    atomic_store_explicit(&g_tocado, atomic_load(&g_r) - estira_queda(&s_est), memory_order_release);
     atomic_store(&g_rep, s_est.repetidas), atomic_store(&g_sal, s_est.saltadas);
     atomic_store(&g_alarga, (int64_t)s_est.alarga);
     atomic_store(&g_emp, (uint32_t)s_est.empalmes), atomic_store(&g_forz, (uint32_t)s_est.forzados);
@@ -143,12 +166,15 @@ static void snd_thread(void *arg)
 bool sound_init(void)
 {
     apu_set_output(apu_out, NULL);
+    apu_set_ritmo(falta);
     if (R_FAILED(audoutInitialize())) {
+        apu_set_ritmo(NULL);
         snprintf(g_info, sizeof(g_info), "Sonido: audout no disponible");
         return false;
     }
     if (R_FAILED(audoutStartAudioOut())) {
         audoutExit();
+        apu_set_ritmo(NULL);
         snprintf(g_info, sizeof(g_info), "Sonido: no se pudo empezar");
         return false;
     }
@@ -204,6 +230,7 @@ bool sound_init(void)
 void sound_exit(void) {}
 unsigned sound_take(int16_t *out, unsigned n) { return ring_take(out, n); }
 void sound_render_test(int16_t *out, unsigned n) { sound_render(out, n); }
+void sound_ritmo_test(void) { apu_set_ritmo(falta); }
 void sound_push_test(const int16_t *st, unsigned n) { apu_out(NULL, st, n); }
 
 #endif
