@@ -34,23 +34,51 @@
 #include "sampler.h"
 #include "usb/usb.h"
 
-#define C_BG        HEX(0x121212)
-#define C_SURF      HEX(0x1F1F1F)
-#define C_SURF_HI   HEX(0x262626)
-#define C_SURF_TOP  HEX(0x2F2F2F)
-#define C_VARIANT   HEX(0x2B2B2B)
-#define C_ON        HEX(0xE6E6E6)
-#define C_ON_VAR    HEX(0xB4B8BC)
-#define C_OUTLINE   HEX(0x3A3A3A)
-#define C_GREEN     HEX(0x81C784)
-#define C_GREEN_DK  HEX(0x1B5E20)
-#define C_GREEN_MID HEX(0x2E7D32)
-#define C_ON_GREEN  HEX(0x003A0B)
-#define C_GREEN_BG  HEX(0x23392A)
-#define C_ERROR     HEX(0xEF9A9A)
-#define C_ERROR_BG  HEX(0x3B2222)
-#define C_WARN      HEX(0xFFD54F)
-#define C_WARN_BG   HEX(0x3A3320)
+/* v0.20.80: los colores de cada apariencia (ui_tema). Los nombres son los de la
+ * primera: "green" es el color que resalta. */
+typedef struct Tema {
+    uint32_t bg, surf, surf_hi, surf_top, variant, on, on_var, outline, green, green_dk, green_mid, on_green, green_bg, error, error_bg, warn, warn_bg;
+} Tema;
+
+static const Tema k_temas[UI_TEMAS] = {
+    { /* moderna */
+        .bg = HEX(0x121212), .surf = HEX(0x1F1F1F), .surf_hi = HEX(0x262626), .surf_top = HEX(0x2F2F2F),
+        .variant = HEX(0x2B2B2B), .on = HEX(0xE6E6E6), .on_var = HEX(0xB4B8BC), .outline = HEX(0x3A3A3A),
+        .green = HEX(0x81C784), .green_dk = HEX(0x1B5E20), .green_mid = HEX(0x2E7D32), .on_green = HEX(0x003A0B),
+        .green_bg = HEX(0x23392A), .error = HEX(0xEF9A9A), .error_bg = HEX(0x3B2222), .warn = HEX(0xFFD54F),
+        .warn_bg = HEX(0x3A3320),
+    },
+    { /* retro: una noche de neón */
+        .bg = HEX(0x0F0A24), .surf = HEX(0x1C1440), .surf_hi = HEX(0x281C58), .surf_top = HEX(0x35266F),
+        .variant = HEX(0x2C2060), .on = HEX(0xF3EEFF), .on_var = HEX(0xB9AEE0), .outline = HEX(0x47378C),
+        .green = HEX(0x4DE3F5), .green_dk = HEX(0x5A1B7A), .green_mid = HEX(0xB036C9), .on_green = HEX(0x04202A),
+        .green_bg = HEX(0x173B58), .error = HEX(0xFF9AA8), .error_bg = HEX(0x47183A), .warn = HEX(0xFFC45C),
+        .warn_bg = HEX(0x44301F),
+    },
+};
+static const Tema *T = &k_temas[0];
+
+#define C_BG        (T->bg)
+#define C_SURF      (T->surf)
+#define C_SURF_HI   (T->surf_hi)
+#define C_SURF_TOP  (T->surf_top)
+#define C_VARIANT   (T->variant)
+#define C_ON        (T->on)
+#define C_ON_VAR    (T->on_var)
+#define C_OUTLINE   (T->outline)
+#define C_GREEN     (T->green)
+#define C_GREEN_DK  (T->green_dk)
+#define C_GREEN_MID (T->green_mid)
+#define C_ON_GREEN  (T->on_green)
+#define C_GREEN_BG  (T->green_bg)
+#define C_ERROR     (T->error)
+#define C_ERROR_BG  (T->error_bg)
+#define C_WARN      (T->warn)
+#define C_WARN_BG   (T->warn_bg)
+
+static bool retro(void) { return T == &k_temas[1]; }
+
+void ui_tema(unsigned n) { T = &k_temas[n < UI_TEMAS ? n : 0]; }
 
 /* rejilla de la biblioteca */
 #define GRID_X   40
@@ -134,7 +162,9 @@ const char *ui_hint_at(int x, int y, bool *right)
 
 static void top_bar(const UiState *s, const char *subtitle)
 {
-    gfx_vgradient(0, 0, UI_W, TOPBAR_H, HEX(0x1A1A1A), C_BG);
+    if (!retro()) {
+        gfx_vgradient(0, 0, UI_W, TOPBAR_H, HEX(0x1A1A1A), C_BG);
+    }
     app_logo(40, 18, 48);
     gfx_text(104, 16, 30, C_ON, "XboxNX");
     char chip[48];
@@ -256,10 +286,167 @@ static void card_rect(int i, int first_row, int *x, int *y)
     *y = GRID_Y + row * (CARD_H + GAP);
 }
 
+/* ---- v0.20.80: la apariencia retro ----
+ * Los juegos en una rueda, sobre una noche de neón: el elegido al frente y los
+ * demás a los lados, cada vez más lejos. */
+
+#define HORIZONTE 352
+#define RUEDA_LADOS 3
+
+/* Cuánto se ve la cuadrícula a esa altura (%): detrás del título, casi nada */
+static int suelo(int y) { return y < 470 ? 100 : y > 520 ? 20 : 100 - (y - 470) * 80 / 50; }
+
+/* El paisaje se dibuja una vez y se guarda: la rueda se mueve a 60 por segundo. */
+static void paisaje(void)
+{
+    static uint32_t *hecho;
+    const Gfx *g = gfx_get();
+    if (hecho) {
+        for (int y = 0; y < UI_H; y++) {
+            memcpy(g->px + (size_t)y * (size_t)g->stride, hecho + (size_t)y * UI_W, UI_W * 4);
+        }
+        return;
+    }
+    gfx_vgradient(0, 0, UI_W, HORIZONTE, HEX(0x0B0720), HEX(0x3A1266));
+    gfx_vgradient(0, HORIZONTE, UI_W, UI_H - HORIZONTE, HEX(0x1B0B3A), HEX(0x080515));
+    uint32_t az = 77;
+    for (int i = 0; i < 130; i++) { /* estrellas, más juntas arriba */
+        az = az * 1103515245u + 12345u;
+        const int x = (int)((az >> 8) % UI_W);
+        az = az * 1103515245u + 12345u;
+        const int y = TOPBAR_H + 4 + (int)((az >> 8) % (HORIZONTE - 150)) * (int)((az >> 20) % 100) / 100;
+        gfx_circle(x, y, 1 + (i % 9 == 0), WITH_ALPHA(HEX(0xFFFFFF), 60 + (az >> 24) % 140));
+    }
+    for (int i = 0; i < 70; i++) { /* el resplandor detrás del horizonte */
+        gfx_rect(0, HORIZONTE - i, UI_W, 1, WITH_ALPHA(HEX(0xFF4FB0), (70 - i) * (70 - i) / 60));
+        gfx_rect(0, HORIZONTE + i / 2, UI_W, 1, WITH_ALPHA(HEX(0x4DE3F5), (70 - i) * (70 - i) / 130));
+    }
+    for (int i = 1; i < 16; i++) { /* la cuadrícula del suelo */
+        const int y = HORIZONTE + 1900 / (5 * (16 - i) + 3);
+        gfx_rect(0, y, UI_W, 1, WITH_ALPHA(HEX(0x4DE3F5), (30 + 4 * i) * suelo(y) / 100));
+    }
+    for (int y = HORIZONTE; y < UI_H; y++) {
+        const int lejos = y - HORIZONTE;
+        for (int k = -40; k <= 40; k++) {
+            gfx_rect(UI_W / 2 + k * (26 + lejos * 9 / 10), y, 1, 1, WITH_ALPHA(HEX(0x4DE3F5), (18 + lejos / 5) * suelo(y) / 100));
+        }
+    }
+    gfx_rect(0, HORIZONTE, UI_W, 2, WITH_ALPHA(HEX(0xFFB0E0), 200));
+    hecho = malloc((size_t)UI_W * UI_H * 4);
+    for (int y = 0; hecho && y < UI_H; y++) {
+        memcpy(hecho + (size_t)y * UI_W, g->px + (size_t)y * (size_t)g->stride, UI_W * 4);
+    }
+}
+
+/* A cuántos puestos del frente está el juego i (negativo: a la izquierda). Con
+ * muchos juegos, la rueda da la vuelta. */
+static float rueda_d(const UiState *s, int i)
+{
+    float d = (float)i - s->rueda;
+    const float n = (float)s->ncards;
+    if (s->ncards > UI_RUEDA) {
+        d += d > n / 2 ? -n : d < -n / 2 ? n : 0;
+    }
+    return d;
+}
+
+static void rueda_pos(float d, int *x, int *y, int *lado)
+{
+    static const float cx[] = {0, 262, 448, 578, 690}, tam[] = {256, 172, 122, 86, 60}, pie[] = {430, 408, 394, 384, 378};
+    float a = d < 0 ? -d : d;
+    a = a > 3.999f ? 3.999f : a;
+    const int i = (int)a;
+    const float f = a - (float)i;
+    const float c = cx[i] + (cx[i + 1] - cx[i]) * f, t = tam[i] + (tam[i + 1] - tam[i]) * f, p = pie[i] + (pie[i + 1] - pie[i]) * f;
+    *lado = (int)t;
+    *x = (int)((float)UI_W / 2 + (d < 0 ? -c : c) - t / 2);
+    *y = (int)(p - t);
+}
+
+/* Lo de arriba, al revés y desvaneciéndose, como en un piso que brilla */
+static void reflejo(int x, int y, int w, int alto, unsigned fuerza)
+{
+    const Gfx *g = gfx_get();
+    for (int i = 0; i < alto && y + i < g->h && y - 1 - i >= 0; i++) {
+        const uint32_t a = fuerza * (unsigned)(alto - i) / (unsigned)alto;
+        const uint32_t *de = g->px + (size_t)(y - 1 - i) * (size_t)g->stride;
+        uint32_t *a_donde = g->px + (size_t)(y + i) * (size_t)g->stride;
+        for (int k = x < 0 ? 0 : x; k < x + w && k < g->w; k++) {
+            const uint32_t s = de[k], d = a_donde[k];
+            const uint32_t rb = (((s & 0xFF00FF) * a + (d & 0xFF00FF) * (256 - a)) >> 8) & 0xFF00FF;
+            const uint32_t v = (((s & 0xFF00) * a + (d & 0xFF00) * (256 - a)) >> 8) & 0xFF00;
+            a_donde[k] = rb | v | 0xFF000000u;
+        }
+    }
+}
+
+static void draw_rueda(const UiState *s)
+{
+    for (int vuelta = 2 * (RUEDA_LADOS + 1); vuelta >= 0; vuelta--) { /* del más lejano al del frente */
+        for (int i = 0; i < s->ncards; i++) {
+            const float d = rueda_d(s, i), a = d < 0 ? -d : d;
+            if (a >= (float)RUEDA_LADOS + 0.6f || (int)(a * 2 + 0.5f) != vuelta) {
+                continue;
+            }
+            const UiCard *c = &s->cards[i];
+            int x, y, t;
+            rueda_pos(d, &x, &y, &t);
+            const int r = t / 9;
+            const unsigned sombra = a >= 3 ? 190 : (unsigned)(a * 62);
+            if (i == s->sel) {
+                for (int k = 4; k > 0; k--) {
+                    gfx_rrect_outline(x - 3 * k, y - 3 * k, t + 6 * k, t + 6 * k, r + 3 * k, 3, WITH_ALPHA(C_GREEN, 150 / k));
+                }
+            }
+            thumb(&c->icon, c->title[0] ? c->title : c->file, x, y, t, r);
+            if (sombra) {
+                gfx_rrect(x, y, t, t, r, WITH_ALPHA(HEX(0x120A2E), sombra));
+            }
+            reflejo(x - 1, y + t + (i == s->sel ? 12 : 2), t + 2, t / 4, a < 1 ? 90 : 60);
+        }
+    }
+    const UiCard *c = &s->cards[s->sel];
+    char l[128], reg[24], sz[24];
+    gfx_text_fit((UI_W - 1000) / 2 + (1000 - (gfx_text_width(36, c->title[0] ? c->title : c->file) > 1000 ? 1000 : gfx_text_width(36, c->title[0] ? c->title : c->file))) / 2,
+                 512, 36, 1000, C_ON, c->title[0] ? c->title : c->file);
+    if (c->ok) {
+        region_text(c->region, reg, sizeof(reg));
+        snprintf(l, sizeof(l), "%08X  ·  %s  ·  v%u", (unsigned)c->title_id, reg, (unsigned)c->version);
+        gfx_text_center(0, UI_W, 562, 19, C_ON_VAR, l);
+    } else {
+        gfx_text_center(0, UI_W, 562, 19, C_ERROR, c->error[0] ? c->error : "No se pudo leer");
+    }
+    fmt_size(c->size, sz, sizeof(sz));
+    int w = chip_w(sz) + (c->kind ? chip_w(c->kind) + 8 : 0) + (c->dir[0] ? chip_w("USB") + 8 : 0), x = (UI_W - w) / 2;
+    if (c->kind) {
+        chip(x, 600, c->kind, C_GREEN_BG, C_GREEN);
+        x += chip_w(c->kind) + 8;
+    }
+    chip(x, 600, sz, C_VARIANT, C_ON_VAR);
+    if (c->dir[0]) {
+        chip(x + chip_w(sz) + 8, 600, "USB", C_VARIANT, C_ON);
+    }
+    snprintf(l, sizeof(l), "%d / %d", s->sel + 1, s->ncards);
+    gfx_text(UI_W - 40 - gfx_text_width(18, l), 606, 18, C_ON_VAR, l);
+}
+
 int ui_card_at(const UiState *s, int px, int py)
 {
     if (s->screen != UI_LIBRARY) {
         return -1;
+    }
+    if (retro()) { /* el que está más al frente */
+        int mejor = -1;
+        float md = (float)RUEDA_LADOS + 0.6f;
+        for (int i = 0; i < s->ncards; i++) {
+            const float d = rueda_d(s, i), a = d < 0 ? -d : d;
+            int x, y, t;
+            rueda_pos(d, &x, &y, &t);
+            if (a < md && px >= x && px < x + t && py >= y && py < y + t) {
+                md = a, mejor = i;
+            }
+        }
+        return mejor;
     }
     for (int i = s->first_row * UI_COLS; i < s->ncards && i < (s->first_row + UI_ROWS_VISIBLE) * UI_COLS; i++) {
         int x, y;
@@ -342,6 +529,11 @@ static void draw_library(const UiState *s)
         return;
     }
 
+    if (retro()) { /* v0.20.80 */
+        draw_rueda(s);
+        library_bar(true);
+        return;
+    }
     for (int i = s->first_row * UI_COLS; i < s->ncards && i < (s->first_row + UI_ROWS_VISIBLE) * UI_COLS; i++) {
         int x, y;
         card_rect(i, s->first_row, &x, &y);
@@ -3052,7 +3244,13 @@ void ui_draw(const UiState *s)
 {
     g_nhit = 0;
     if (!(s->screen == UI_RUN && s->run_screen)) {
-        gfx_clear(C_BG); /* la pantalla del Xbox se borra sola (en negro) */
+        if (retro() && s->screen == UI_LIBRARY) {
+            paisaje();
+        } else if (retro()) {
+            gfx_vgradient(0, 0, UI_W, UI_H, HEX(0x0B0720), HEX(0x1F0D42));
+        } else {
+            gfx_clear(C_BG); /* la pantalla del Xbox se borra sola (en negro) */
+        }
     }
     switch (s->screen) {
     case UI_LOADING: draw_loading(s); break;

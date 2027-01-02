@@ -641,3 +641,6 @@ juego al %.0f%%|game at %.0f%%|jogo a %.0f%%|jeu à %.0f%%|gioco al %.0f%%|Spiel
 12 horas|12|24|24|24|24
 a. m.|AM
 p. m.|PM
+Apariencia|Look|Aparência|Apparence|Aspetto|Aussehen
+Moderna|Modern|Moderna|Moderne|Moderno|Modern
+Retro|Retro|Retrô|Rétro|Retrò|Retro

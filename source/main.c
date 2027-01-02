@@ -7,6 +7,7 @@
  * Basado en hakuX (https://github.com/rfandango/hakuX), GPL-3.0-or-later.
  */
 #include <dirent.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,7 +50,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.79"
+#define APP_VER   "0.20.80"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -223,6 +224,7 @@ static void limite_poner(unsigned titulo, unsigned v)
 
 static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
+static unsigned g_tema; /* v0.20.80: 0, moderna; 1, retro */
 static bool g_reloj_auto = true; /* v0.20.69: el procesador, solo lo que haga falta */
 static RelojAuto g_relojauto;
 static RelojGpu g_relojgpu; /* v0.20.78 */
@@ -265,6 +267,7 @@ static void ajustes_guardar(void)
         fprintf(f, "tocar_datos=%d\n", g_toque ? 1 : 0); /* v0.20.32 */
         fprintf(f, "l3r3_datos=%d\n", g_l3r3 ? 1 : 0); /* v0.20.62 */
         fprintf(f, "cafe_visto=%d\n", g_cafe_visto ? 1 : 0); /* v0.20.63 */
+        fprintf(f, "tema=%u\n", g_tema); /* v0.20.80 */
         fprintf(f, "reloj_auto=%d\n", g_reloj_auto ? 1 : 0); /* v0.20.69 */
         fprintf(f, "aire_caliente=%d\n", g_aire ? 1 : 0); /* v0.20.75 */
         fprintf(f, "sonido_propio=%d\n", sound_propio() ? 1 : 0); /* v0.20.67 */
@@ -358,6 +361,8 @@ static void ajustes_leer(void)
             g_l3r3 = v != 0;
         } else if (sscanf(line, "aire_caliente=%u", &v) == 1) { /* v0.20.75 */
             g_aire = v != 0;
+        } else if (sscanf(line, "tema=%u", &v) == 1 && v < UI_TEMAS) { /* v0.20.80 */
+            g_tema = v;
         } else if (sscanf(line, "reloj_auto=%u", &v) == 1) {
             g_reloj_auto = v != 0;
         } else if (sscanf(line, "sonido_propio=%u", &v) == 1) {
@@ -1299,6 +1304,7 @@ static void usb_cambio(void)
         }
     }
     g_ui.first_row = 0;
+    g_ui.rueda = (float)g_ui.sel;
     keep_visible();
 }
 
@@ -1344,7 +1350,32 @@ static void scan_games(void)
     g_ui.ncards = g_ncards;
     g_ui.sel = 0;
     g_ui.first_row = 0;
+    g_ui.rueda = 0;
     g_ui.screen = UI_LIBRARY;
+}
+
+/* v0.20.80: la rueda de juegos, hacia el elegido. false: ya llegó */
+static bool rueda_gira(int sel)
+{
+    static u64 antes;
+    const u64 ya = armGetSystemTick();
+    float ms = (float)(armTicksToNs(ya - antes) / 1000) / 1000.0f;
+    antes = ya;
+    const float n = (float)g_ncards;
+    const bool vuelta = g_ncards > UI_RUEDA; /* con muchos, por el lado más corto */
+    float d = (float)sel - g_ui.rueda;
+    d += !vuelta ? 0 : d > n / 2 ? -n : d < -n / 2 ? n : 0;
+    if (d == 0) {
+        return false;
+    }
+    ms = ms > 33 ? 16 : ms; /* estaba quieta */
+    if (fabsf(d) < 0.004f) {
+        g_ui.rueda = (float)sel;
+        return true;
+    }
+    g_ui.rueda += d * (1.0f - expf(-ms / 75.0f));
+    g_ui.rueda += !vuelta ? 0 : g_ui.rueda < -0.5f ? n : g_ui.rueda >= n - 0.5f ? -n : 0;
+    return true;
 }
 
 static void keep_visible(void)
@@ -1946,6 +1977,13 @@ static void menu_build(int act)
                 MENU_VAL(r, TR("el de %s Insignia (%s)"), pa.con ? TR("con") : TR("sin"), fe);
                 snprintf(g_ui.menu_note, sizeof(g_ui.menu_note), TR("%.40s tiene dos avances: con ← y → cambias entre los dos. No se borra ninguno."), g_cards[g_ui.sel].title);
             }
+            r = menu_add("Apariencia", true, false); /* v0.20.80 */
+            if (HIT) {
+                g_tema = (g_tema + UI_TEMAS + (unsigned)d) % UI_TEMAS, save = true;
+                ui_tema(g_tema);
+                g_ui.rueda = (float)g_ui.sel;
+            }
+            MENU_VAL(r, "%s", g_tema ? TR("Retro") : TR("Moderna"));
             save |= fila_idioma_menu(act && sel == g_ui.menu_n, d);
             r = menu_add("Idioma del Xbox", true, false);
             save |= fila_idioma(r, HIT, d);
@@ -2469,7 +2507,7 @@ int main(int argc, char **argv)
     clocks_raise(); /* CPU 1785 MHz, memoria 1600, GPU de juego (al salir, como estaban) */
     sound_init(); /* 3h: el audio del Xbox por la Switch */
     ui_thread_start(); /* etapa 5: la pantalla en el núcleo 2 mientras se juega */
-    ajustes_leer(); /* el reloj y los cuadros que dejaste la última vez */
+    ajustes_leer(); ui_tema(g_tema); /* el reloj y los cuadros que dejaste la última vez */
     imagen_aplicar();
     g_idioma_switch = idioma_del_xbox(idioma_switch());
     idioma_aplicar(); /* v0.20.72; y v0.18.84: idioma, región y pantalla */
@@ -2666,7 +2704,13 @@ int main(int argc, char **argv)
         case UI_LIBRARY: {
             int n = g_ncards;
             int sel = g_ui.sel;
-            if (n > 0) {
+            if (g_tema && n > 0) { /* v0.20.80: la rueda; arriba y abajo, de cinco en cinco */
+                sel += (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0;
+                sel = sel < 0 ? n - 1 : sel >= n ? 0 : sel;
+                sel += (k & HidNpadButton_AnyDown) ? 5 : (k & HidNpadButton_AnyUp) ? -5 : 0;
+                sel = sel < 0 ? 0 : sel >= n ? n - 1 : sel;
+                dirty |= rueda_gira(sel);
+            } else if (n > 0) {
                 if (k & HidNpadButton_AnyRight) {
                     sel = sel + 1 < n ? sel + 1 : sel;
                 }

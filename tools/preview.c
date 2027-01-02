@@ -68,7 +68,7 @@ static unsigned char *read_file(const char *path, size_t *len)
 static Game g_game;
 
 #ifndef PREVIEW_VER
-#define PREVIEW_VER "0.20.79" /* la del Makefile: -DPREVIEW_VER */
+#define PREVIEW_VER "0.20.80" /* la del Makefile: -DPREVIEW_VER */
 #endif
 
 /* Una sección del menú: {nombre, valor, "" si se puede cambiar y "-" si no}; como menu_build de main.c */
@@ -267,8 +267,31 @@ int main(int argc, char **argv)
     ui_draw(&s);
     save(argv[3], "43_usb_falta");
     s.usb_falta = false, s.usb_sale = 0;
+    ui_tema(1); /* v0.20.80 */
+    for (int i = 0; i < 5; i++) {
+        char nom[40];
+        s.sel = i, s.rueda = (float)i;
+        ui_draw(&s);
+        snprintf(nom, sizeof(nom), "50_retro_%d", i);
+        save(argv[3], nom);
+    }
+    s.sel = 2, s.rueda = 1.4f;
+    ui_draw(&s);
+    save(argv[3], "50_retro_girando");
+    s.ncards = 0;
+    ui_draw(&s);
+    save(argv[3], "51_retro_vacia");
+    s.ncards = 5;
+    s.screen = UI_LOADING;
+    ui_draw(&s);
+    save(argv[3], "52_retro_cargando");
+    s.screen = UI_LIBRARY;
+    s.sel = 0;
+    if (!getenv("RETRO")) {
+        ui_tema(0);
+    }
     { /* v0.20.22: la configuración (+ y −), y dónde se toca la barra de abajo */
-        static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Idioma de XboxNX", "Español"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
+        static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Apariencia", "Moderna"}, {"Idioma de XboxNX", "Español"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
                                            {"Actualizar XboxNX", "tienes la " PREVIEW_VER}, {"Datos del juego elegido", "pulsa A"},
                                            {"Pruebas de la consola", "pulsa A"}, {"Invitar un cafecito", "pulsa A"}};
         bool d;

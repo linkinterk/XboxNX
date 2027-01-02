@@ -638,4 +638,7 @@ static const char *const k_textos[][6] = {
     {"12 horas", "12", "24", "24", "24", "24"},
     {"a. m.", "AM", 0, 0, 0, 0},
     {"p. m.", "PM", 0, 0, 0, 0},
+    {"Apariencia", "Look", "Aparência", "Apparence", "Aspetto", "Aussehen"},
+    {"Moderna", "Modern", "Moderna", "Moderne", "Moderno", "Modern"},
+    {"Retro", "Retro", "Retrô", "Rétro", "Retrò", "Retro"},
 };

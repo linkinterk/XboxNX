@@ -2,6 +2,12 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.80
+
+- **Dos apariencias para elegir: Moderna y Retro.** En Menú → General → Apariencia. Moderna es la de siempre. Retro es nueva y propia de XboxNX: una noche de neón, con tus juegos en una rueda y el elegido al frente. Con ← y → gira, y con ↑ y ↓ salta de cinco en cinco. También se toca. Los colores cambian en todas las pantallas y en el menú dentro del juego.
+
+*Two looks to choose from in Settings → General → Look: Modern (the usual one) and the new Retro, a neon night with your games on a carousel.*
+
 ## 0.20.79
 
 - **Juegos desde una memoria USB.** Conecta una memoria, un disco o un lector de tarjetas al puerto USB-C (con un adaptador OTG) o a los de la base, y las ISO que tenga salen en la biblioteca con la marca **USB**, junto a las de la SD. Se juegan desde ahí, sin copiarlas.

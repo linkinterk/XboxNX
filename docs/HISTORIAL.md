@@ -359,3 +359,7 @@ mucho, las que suenan a juegos antes) y le pone un número a cada conexión (`me
 mismo tamaño, la abre y repite la lectura. Dormir la consola es eso mismo. El aviso lo dibuja `usb_vuelta` (`source/main.c`), desde dentro de la lectura si leía
 el hilo principal. Con FatFs, un salto dentro de un archivo recorría su cadena en la FAT desde el principio (4 GB en FAT32: 1024 lecturas de un sector); ahora,
 la lista de tramos al abrir, leída de 32 KB en 32 KB. Probado en qemu con imágenes de mkfs.vfat y mkfs.exfat y el archivo en 480 tramos.
+
+v0.20.80: apariencias. Los `C_*` de `source/ui.c` salen de `k_temas` (`ui_tema`); la retro cambia además el fondo (`paisaje`, se dibuja una vez y se copia) y
+la biblioteca (`draw_rueda`; `rueda_d` es la distancia al frente, y con más de `UI_RUEDA` juegos da la vuelta). `rueda_gira` (`source/main.c`) mueve
+`UiState.rueda` hacia el elegido con la mitad del camino cada 52 ms. Es un diseño propio: no se parece al menú del Xbox, que es de Microsoft.

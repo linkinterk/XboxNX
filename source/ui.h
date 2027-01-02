@@ -43,6 +43,11 @@ typedef struct UiMenuRow {
     bool action; /* A la ejecuta (si no, ←/→ la cambian) */
 } UiMenuRow;
 
+/* v0.20.80: la apariencia: 0, moderna (la de siempre); 1, retro */
+#define UI_TEMAS 2
+#define UI_RUEDA 7 /* los que caben en la rueda; con más, da la vuelta */
+void ui_tema(unsigned n);
+
 typedef struct UiState {
     UiScreen screen;
     const char *version;
@@ -83,6 +88,7 @@ typedef struct UiState {
     int menu_tab, menu_row, menu_n;
     UiMenuRow menu_rows[UI_MENU_ROWS];
     char menu_note[260];
+    float rueda;             /* v0.20.80: por dónde va la rueda de juegos (retro), hacia sel */
     volatile bool usb_falta; /* v0.20.79: el juego espera a que vuelva su memoria USB */
     unsigned usb_sale;       /* ...y cuánto llevan apretando B para dejarlo, de 0 a 100 */
     char toast[300];         /* un aviso en el registro (el volcado) */
