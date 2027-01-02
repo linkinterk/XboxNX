@@ -1961,10 +1961,10 @@ void gvk_perf_text(char *out, size_t n)
     double dt = p_t ? (double)(t - p_t) : 0, fr = f ? f : 1;
     if (dt > 0 && a.gpu_n != p.gpu_n) {
         snprintf(out, n, "La gráfica: %.1f ms por cuadro (el peor %.1f) · su hilo: esperándola %.0f%%, mandándole %.0f%%, pantalla %.0f%% · "
-                         "por cuadro: %.0f dibujos, %.1f pases, %.1f cambios de uso, %.1f copias de lo dibujado (y %u leídas sin copiar) · %u partes de más · %u dibujos con el pipeline sin hacer",
+                         "por cuadro: %.0f dibujos, %.1f pases, %.1f cambios de uso, %.1f copias de lo dibujado (y %u leídas sin copiar) · %u partes de más · %u dibujos con el pipeline sin hacer (%u dejados para después)",
                  (double)(a.gpu_ns - p.gpu_ns) / 1e6 / (a.gpu_n - p.gpu_n), a.gpu_max_us / 1e3, 100.0 * (double)(a.wait_ns - p.wait_ns) / dt,
                  100.0 * (double)(a.submit_ns - p.submit_ns) / dt, 100.0 * (double)(a.screen_ns - p.screen_ns) / dt, d / fr,
-                 (a.passes - p.passes) / fr, (a.barriers - p.barriers) / fr, (a.copies - p.copies) / fr, a.live - p.live, s, a.interp - p.interp);
+                 (a.passes - p.passes) / fr, (a.barriers - p.barriers) / fr, (a.copies - p.copies) / fr, a.live - p.live, s, a.interp - p.interp, a.dejados - p.dejados);
     }
     p = a, p_t = t, p_frame = s_frame, p_draws = g_st->draws, p_splits = g_st->splits;
 }

@@ -123,6 +123,7 @@ jobs:
         run: |
           export CPU_NAN_X86=1 # el signo de los NaN, solo en las pruebas (cuesta velocidad)
           CPU_JIT=1 python3 tests/block_seq.py ./cpu_diff_arm 3000 3
+          for k in 1 4 9 15 27; do CPU_CRUZA=$k CPU_JIT=1 python3 tests/block_seq.py ./cpu_diff_arm 600 $k || exit 1; done # v0.20.76: entre dos páginas
           CPU_JIT=1 CPU_BLOQUES=1 CPU_BLOQUES_N=1000 python3 tests/fp_diff.py ./cpu_diff_arm 2000 8
           CPU_JIT=1 CPU_BLOQUES=1 CPU_BLOQUES_N=1000 python3 tests/flags_pair.py ./cpu_diff_arm 3000 8
           mkdir -p a64

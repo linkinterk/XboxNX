@@ -775,12 +775,30 @@ static bool mirando_la_hora(Kernel *k)
            hw_pace_lag(k->now_ns, &atras);
 }
 
+/* v0.20.76: y mientras da vueltas preguntando por el mando sin dibujar nada. Doom 3, al
+ * abrir, lo hace por un segundo y medio de su reloj, tres millones de veces por segundo:
+ * su reloj iba al 15 %, y eran 13 segundos de pantalla negra. Cada pregunta sube y baja el
+ * nivel de interrupción una vez; jugando, ningún juego pasa de la quinta parte. */
+#define GIRA_MIRA_NS 4000000u
+static bool dando_vueltas(Kernel *k, uint64_t t)
+{
+    if (!k->baja_t || t < k->baja_t) {
+        k->baja_t = t, k->baja_n = k->bajadas;
+    } else if (t - k->baja_t >= GIRA_MIRA_NS) {
+        k->baja_gira = (uint64_t)(k->bajadas - k->baja_n) * 1000u > t - k->baja_t; /* más de una por microsegundo */
+        k->baja_t = t, k->baja_n = k->bajadas;
+    }
+    int64_t atras;
+    return k->baja_gira && hw_stats()->last.draws <= VIDEO_DIBUJOS && hw_pace_lag(k->now_ns, &atras);
+}
+
 /* true: con lo que se sumó ya pasó la hora de algo (un vblank, una espera) */
 bool kps_carga_reloj(Kernel *k, uint64_t (*ahora)(void))
 {
     uint64_t t = ahora(), toca;
     bool paso = false;
-    if (!cargando(k) && !viendo_video(k, t) && !mirando_la_hora(k)) {
+    const bool gira = dando_vueltas(k, t);
+    if (!cargando(k) && !viendo_video(k, t) && !mirando_la_hora(k) && !gira) {
         k->carga_real = 0;
         return false;
     }

@@ -2955,7 +2955,7 @@ static void xmv_tests(void)
 static void reloj_tests(const char *iso)
 {
     const uint32_t KI = SCRATCH + 0x640, FIN = SCRATCH + 0x568, NISR = SCRATCH + 0x500;
-    for (int modo = 0; modo < 5; modo++) { /* 4: como 3, con rdtsc */
+    for (int modo = 0; modo < 6; modo++) { /* 4: como 3, con rdtsc; 5: v0.20.76, dando vueltas (Doom 3 al abrir) */
         g_pc = 0;
         uint32_t isr = here();
         mov_mem_imm(0xFD600100u, 1);                 /* PCRTC_INTR_0: atendido */
@@ -2969,7 +2969,7 @@ static void reloj_tests(const char *iso)
         kcall("KeConnectInterrupt");
         mov_mem_imm(0xFD000140u, 1);                 /* PMC_INTR_EN_0 */
         mov_mem_imm(0xFD600140u, 1);                 /* PCRTC_INTR_EN_0: el vblank */
-        if (modo >= 3) {
+        if (modo == 3 || modo == 4) {
             uint32_t l = here();
             if (modo == 3) {
                 push(SCRATCH + 0x3D0);
@@ -3026,6 +3026,7 @@ static void reloj_tests(const char *iso)
         RunState st = RUN_ACTIVE;
         while (st == RUN_ACTIVE && dt < 5000000000u) {
             k.video_visto = modo == 2;
+            k.bajadas += modo == 5 ? 60000000u : 0; /* las de KfLowerIrql, sin esperar a darlas */
             st = runner_slice(&g_run, 100000);
             dt = prof_now_ns() - t0;
         }
@@ -3034,10 +3035,10 @@ static void reloj_tests(const char *iso)
         if (modo == 0) {
             printf("3k cargando con el juego por delante: %.0f ms (%u vblanks)", ms, (unsigned)(hw_stats()->vblanks - v0));
             CHECK(ms < 4000); /* antes, nunca (holgado: con ASan) */
-        } else if (modo == 2) {
-            printf("  un video con el procesador ocupado: %.0f ms, %.0f del juego\n", ms, juego);
+        } else if (modo == 2 || modo == 5) {
+            printf(modo == 2 ? "  un video con el procesador ocupado: %.0f ms, %.0f del juego\n" : "  dando vueltas: %.0f ms, %.0f del juego\n", ms, juego);
             CHECK(ms > 100 ? juego > ms * 0.7 && juego < ms * 1.1 + 5 : true); /* antes, 8 ms */
-        } else if (modo >= 3) {
+        } else if (modo == 3 || modo == 4) {
             printf(modo == 4 ? "  y si la lee con rdtsc: %.0f ms, %.0f del juego (%u veces)\n" :
                    "  un logo que pide la hora sin parar: %.0f ms, %.0f del juego (%u veces)\n", ms, juego, k.horas);
             CHECK(ms > 300 && ms < 1500 && juego > ms * 0.6 && juego < ms * 1.1 + 5); /* antes, 10 veces más */

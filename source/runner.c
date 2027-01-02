@@ -273,6 +273,7 @@ static bool kernel_fast(Cpu *c, unsigned ord)
             c->r[R_ESP] = at + 4 + pop4;
             r->counts[ord]++;
             r->kfast_ps++;
+            k->bajadas += ord == 161;
             return true;
         }
     }

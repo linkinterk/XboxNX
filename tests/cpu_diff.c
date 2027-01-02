@@ -37,7 +37,9 @@ static size_t unhex(const char *s, uint8_t *out, size_t cap)
 int main(void)
 {
     static Vm vm;
-    if (!vm_init(&vm) || !vm_alloc_at(&vm, CODE_VA, 0x1000) || !vm_alloc_at(&vm, MEM_VA, 0x2000) ||
+    /* v0.20.76: CPU_CRUZA=k: el código, a k bytes del final de su página (sigue en la otra) */
+    const uint32_t code_va = CODE_VA + (getenv("CPU_CRUZA") ? 0x1000u - (uint32_t)atoi(getenv("CPU_CRUZA")) : 0);
+    if (!vm_init(&vm) || !vm_alloc_at(&vm, CODE_VA, 0x2000) || !vm_alloc_at(&vm, MEM_VA, 0x2000) ||
         !vm_alloc_at(&vm, STACK_VA - 0x1000, 0x2000)) {
         return 1;
     }
@@ -61,10 +63,10 @@ int main(void)
         uint8_t code[256] = {0}, mem[MEM_LEN];
         size_t n = unhex(code_hex, code, sizeof(code));
         unhex(mem_hex, mem, MEM_LEN);
-        uint8_t fill[0x1000];
+        static uint8_t fill[0x2000];
         memset(fill, 0x90, sizeof(fill));
         vm_write(&vm, CODE_VA, fill, sizeof(fill));
-        vm_write(&vm, CODE_VA, code, n);
+        vm_write(&vm, code_va, code, n);
         /* v0.18.87: la página entera igual en cada caso (los operandos de
          * dirección fija leen fuera de MEM_LEN: antes quedaba lo del caso anterior) */
         /* v0.18.88: dos páginas (con la memoria plana, cruzar a una sin mapear
@@ -83,7 +85,7 @@ int main(void)
             c.r[i] = r[i];
         }
         c.flags = r[8];
-        c.eip = CODE_VA;
+        c.eip = code_va;
         /* CPU_BLOQUES=1: por los bloques decodificados (cpu_run de a una) */
         static void *blocks;
         c.use_blocks = getenv("CPU_BLOQUES") != NULL;
@@ -95,7 +97,7 @@ int main(void)
         if (st == CPU_LIMIT) {
             st = CPU_RUNNING;
         }
-        for (int steps = 0; multi[0] == 'm' && st == CPU_RUNNING && c.eip != CODE_VA + n && steps < 256; steps++) {
+        for (int steps = 0; multi[0] == 'm' && st == CPU_RUNNING && c.eip != code_va + n && steps < 256; steps++) {
             st = c.use_blocks ? cpu_run(&c, 1) : cpu_step(&c);
             if (st == CPU_LIMIT) {
                 st = CPU_RUNNING;

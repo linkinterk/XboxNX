@@ -1954,6 +1954,23 @@ static void spec_words(const VkrContext *c, const VkrDrawState *st, uint32_t *w)
 
 #define KEY_VOL (1u << 20)              /* XboxNX: key[7]: the VOL shader */
 #define KEY_EYE (1u << 21)              /* and the EYE one */
+/* XboxNX v0.20.76: key[8]: no fragment shader at all. A draw that writes no colour and
+ * cannot drop a pixel: the shadow volumes (Doom 3: hundreds a frame, one over another,
+ * the whole screen), the depth passes. It ran the game's combiners on every pixel for
+ * nothing; and nothing to compile but the vertices. */
+#define SPEC_NADA 2u
+static int sin_color(const VkrContext *c, const VkrDrawState *st, const uint32_t *key)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("XBOXNX_SIN_COLOR"); /* tests: 0: as before */
+        on = !(e && *e == '0');
+    }
+    /* nothing written: no mask, or added zero times (RenderWare's shadow volumes) */
+    const int nada = !st->write_mask || (st->blend_enable && !st->blend_src && st->blend_dst == 1 && st->blend_eq == 0x8006);
+    return on && nada && (!st->alpha_func || st->alpha_func == 0x207u) && !(st->u.alpha_kill & 15u)
+           && !st->clip2d && !(key[7] & (1u | 16u)) && !c->squeeze_all && (c->squeeze2d == 1.0f || c->squeeze2d == 0.0f);
+}
 static uint32_t pipe_hash(const uint32_t *key)
 {
     uint32_t h = 2166136261u, i;
@@ -2020,6 +2037,7 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
     spi.mapEntryCount = VKR_SPEC_WORDS; spi.pMapEntries = sme;
     spi.dataSize = VKR_SPEC_WORDS * sizeof key[0]; spi.pData = key + 8;
     stg[1].pSpecializationInfo = &spi;
+    if (key[8] == SPEC_NADA) stg[1].pSpecializationInfo = NULL;
     if (c->fs_spec && key[8] == 1u && !(key[7] & (KEY_VOL | KEY_EYE))) {   /* h2nx: specialized at build time (gen_spec_frag.py) */
         uint32_t m = (key[7] & 16u) ? 4u + (uint32_t)w_buffer : (key[7] & 64u) ? 2u + (uint32_t)w_buffer
                                                                                : (uint32_t)w_buffer;
@@ -2084,7 +2102,7 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
     ri.depthAttachmentFormat = c->depth_fmt;
     if (c->has_stencil)
         ri.stencilAttachmentFormat = c->depth_fmt;
-    pi.pNext = &ri; pi.stageCount = 2; pi.pStages = stg;
+    pi.pNext = &ri; pi.stageCount = key[8] == SPEC_NADA ? 1 : 2; pi.pStages = stg;
     pi.pVertexInputState = &vin; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms; pi.pDepthStencilState = &ds;
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = c->layout;
@@ -2451,7 +2469,7 @@ static struct PipeEntry *pipe_entry(VkrContext *c, const uint32_t *key)
     if (!(e = (struct PipeEntry *)calloc(1, sizeof *e)))
         return NULL;
     memcpy(e->key, key, sizeof e->key);
-    if ((!key[8] && key[5] < 2) || c->spec_sync) {
+    if (((!key[8] || key[8] == SPEC_NADA) && key[5] < 2) || c->spec_sync) {
         e->pipe = create_pipeline(c, key);
     } else if ((!s_pcache_path[0] || mf_listed(key))
                && (e->pipe = create_pipeline_ex(c, key, 1)) != VK_NULL_HANDLE) {
@@ -2586,9 +2604,16 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
     if (st->zbias)                      /* h2nx: depth bias on (only these pipelines change) */
         key[7] |= 4u;
     spec_words(c, st, key + 8);
-    if (st->sbump && key[8])            /* h2nx: the interpreting shader has no bump stages */
+    if (key[8] && sin_color(c, st, key)) {      /* XboxNX v0.20.76 */
+        memset(key + 8, 0, VKR_SPEC_WORDS * sizeof key[0]);
+        key[8] = SPEC_NADA;
+        key[0] = key[1] = key[2] = key[3] = key[4] = 0;     /* nothing to blend: one for all of them */
+    }
+    if (key[8] == SPEC_NADA)
+        ;
+    else if (st->sbump && key[8])            /* h2nx: the interpreting shader has no bump stages */
         key[7] |= 64u;
-    if (st->vol && key[8])
+    if (st->vol && key[8] && key[8] != SPEC_NADA)
         key[7] |= st->vol == 2 ? KEY_EYE : KEY_VOL;
     if (st->near_open && gpu_vsh)       /* h2nx: nothing cut at the near plane */
         key[7] |= 128u;
@@ -2603,7 +2628,7 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
         if (mode >= 2)
             memset(key + 8, 0, VKR_SPEC_WORDS * sizeof key[0]);   /* the combiners too */
     }
-    if (st->no_spec && key[5] < 2) {    /* XboxNX: made on the spot once, nothing queued for the compile thread */
+    if (st->no_spec && key[5] < 2 && key[8] != SPEC_NADA) {    /* XboxNX: made on the spot once, nothing queued for the compile thread */
         memset(key + 8, 0, VKR_SPEC_WORDS * sizeof key[0]);
         key[7] &= ~(64u | KEY_VOL | KEY_EYE);
         c->pipe_kind = 1;
@@ -2624,7 +2649,7 @@ static VkPipeline get_pipeline(VkrContext *c, const VkrDrawState *st, int gpu_vs
         }
         pthread_mutex_unlock(&c->pj_lock);
     }
-    if ((p = e->pipe) || (!key[8] && key[5] < 2)) {
+    if ((p = e->pipe) || ((!key[8] || key[8] == SPEC_NADA) && key[5] < 2)) {
         c->pipe_kind = 0;
         if (key[8]) c->n_draw_spec++;
         return p;
@@ -6428,6 +6453,59 @@ static void bind_draw_state(VkrContext *c, const VkrDrawState *st, VkPipeline pi
     }
 }
 
+/* XboxNX v0.20.76: the shader that interprets the combiners, while a draw's own compiles
+ * (half a second each), costs the GPU some fifty times as much. Doom 3 draws every light
+ * over everything it reaches: its first frames in a level took the GPU 2 to 4 seconds
+ * each, and once it did not come back for a minute and took the console's screen service
+ * with it. What a frame may spend on it, in pixels: past that, the draw is left out (a
+ * wall or a light that shows up a moment later). */
+#define UBER_LUZ (800u << 10)           /* passes that only add or only write alpha */
+#define UBER_TODO (3u << 20)
+#define UBER_CHICO (8u << 10)
+static int s_stale;
+static int uber_waits(VkrContext *c, const VkrVertex *v, const uint32_t *idx, uint32_t nidx, const VkrDrawState *st)
+{
+    static uint32_t flip, gasto;
+    static int on = -1;
+    const int luz = !(st->depth_test && st->depth_write) && (st->blend_enable || st->write_mask == 8);
+    int wait = 0;
+    if (on < 0) {
+        const char *e = getenv("XBOXNX_UBER"); /* tests: 0: no limit */
+        on = !(e && *e == '0');
+    }
+    if (!on || c->zp_active)
+        return 0;
+    if (flip != c->flip_serial) {
+        flip = c->flip_serial;
+        gasto = 0;
+        s_stale = 0;
+    }
+    if (c->pipe_kind == 1 && st->topology == VKR_TOPO_TRIANGLES) {
+        const float lleno = (float)c->w * (float)c->h;
+        float area = 0;
+        uint32_t i, px;
+        for (i = 0; i + 2 < nidx; i += 3) {
+            const float *a = v[idx[i]].pos, *b = v[idx[i + 1]].pos, *d = v[idx[i + 2]].pos;
+            float t = fabsf((b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1])) * 0.5f;
+            area += t < lleno ? t : lleno;       /* (not a number too: behind the camera) */
+        }
+        area *= c->scale * c->scale_x;
+        px = area < 1e9f ? (uint32_t)area : 1000000000u;
+        wait = px > UBER_CHICO && (gasto > UBER_TODO || px > UBER_TODO || (luz && (gasto > UBER_LUZ || px > UBER_LUZ)));
+        if (!wait)
+            gasto += px < UBER_TODO ? px : UBER_TODO;
+    }
+    if (luz) {
+        if (st->write_mask == 8)
+            s_stale = wait |= s_stale && st->blend_enable;
+        else
+            wait |= s_stale && st->blend_enable && st->blend_src == 0x0304;      /* times the alpha not written */
+    }
+    c->n_draw_waits += (uint32_t)wait;
+    g_vkr_perf.dejados += (uint32_t)wait;
+    return wait;
+}
+
 int vkr_draw(VkrContext *c, const VkrVertex *v, uint32_t nverts,
              const uint32_t *idx, uint32_t nidx, const VkrDrawState *st)
 {
@@ -6437,6 +6515,8 @@ int vkr_draw(VkrContext *c, const VkrVertex *v, uint32_t nverts,
 
     pipe = get_pipeline(c, st, 0);
     if (!pipe) return 0;
+    if (uber_waits(c, v, idx, nidx, st))
+        return 1;
     if ((!c->white || !c->white_cube || (st->vol == 1 && !c->white_vol)) && !ensure_white(c, st->vol == 1))
         return 0;
     if (!begin_cmd(c)) return 0;
@@ -6689,7 +6769,7 @@ static uint32_t vc_by_id(VkrContext *c, uint64_t id, const void *src, uint32_t b
  * RECOMP_VKR_LIGHT_WAITS=0: everything is drawn, as before. */
 static int light_waits(VkrContext *c, const VkrDrawState *st, uint32_t nidx)
 {
-    static int on = -1, stale;
+    static int on = -1;
     static uint32_t flip;
     int wait = c->pipe_kind == 1 && nidx >= 96;      /* (get_pipeline) both interpreted */
     if (on < 0) {
@@ -6700,12 +6780,12 @@ static int light_waits(VkrContext *c, const VkrDrawState *st, uint32_t nidx)
         return 0;
     if (flip != c->flip_serial) {
         flip = c->flip_serial;
-        stale = 0;
+        s_stale = 0;
     }
-    if (!st->blend_enable && st->write_mask == 8)                    /* into alpha alone */
-        stale = wait;
+    if (st->write_mask == 8)                    /* into alpha alone */
+        s_stale = wait |= s_stale && st->blend_enable;
     else if (st->blend_enable && st->blend_eq == 0x8006 && st->blend_dst == 1)          /* added */
-        wait |= stale && st->blend_src == 0x0304;                    /* times the alpha there */
+        wait |= s_stale && st->blend_src == 0x0304;                    /* times the alpha there */
     else
         wait = 0;
     if (wait)

@@ -16,7 +16,7 @@
 #include <time.h>
 
 #define CODE 0x00100000u
-#define CODE_N 0x10000u
+#define CODE_N 0x28000u
 #define DATA 0x00200000u
 #define FUEL (DATA + 0x00)
 #define JB (DATA + 0x10)     /* por hilo: esp, ebp, dónde seguir */
@@ -93,6 +93,9 @@ static void funcion(int f)
 {
     if (rn(3) == 0) {
         g_pc = (g_pc + 0xFFF) & ~0xFFFu; /* en otra página */
+        if (rn(2)) { /* v0.20.76: o empieza en una y sigue en la otra, partiendo cualquier instrucción */
+            g_pc += 0x1000u - 1 - rn(100);
+        }
     } else if (rn(2)) {
         while (g_pc & 15) {
             b1(0xCC);

@@ -332,3 +332,12 @@ cuadritos de 47x18). `s_copia`/`es_copia` en `source/gpu_vk.c`: esa superficie v
 (`source/clocks.c`) lo pide por `hoc:clk` o `sys:clk`, orden 8 (SetOverride: módulo 0, Hz; 0 lo quita); que el servicio existe se sabe como en su propio
 cliente, con `smRegisterService`, y solo vale "ya registrado" (pedir uno que no está no vuelve). Con 4 segundos alto igual: `clocks_otro`. HD: `hd_reposo`,
 un sexto del tiempo con hasta 3 s ahorrados, y cola de 12. Prueba: `tests/hd_test.c`.
+
+v0.20.76 (Doom 3, 41560020). (1) Una instrucción entre dos páginas de 4 KB no cabía en ningún bloque: `get_block` cortaba antes de ella, y ahí quedaba un
+bloque vacío, de los que corre `step`: dos vueltas por `run_blocks` y una interpretada cada vez. En Doom 3, `mov eax, [ecx+1034h]` en 17FFD, dentro del
+bucle del montón del juego: 84 % del tiempo al cargar fuera del código traducido. `parte_cruza` (`source/cpu.c`) la pone de última, con la otra página en
+`pag[]` (como las funciones metidas). `CPU_SIN_PARTIR=1`, como antes. Pruebas: `CPU_CRUZA=k` en `tests/cpu_diff.c` (el código, a k bytes del final de la
+página) y funciones partidas en `tests/vueltas_test.c`. (2) `uber_waits` (`source/vk/vkr.c`): tope por cuadro, en píxeles, a lo que se dibuja con el shader
+que interpreta los combinadores mientras compila el suyo; las pasadas que solo suman luz, menos. Si se deja una que escribe la alfa, también la que suma por
+esa alfa. `XBOXNX_UBER=0`. (3) `sin_color`: sin máscara de color (o mezcla 0/1) y sin nada que descarte, pipeline sin fragment shader (key[8] = 2).
+`XBOXNX_SIN_COLOR=0`. (4) `dando_vueltas` (`source/kps.c`): con más de un KfLowerIrql por microsegundo y casi sin dibujar, el reloj del juego sigue al de verdad.

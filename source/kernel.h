@@ -289,6 +289,11 @@ typedef struct Kernel {
      * cuadro, las del anterior, y qué cuadro es (kps.c, mirando_la_hora) */
     bool cs_ya; /* v0.20.49: el código x86 ya hizo la primera parte de la sección crítica */
     uint32_t horas, hora_base, hora_antes, hora_cuadro;
+    /* v0.20.76: cuántas veces bajó el nivel de interrupción (KfLowerIrql), y si son tantas
+     * que el juego solo está dando vueltas (kps.c, dando_vueltas) */
+    uint32_t bajadas, baja_n;
+    uint64_t baja_t;
+    bool baja_gira;
     uint64_t carga_ns;           /* lo que se le sumó en total */
     /* v0.20.52: el vblank que solo la gráfica espera, antes (kps_adelanta_flip) */
     uint64_t cpu_ns;             /* tiempo del juego en instrucciones (sin esperas) */

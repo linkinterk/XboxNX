@@ -2,6 +2,15 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.76
+
+- **Cargar partidas, mucho más rápido en algunos juegos.** Si una instrucción del juego empezaba en una página de memoria y terminaba en la siguiente, XboxNX la hacía con el método lento, y costaba como cien. Casi nunca importa, pero en Doom 3 caía justo en medio del bucle que más se usa al cargar: la pantalla de carga iba a 3 cuadros por segundo. Ahora va con el resto del código rápido. En la prueba, ese bucle corre 30 veces más rápido. **Vale para todos los juegos.**
+- **La primera vez que aparece una luz o un efecto, sin congelarse.** Mientras la gráfica prepara uno nuevo, se dibuja con otro que sirve para todo pero es muy lento. Doom 3 pone una luz encima de otra por toda la pantalla: los primeros cuadros tardaban de 2 a 4 segundos, y una vez la gráfica no volvió en un minuto y cerró el juego. Ahora eso tiene un límite por cuadro: lo que no cabe aparece un momento después.
+- **Sombras más livianas para la gráfica.** Los volúmenes que marcan dónde hay sombra no pintan nada, pero se calculaba su color punto por punto. Ya no.
+- **Doom 3 abre antes.** Al empezar pregunta por el control millones de veces por segundo y su reloj se atrasaba: unos 13 segundos de pantalla negra que eran menos de dos.
+
+*Much faster level loading in some games (Doom 3's loading screen ran at 3 FPS), no more multi-second freezes the first time a light or effect appears, and lighter shadow volumes.*
+
 ## 0.20.75
 
 - **GTA San Andreas, sin el "vapor" alrededor de la gente y de los árboles.** Son dos efectos del propio juego, hechos con copias de la pantalla: el aire caliente (pedacitos de la imagen que se mueven encima de todo) y un suavizado que la dibuja dos veces más, un poco corrida. En una tele de antes casi no se notaban; a 1080p se veían como un reflejo. Ya no se dibujan. Si los quieres de vuelta: `aire_caliente=1` en `switch/XboxNX/ajustes.txt`.

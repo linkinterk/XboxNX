@@ -268,6 +268,7 @@ typedef struct VkrPerf {
     uint64_t gpu_ns;                /* the GPU's own time (timestamps), of gpu_n frames */
     uint32_t gpu_n, gpu_max_us;     /* the longest since the reader put it back to 0 */
     uint32_t interp;                /* draws whose pipeline was not built yet */
+    uint32_t dejados;               /* v0.20.76: of those, left out (uber_waits) */
     uint32_t passes, barriers, copies; /* render passes, layout changes, copies of the screen to sample it */
     uint32_t live;                  /* draws that read their own target with no copy (self_live) */
 } VkrPerf;

@@ -3109,6 +3109,7 @@ typedef struct {
     uint32_t vp; /* la página del bloque */
 } Meter;
 static int g_meter = -1; /* CPU_SIN_METER=1 (pruebas) */
+static int g_parte = -1; /* v0.20.76: CPU_SIN_PARTIR=1 (pruebas) */
 
 /* v0.20.66: una de k_vec que empieza en una página y sigue en la otra: solo así,
  * metida en quien la llama (un bloque suelto no pasa de su página) */
@@ -3238,6 +3239,37 @@ static inline bool blk_vale(const Cpu *c, const Block *b, uint32_t pp)
     return true;
 }
 
+/* v0.20.76: la instrucción que empieza en una página y termina en la otra. Un bloque no
+ * pasaba de la suya: la corría el intérprete, de a una, y entre eso, salir del código
+ * traducido y volver a entrar, costaba como cien. Si caía en medio de un bucle (Doom 3, al
+ * cargar: el que busca memoria libre), era casi todo el tiempo. Ahora es la última del
+ * bloque, y la otra página va con las que ya se miran (las de las funciones metidas). */
+static bool parte_cruza(const Cpu *c, uint32_t eip, Insn *in, Meter *m)
+{
+    const uint32_t vp2 = (eip >> 12) + 1, e2 = vp2 >> 20 ? 0 : c->vm->pt[vp2];
+    uint8_t b[32] = {0};
+    if (!e2 || m->nr >= sizeof(m->rg) / sizeof(m->rg[0]) || !vm_read(c->vm, eip, b, 16)) {
+        return false;
+    }
+    unsigned k = 0;
+    while (k < m->np && m->pg[k].vp != vp2) {
+        k++;
+    }
+    if (k == BLK_PAG) {
+        return false;
+    }
+    Rd q = {b, 0, false};
+    if (!decode(&q, eip, in) || q.bad || in->next - eip > 15 || in->next <= vp2 << 12) {
+        return false;
+    }
+    if (k == m->np) {
+        m->pg[m->np++] = (struct BlkPag){vp2, e2 - 1, 0};
+    }
+    m->rg[m->nr].pp = e2 - 1, m->rg[m->nr].a = 0, m->rg[m->nr].b = in->next & 0xFFFu;
+    m->nr++;
+    return true;
+}
+
 /* El bloque que empieza en eip (decodificado ahora si hace falta). */
 static Block *get_block(Cpu *c, uint32_t eip)
 {
@@ -3312,6 +3344,10 @@ static Block *get_block(Cpu *c, uint32_t eip)
     if (g_meter < 0) {
         g_meter = getenv("CPU_SIN_METER") == NULL;
     }
+    if (g_parte < 0) {
+        g_parte = getenv("CPU_SIN_PARTIR") == NULL;
+    }
+    bool partida = false;
     while (n < BLK_MAX && n - metidas < BLK_PROPIAS) {
         Rd save = r;
         if (corta & 1) {
@@ -3324,7 +3360,13 @@ static Block *get_block(Cpu *c, uint32_t eip)
             }
         }
         if (!decode(&r, page_va, &tmp[n])) {
+            const bool corta_pag = r.bad;
             r = save;
+            g_vec_vm = NULL;
+            if (corta_pag && g_parte && parte_cruza(c, page_va + save.pos, &tmp[n], &m)) { /* v0.20.76 */
+                n++;
+                partida = true;
+            }
             break;
         }
         n++;
@@ -3402,7 +3444,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
     nb->gen = c->vm->gen[pp];
     nb->n = n;
     if (n) {
-        vm_mark_code(c->vm, pp, eip & 0xFFFu, nb_end_off(tmp, n));
+        vm_mark_code(c->vm, pp, eip & 0xFFFu, partida ? VM_PAGE : nb_end_off(tmp, n));
     }
     nb->npag = (uint8_t)m.np;
     for (unsigned k = 0; k < m.np; k++) { /* v0.20.65 */
