@@ -144,6 +144,7 @@ jobs:
           qemu-aarch64 ./vueltas_a64 60 1
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffp-contract=off -static -Isource -o flret_a64 tests/flret_test.c source/cpu.c source/vm.c -lm && qemu-aarch64 ./flret_a64 # v0.20.53
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffp-contract=off -static -Isource -o hojas_a64 tests/hojas_test.c source/cpu.c source/vm.c -lm && CPU_NAN_X86=1 qemu-aarch64 ./hojas_a64 400 1 # v0.20.65
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffp-contract=off -static -Isource -o movs_a64 tests/movs_test.c source/cpu.c source/vm.c -lm && CPU_NAN_X86=1 qemu-aarch64 ./movs_a64 3000 1 && CPU_NAN_X86=1 CPU_JIT_LENTO=2 qemu-aarch64 ./movs_a64 1000 2 # v0.20.70
           aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -ffp-contract=off -static -Isource -o rutinas_a64 tests/rutinas_test.c source/cpu.c source/vm.c -lm && qemu-aarch64 ./rutinas_a64 3000 1 # v0.20.66
           for s in 1 2 3 4 5 6; do COMPARA=$s qemu-aarch64 ./juego_a64 200 64; done
 

@@ -3707,6 +3707,105 @@ static unsigned emit_stack_run(Em *e, const Block *b, unsigned i, const Vm *vm)
     return k;
 }
 
+/* v0.20.70: movs y stos sin rep, solas o varias seguidas: así copia o limpia un
+ * vector el compilador de Microsoft cuando ahorra espacio (lea esi; lea edi; movsd
+ * x3). Cada una salía del JIT a string_op: en GTA San Andreas, unas 6 millones por
+ * segundo y un cuarto del tiempo en las partes cargadas. Con la memoria plana: que
+ * las páginas se puedan usar directo, y una carga y una escritura por cada una, en
+ * orden (las zonas se pueden encimar). Hacia atrás (DF), una página que no está o
+ * código donde se escribe: la función de siempre, una por una. */
+#define MOVS_MAX 12
+static bool is_cad(const Insn *in, bool stos)
+{
+    return in->fn == x_str && !in->imm && !in->fs && (in->aop & 0xFEu) == (stos ? 0xAAu : 0xA4u);
+}
+static unsigned emit_cad_run(Em *e, const Block *b, unsigned i, const Vm *vm)
+{
+    if (!e->flat || g_jit_no_runs > 0 || b->in[i].fn != x_str) {
+        return 0;
+    }
+    const bool stos = (b->in[i].aop & 0xFEu) == 0xAAu;
+    unsigned k = 0, n = 0; /* cuántas, y cuántos bytes */
+    while (i + k < b->n && k < MOVS_MAX && is_cad(&b->in[i + k], stos)) {
+        n += b->in[i + k++].sz;
+    }
+    if (!k) {
+        return 0;
+    }
+    const int si = k_rmap[R_ESI], di = k_rmap[R_EDI];
+    uint32_t *sites[6] = {NULL};
+    if (g_jit_lento == 1) { /* pruebas: siempre el lento, o la mitad de las veces */
+        sites[5] = fwd_cb(e, J_CBZ, 31);
+    } else if (g_jit_lento == 2) {
+        sites[5] = e->p;
+        E(e, 0x37000000u | 4u << 19 | (uint32_t)di);
+    }
+    ldrw(e, W13, XC, OFF(flags));
+    sites[0] = e->p;
+    E(e, 0x37000000u | 10u << 19 | (uint32_t)W13); /* tbnz w13, #10: DF */
+    uint32_t *duda[2] = {NULL, NULL}, *sigue[2];
+    if (!stos) {
+        lsrw(e, W13, si, 12);
+        ldrb_r(e, W13, XFS, W13);
+        duda[0] = e->p;
+        E(e, 0x37000000u | 2u << 19 | (uint32_t)W13); /* tbnz w13, #2: leer esta página o la que sigue */
+        sigue[0] = e->p;
+        E(e, 0x8B204000u | (uint32_t)si << 16 | (uint32_t)XFLAT << 5 | (uint32_t)W10); /* add x10, x27, wsi, uxtw */
+    }
+    lsrw(e, W12, di, 12);
+    ldrb_r(e, W12, XFS, W12);
+    duda[1] = e->p;
+    E(e, 0x37000000u | 3u << 19 | (uint32_t)W12); /* tbnz w12, #3: escribir */
+    sigue[1] = e->p;
+    E(e, 0x8B204000u | (uint32_t)di << 16 | (uint32_t)XFLAT << 5 | (uint32_t)W11);
+    for (unsigned j = 0, o = 0; j < k; o += b->in[i + j++].sz) {
+        const unsigned sz = b->in[i + j].sz;
+        const uint32_t op = sz == 4 ? 0xB8000000u : sz == 2 ? 0x78000000u : 0x38000000u; /* stur / sturh / sturb */
+        if (!stos) {
+            E(e, op | 1u << 22 | o << 12 | (uint32_t)W10 << 5 | (uint32_t)W12);
+        }
+        E(e, op | o << 12 | (uint32_t)W11 << 5 | (uint32_t)(stos ? k_rmap[R_EAX] : W12));
+    }
+    if (!stos) {
+        addwi(e, si, si, n);
+    }
+    addwi(e, di, di, n);
+    uint32_t *done = fwd_b(e);
+    for (unsigned j = stos; j < 2; j++) { /* ¿solo la que sigue, y no se llega a ella? */
+        const int w = j ? W12 : W13, r = j ? di : si;
+        patch(e, duda[j]);
+        sites[1 + 2 * j] = e->p;
+        E(e, 0x37000000u | j << 19 | (uint32_t)w); /* tbnz w, #0 / #1: esta */
+        E(e, 0x12002C00u | (uint32_t)r << 5 | (uint32_t)w); /* and w, r, #0xFFF */
+        addwi(e, w, w, n - 1);
+        sites[2 + 2 * j] = e->p;
+        E(e, 0x37000000u | 12u << 19 | (uint32_t)w); /* tbnz w, #12: cruza */
+        E(e, 0x14000000u | ((uint32_t)(sigue[j] - e->p) & 0x3FFFFFFu));
+    }
+    for (unsigned j = 0; j < 6; j++) {
+        if (sites[j]) {
+            patch(e, sites[j]);
+        }
+    }
+    e->xc_cd = e->xd_before; /* como slow_cold cuando no cabe aparte */
+    e->xc_cl = e->xl;
+    e->c_nzk = 0;
+    e->c_nzl = e->nzl;
+    e->c_k0 = e->c_k1 = e->k; /* no toca el x87 */
+    e->c_x87 = false;
+    for (unsigned j = 0; j < k; j++) {
+        e->fallback = true;
+        emit_call(e, b, i + j, vm);
+        e->fallback = false;
+    }
+    patch(e, done);
+    e->nzcv = 0; /* los flags, en memoria: como con cualquiera que llama a C */
+    e->nzcv_prev = 0;
+    e->lf_kind = 0;
+    e->lf_zres = false;
+    return k;
+}
+
 /* Un resolvedor común: fn(c, w9, x14) da la entrada (o NULL: al despachador). */
 static void emit_resolver(Em *e, uintptr_t fn)
 {
@@ -4145,6 +4244,9 @@ static bool jit_compile(Cpu *c, Block *b)
             e.exit_eip = 0;
             e.fj = false;
             unsigned run = emit_stack_run(&e, b, i, c->vm);
+            if (!run) {
+                run = emit_cad_run(&e, b, i, c->vm); /* v0.20.70 */
+            }
             if (run) {
                 for (unsigned j = 0; j < run; j++) {
                     hp_after(&e, &b->in[i + j], seg);

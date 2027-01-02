@@ -2,6 +2,11 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.70
+
+- **GTA San Andreas, las partes cargadas.** El registro mostró que bajaba a 20–25 FPS por el procesador, y que una cuarta parte se iba en un solo bucle: el que copia los puntos de las sombras. Los copia con una instrucción del Xbox (`movsd`) que XboxNX no traducía: cada una salía del código rápido y volvía. Ahora es código directo: ese bucle, en la prueba, va unas 40 veces más rápido.
+- **Vale para todos los juegos** que usan esa instrucción para copiar datos chicos o ponerlos en cero, que son muchos.
+
 ## 0.20.69
 
 - **Los videos que se oían con la pantalla en negro.** El Xbox puede poner un video encima de la pantalla sin dibujarlo, en una capa aparte de la gráfica, y XboxNX no la tenía. Así pone sus videos el reproductor que Microsoft daba a los juegos: la intro de GTA San Andreas, por ejemplo. Ahora se ven. **Vale para todos los juegos que lo usan.**

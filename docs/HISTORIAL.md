@@ -287,3 +287,10 @@ no terminó un cuadro en los últimos 100 ms, la imagen se dibuja en la pantalla
 muestra PCRTC y sale como un cuadro; si los está terminando, va encima de cada uno. Una
 imagen que no cambia en 1 s ya no se pone. Falta la clave de color (FORMAT bit 20): se
 pone encima siempre. El reloj automático: `reloj_auto` (`source/resauto.c`).
+
+v0.20.70: movs y stos sin rep en el JIT (`emit_cad_run`, `source/cpu_jit.inc`): hasta
+12 seguidas con una sola mirada a las páginas de origen y destino (`fslow`: esta o la
+que sigue; si solo es la que sigue y no se llega a ella, también vale). DF, una página
+que no está o una con código traducido van por `string_op`, una por una, así que una
+falla deja los registros como en la consola. `tests/movs_test.c` las compara con el
+intérprete. En GTA San Andreas eran el 24 % del tiempo de las partes lentas (25E264).
