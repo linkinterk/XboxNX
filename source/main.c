@@ -48,7 +48,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.77"
+#define APP_VER   "0.20.78"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -224,6 +224,7 @@ static bool g_agacha = true; /* v0.20.28: Halo 2, agacharse caminando */
 static bool g_toque;         /* v0.20.32: al jugar, tocar la pantalla muestra los datos */
 static bool g_reloj_auto = true; /* v0.20.69: el procesador, solo lo que haga falta */
 static RelojAuto g_relojauto;
+static RelojGpu g_relojgpu; /* v0.20.78 */
 static bool g_aire; /* v0.20.75: el aire caliente de GTA: San Andreas (solo en ajustes.txt) */
 static bool g_cafe_visto;    /* v0.20.63: el aviso del cafecito ya salió (sale una sola vez) */
 static bool g_l3r3;          /* v0.20.62: y L3 + R3 también (y − y L3 captura): si no, son del juego */
@@ -938,6 +939,15 @@ static void direct_off(void)
 /* v0.20.51: el paso de resolución (resauto.h): el que se pidió, o el que decide
  * res_auto con lo que tarda la gráfica. Hasta la 0.20.50 solo se podía pedir una
  * escala fija del Xbox (1x de serie). */
+/* v0.20.78: con la velocidad automática, hasta la de la pantalla: por encima de eso, los
+ * bordes salen más suaves, pero la gráfica trabaja el doble para lo que apenas se nota (en
+ * la mano, 1080 líneas para una pantalla de 720). Se puede pedir en Menú → Pantalla. */
+static int max_auto(bool base)
+{
+    const int max = base ? RES_BASE : RES_MANO;
+    return g_reloj_auto ? RES_PANTALLA(max) : max;
+}
+
 static void medida_tick(bool base)
 {
     if (limite_a_ratos() && !limite_de(g_game.xbe.title_id) && lim_auto(&g_limauto, prof_now_ns() / 1000000u, g_kernel.now_ns, hw_paced_ns(), hw_stats()->flips) != (hw_flip_min() == 2)) {
@@ -954,7 +964,7 @@ static void medida_tick(bool base)
         g_ui.res_paso = g_res - 1;
         return;
     }
-    g_ui.res_paso = (unsigned)res_auto(&g_resauto, prof_now_ns() / 1000000u, ns, n, hw_stats()->flips, g_ui.wide, base ? RES_BASE : RES_MANO);
+    g_ui.res_paso = (unsigned)res_auto(&g_resauto, prof_now_ns() / 1000000u, ns, n, hw_stats()->flips, g_ui.wide, max_auto(base));
 }
 
 /* v0.20.69: con el juego a 30 porque a 60 no llega (lim_auto), al máximo: lo que le
@@ -962,8 +972,21 @@ static void medida_tick(bool base)
 static void reloj_tick(void)
 {
     const unsigned *mhz;
-    const int n = clocks_escalones(&mhz);
     const bool jugando = g_ui.screen == UI_RUN && g_run.state == RUN_ACTIVE;
+    { /* v0.20.78: la gráfica */
+        uint64_t ns;
+        uint32_t c;
+        gpu_trabajo(&ns, &c);
+        const int ng = clocks_escalones_gpu(&mhz);
+        if (!g_reloj_auto || clocks_otro_gpu() || !jugando) {
+            g_relojgpu.listo = false;
+            clocks_gpu(ng - 1);
+        } else {
+            const bool tope = g_res || (int)g_ui.res_paso >= max_auto(appletGetOperationMode() == AppletOperationMode_Console);
+            clocks_gpu(reloj_gpu(&g_relojgpu, prof_now_ns() / 1000000u, ns, c, hw_stats()->flips, tope, mhz, ng));
+        }
+    }
+    const int n = clocks_escalones(&mhz);
     if (!g_reloj_auto || clocks_otro() || g_limauto.en30 || !jugando) {
         g_relojauto.listo = false;
         clocks_cpu(n - 1);
@@ -1962,12 +1985,13 @@ static void menu_build(int act)
             MENU_VAL(r, "%s%s", sv ? TR("no") : TR("sí"), (int)sv != sv0 && fv ? TR(" (al reabrir XboxNX)") : "");
         }
 #endif
-        r = menu_add("Velocidad del procesador", true, false); /* v0.20.69 */
+        r = menu_add("Procesador y gráfica", true, false); /* v0.20.69; v0.20.78: los dos */
         if (HIT) g_reloj_auto = !g_reloj_auto, save = true;
         {
-            const unsigned *mhz;
-            const int n = clocks_escalones(&mhz);
-            MENU_VAL(r, !g_reloj_auto ? TR("siempre al máximo (%u MHz)") : clocks_otro() ? TR("la pone sys-clk u otro") : TR("automática (ahora %u MHz)"), mhz[g_relojauto.listo ? g_relojauto.nivel : n - 1]);
+            const unsigned *mhz, *mg;
+            const int n = clocks_escalones(&mhz), ng = clocks_escalones_gpu(&mg);
+            MENU_VAL(r, !g_reloj_auto ? TR("siempre al máximo (%u y %u MHz)") : clocks_otro() && clocks_otro_gpu() ? TR("los pone sys-clk u otro") : TR("automático (ahora %u y %u MHz)"),
+                     mhz[g_relojauto.listo ? g_relojauto.nivel : n - 1], mg[g_relojgpu.listo && g_relojgpu.nivel < ng ? g_relojgpu.nivel : ng - 1]);
         }
         MENU_VAL(menu_add("EEPROM", false, false), "%s", kernel_eeprom_info());
         MENU_VAL(menu_add("Gráficos", false, false), "%s", gpu_info());

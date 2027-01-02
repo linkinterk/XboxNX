@@ -181,6 +181,29 @@ int main(void)
         for (int i = 0; i < 100; i++) t += 100, reloj_auto(&r, (uint64_t)t, (uint64_t)(juego * 1e6), (uint64_t)(libre * 1e6), mhz, 5);
         CHECK(r.nivel == antes);
     }
+    { /* v0.20.78: el reloj de la gráfica: bajo si le sobra, al máximo si no alcanza, y quieto en medio */
+        static const unsigned mhz[] = {307, 384, 460, 614, 768};
+        static const struct { double c, f; int s; bool tope; int quiere; } esc[] = {
+            {5, 30, 40, true, 0}, {16, 30, 60, true, 4}, {15, 30, 60, true, 3}, {5, 60, 60, true, 1}, {24, 30, 40, true, 4}, {5, 30, 60, false, 4}, {5, 30, 90, true, 0}, {12, 60, 60, true, 4}};
+        RelojGpu r = {0};
+        double t = 1000, gns = 0;
+        unsigned nn = 0;
+        for (unsigned e = 0; e < sizeof(esc) / sizeof(esc[0]); e++) { /* c: los ms que le toma un cuadro a 768 */
+            double t1 = t + esc[e].s * 1000.0, lento = 0;
+            while (t < t1) {
+                int n = reloj_gpu(&r, (uint64_t)t, (uint64_t)gns, nn, nn, esc[e].tope, mhz, 5);
+                double c = esc[e].c * 768 / mhz[n], dura = 1000 / esc[e].f;
+                lento += c > dura ? c : 0;
+                t += c > dura ? c : dura, gns += c * 1e6, nn++;
+            }
+            printf("  la gráfica, un cuadro en %.0f ms a 768 MHz y %.0f por segundo%s: termina a %u, %.1f s lentos\n", esc[e].c, esc[e].f, esc[e].tope ? "" : " (falta resolución)", mhz[r.nivel], lento / 1000);
+            CHECK(lento < 2500 && r.nivel == esc[e].quiere);
+        }
+        CHECK(r.cambios < 25);
+        const int antes = r.nivel;
+        for (int i = 0; i < 100; i++) t += 100, reloj_gpu(&r, (uint64_t)t, (uint64_t)gns, nn, nn, true, mhz, 5);
+        CHECK(r.nivel == antes); /* en pausa */
+    }
     printf(g_mal ? "%d fallas\n" : "todo bien\n", g_mal);
     return g_mal != 0;
 }

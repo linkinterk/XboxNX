@@ -95,3 +95,16 @@ typedef struct RelojAuto {
 /* Se llama seguido (cuenta sola cada cuarto de segundo). juego_ns y libre_ns, como
  * en lim_auto. mhz: los escalones, de menor a mayor. Devuelve cuál (0 a n - 1). */
 int reloj_auto(RelojAuto *a, uint64_t ahora_ms, uint64_t juego_ns, uint64_t libre_ns, const unsigned *mhz, int n);
+
+/* v0.20.78: y el de la gráfica. Se queda con el más bajo con el que un cuadro le ocupa
+ * menos de 6 de cada 10 partes de lo que dura; si pasa de 3 de cada 4, al más alto de una
+ * vez, y cada vez espera más para volver a bajar. tope: la resolución ya es la más alta que
+ * se quiere (si no, lo que le sobre es para subirla). */
+typedef struct RelojGpu {
+    bool listo;
+    int nivel;
+    uint64_t t, gpu_ns, desde, espera;
+    uint32_t gpu_n;
+    unsigned flips, bien, cambios;
+} RelojGpu;
+int reloj_gpu(RelojGpu *a, uint64_t ahora_ms, uint64_t gpu_ns, uint32_t gpu_n, unsigned flips, bool tope, const unsigned *mhz, int n);

@@ -347,3 +347,8 @@ cuando el anterior tenía menos de 300; los que siguen, a 640x480 hasta que baje
 dibujos va a vulkan.txt («de golpe; algunos»). (2) `uber_waits`: el tope eran 3 millones de píxeles y en la consola 1.2 s; ahora 512K, pesados por etapas de
 combinador y texturas (de 13). (3) `pregunta_ns` (`source/kps.c`): el tiempo entre dos `kps_idle_skip` seguidos (menos de 80 µs) cuenta como libre para
 `reloj_auto`. resumen.txt: «Esperando a preguntas», y cómo terminan.
+
+v0.20.78: `reloj_gpu` (`source/resauto.c`): el escalón más bajo con el que el cuadro ocupa menos del 60 % de lo que dura; con más del 75 %, al último de una
+vez. Solo baja si la resolución ya está en su tope (`max_auto` en `source/main.c`: con el reloj automático, `RES_PANTALLA`, no más). Escalones en
+`clocks_escalones_gpu`: 307, 384, 460 y 614 en la mano, 460, 614, 768 y 844 en la base, y el último es lo que haya al máximo (con un perfil de sys-clk más
+alto, ese). Por encima de lo pedido: `oc_pide(1, Hz)`, como el procesador. El registro de Doom 3 con la 0.20.76 estaba en la mano, a 1080 líneas y 768 MHz.

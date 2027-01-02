@@ -197,3 +197,45 @@ int reloj_auto(RelojAuto *a, uint64_t ahora, uint64_t juego, uint64_t libre, con
     }
     return a->nivel;
 }
+
+int reloj_gpu(RelojGpu *a, uint64_t ahora, uint64_t gpu_ns, uint32_t gpu_n, unsigned flips, bool tope, const unsigned *mhz, int n)
+{
+    if (!a->listo || a->nivel >= n) {
+        a->listo = true;
+        a->nivel = n - 1;
+        a->espera = 4000;
+        a->desde = ahora;
+        a->t = 0;
+    }
+    const uint64_t dt = ahora - a->t;
+    if (a->t && dt < 1000) {
+        return a->nivel;
+    }
+    const uint32_t c = gpu_n - a->gpu_n;
+    const double g = c ? (double)(gpu_ns - a->gpu_ns) / 1e6 / c : 0, f = dt ? (double)(flips - a->flips) * 1000.0 / (double)dt : 0;
+    const bool vale = a->t && dt < 3000 && c >= 8 && g > 0 && f >= 8; /* ni cargas ni pausas: se queda */
+    a->t = ahora, a->gpu_ns = gpu_ns, a->gpu_n = gpu_n, a->flips = flips;
+    if (!vale) {
+        a->bien = 0;
+        return a->nivel;
+    }
+    const double dura = 1000.0 / f < 33.4 ? 1000.0 / f : 33.4;
+    if (a->nivel < n - 1 && (!tope || g > dura * 0.75)) {
+        a->nivel = n - 1;
+        a->cambios++;
+        a->espera = a->espera < 60000 ? a->espera * 2 : 120000;
+        a->desde = ahora, a->bien = 0;
+        return a->nivel;
+    }
+    if (ahora - a->desde > 180000 && a->espera > 4000) {
+        a->espera = 4000;
+    }
+    const bool cabe = a->nivel > 0 && tope && g * mhz[a->nivel] / mhz[a->nivel - 1] < dura * 0.6;
+    a->bien = cabe && (a->nivel < n - 1 || ahora - a->desde > a->espera) ? a->bien + 1 : 0;
+    if (a->bien >= 3) {
+        a->nivel--;
+        a->bien = 0;
+        a->cambios++;
+    }
+    return a->nivel;
+}

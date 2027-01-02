@@ -18,6 +18,10 @@ void clocks_restore(void);
 int clocks_escalones(const unsigned **mhz);
 void clocks_cpu(int escalon);
 bool clocks_otro(void);
+/* v0.20.78: lo mismo, la gráfica (los escalones cambian en la base y en la mano) */
+int clocks_escalones_gpu(const unsigned **mhz);
+void clocks_gpu(int escalon);
+bool clocks_otro_gpu(void);
 /* "CPU 1785 MHz · memoria 1600 MHz · GPU 460 MHz" (para la pantalla) */
 const char *clocks_info(void);
 const char *clocks_short(void); /* v0.22.10: para la pantalla */

@@ -44,7 +44,7 @@ static bool is_mariko(void)
 static u32 g_orig[3];   /* cpu, memoria, gpu (0: no se pudo leer) */
 static bool g_raised;
 static char g_short[96];
-static char g_info[288] = "relojes: sin cambiar";
+static char g_info[400] = "relojes: sin cambiar";
 
 static const PcvModuleId k_mod[3] = {PcvModuleId_CpuBus, PcvModuleId_EMC, PcvModuleId_GPU};
 
@@ -116,11 +116,11 @@ static bool oc_abre(void)
     return g_oc_hay == 1;
 }
 
-static bool oc_cpu(u32 hz)
+static bool oc_pide(u32 modulo, u32 hz) /* 0: el procesador; 1: la gráfica */
 {
     const struct {
-        u32 modulo, hz; /* 0: el procesador */
-    } q = {0, hz};
+        u32 modulo, hz;
+    } q = {modulo, hz};
     return oc_abre() && R_SUCCEEDED(serviceDispatchIn(&g_oc, 8, q));
 }
 
@@ -129,6 +129,51 @@ static const unsigned k_cpu_mhz[] = {1224, 1428, 1581, 1785, 1963};
 static u32 g_cpu_want; /* 0: el máximo */
 static unsigned g_altos;
 static bool g_otro;
+/* v0.20.78: y la gráfica. El último es el que haya con el reloj al máximo: el de
+ * clocks_raise, o el del perfil de sys-clk si es más alto. */
+static unsigned g_gpu_mhz[8];
+static int g_gpu_n;
+static u32 g_gpu_want; /* 0: el máximo */
+static unsigned g_gpu_altos, g_gpu_tope;
+static bool g_gpu_otro, g_gpu_oc, g_gpu_dock;
+static u32 gpu_max_hz(bool mariko, bool dock)
+{
+    return mariko ? (dock ? GPU_MARIKO_DOCK_HZ : GPU_MARIKO_HAND_HZ) : (dock ? GPU_DOCK_HZ : GPU_HAND_HZ);
+}
+int clocks_escalones_gpu(const unsigned **mhz)
+{
+    static const unsigned mano[] = {307, 384, 460, 614}, base[] = {460, 614, 768, 844};
+    const bool dock = appletGetOperationMode() == AppletOperationMode_Console;
+    const unsigned *t = dock ? base : mano;
+    if (dock != g_gpu_dock || !g_gpu_tope) { /* se puso o se sacó de la base */
+        g_gpu_dock = dock;
+        g_gpu_tope = gpu_max_hz(is_mariko(), dock) / 1000000u;
+    }
+    g_gpu_n = 0;
+    for (int i = 0; i < 4 && t[i] + 20 < g_gpu_tope; i++) {
+        g_gpu_mhz[g_gpu_n++] = t[i];
+    }
+    g_gpu_mhz[g_gpu_n++] = g_gpu_tope;
+    *mhz = g_gpu_mhz;
+    return g_gpu_n;
+}
+bool clocks_otro_gpu(void) { return g_gpu_otro; }
+void clocks_gpu(int escalon)
+{
+    /* los de la tabla de la consola, exactos */
+    const unsigned m = escalon >= 0 && escalon < g_gpu_n - 1 && !g_gpu_otro ? g_gpu_mhz[escalon] : 0;
+    const u32 hz = m == 307 ? 307200000u : m == 384 ? 384000000u : m == 460 ? 460800000u : m == 614 ? 614400000u : m == 768 ? 768000000u : m == 844 ? 844800000u : 0;
+    if (hz == g_gpu_want || !g_raised || R_FAILED(clkrstInitialize())) {
+        return;
+    }
+    g_gpu_want = hz;
+    g_gpu_altos = 0;
+    if (g_gpu_oc) {
+        oc_pide(1, hz);
+    }
+    set_hz(k_mod[2], hz ? hz : gpu_max_hz(is_mariko(), g_gpu_dock));
+    clkrstExit();
+}
 int clocks_escalones(const unsigned **mhz)
 {
     static int n;
@@ -150,7 +195,7 @@ void clocks_cpu(int escalon)
     g_cpu_want = hz;
     g_altos = 0;
     if (g_oc_usa) {
-        oc_cpu(hz); /* al máximo, 0: otra vez su perfil */
+        oc_pide(0, hz); /* al máximo, 0: otra vez su perfil */
     }
     set_hz(k_mod[0], hz ? hz : is_mariko() ? CPU_MARIKO_HZ : CPU_HZ);
     clkrstExit();
@@ -203,23 +248,41 @@ void clocks_hold(void)
     }
     bool dock = appletGetOperationMode() == AppletOperationMode_Console;
     u32 gpu = mariko ? (dock ? GPU_MARIKO_DOCK_HZ : GPU_MARIKO_HAND_HZ) : (dock ? GPU_DOCK_HZ : GPU_HAND_HZ);
-    const u32 want[3] = {g_cpu_want ? g_cpu_want : mariko ? CPU_MARIKO_HZ : CPU_HZ, MEM_HZ, gpu};
+    const u32 want[3] = {g_cpu_want ? g_cpu_want : mariko ? CPU_MARIKO_HZ : CPU_HZ, MEM_HZ, g_gpu_want ? g_gpu_want : gpu};
     u32 hz[3];
     for (int i = 0; i < 3; i++) {
         hz[i] = get_hz(k_mod[i]);
         if (!i && g_cpu_want && hz[i] > want[i] + 50000000u) { /* alguien lo sube */
-            if (!g_oc_usa && oc_cpu(g_cpu_want)) {
+            if (!g_oc_usa && oc_pide(0, g_cpu_want)) {
                 g_oc_usa = true;
                 g_altos = 0;
             } else if (++g_altos > 3 && !g_otro) { /* ni así: que mande él */
                 g_otro = true;
                 if (g_oc_usa) {
-                    oc_cpu(0);
+                    oc_pide(0, 0);
                     g_oc_usa = false;
                 }
             }
         } else if (!i) {
             g_altos = 0;
+        }
+        if (i == 2 && !g_gpu_want && hz[i] >= 20000000u) { /* v0.20.78: con qué cuenta al máximo */
+            if ((hz[i] / 1000000u > g_gpu_tope || give_up[2]) && dock == g_gpu_dock && g_gpu_tope) {
+                g_gpu_tope = hz[i] / 1000000u;
+            }
+        } else if (i == 2 && g_gpu_want && hz[i] > want[i] + 20000000u) {
+            if (!g_gpu_oc && oc_pide(1, g_gpu_want)) {
+                g_gpu_oc = true;
+                g_gpu_altos = 0;
+            } else if (++g_gpu_altos > 3 && !g_gpu_otro) {
+                g_gpu_otro = true;
+                if (g_gpu_oc) {
+                    oc_pide(1, 0);
+                    g_gpu_oc = false;
+                }
+            }
+        } else if (i == 2) {
+            g_gpu_altos = 0;
         }
         if (!hz[i] || hz[i] + 20000000u >= want[i]) { /* el sistema redondea un poco */
             lows[i] = 0;
@@ -260,6 +323,11 @@ void clocks_hold(void)
         snprintf(g_info + o, sizeof(g_info) - o, g_otro ? " · otro programa lo deja alto" : " · automático, pide %u%s", g_cpu_want / 1000000u,
                  g_oc_usa ? " (por sys-clk)" : "");
     }
+    if (g_gpu_want || g_gpu_otro) { /* v0.20.78 */
+        size_t o = strlen(g_info);
+        snprintf(g_info + o, sizeof(g_info) - o, g_gpu_otro ? " · la gráfica la deja alta otro programa" : " · la gráfica, pide %u%s", g_gpu_want / 1000000u,
+                 g_gpu_oc ? " (por sys-clk)" : "");
+    }
     if (total) {
         size_t o = strlen(g_info);
         snprintf(g_info + o, sizeof(g_info) - o, " (vueltos a subir %u veces%s", total,
@@ -274,8 +342,12 @@ void clocks_restore(void)
 {
     if (g_oc_hay == 1) { /* v0.20.75 */
         if (g_oc_usa) {
-            oc_cpu(0);
+            oc_pide(0, 0);
             g_oc_usa = false;
+        }
+        if (g_gpu_oc) {
+            oc_pide(1, 0);
+            g_gpu_oc = false;
         }
         serviceClose(&g_oc);
         g_oc_hay = -1;
@@ -306,6 +378,14 @@ int clocks_escalones(const unsigned **mhz)
 }
 void clocks_cpu(int escalon) { (void)escalon; }
 bool clocks_otro(void) { return false; }
+int clocks_escalones_gpu(const unsigned **mhz)
+{
+    static const unsigned m[] = {307, 384, 460, 614};
+    *mhz = m;
+    return 4;
+}
+void clocks_gpu(int escalon) { (void)escalon; }
+bool clocks_otro_gpu(void) { return false; }
 const char *clocks_info(void) { return "relojes: PC"; }
 const char *clocks_short(void) { return "relojes: PC"; }
 

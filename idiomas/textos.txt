@@ -438,10 +438,10 @@ Vale al volver a abrir el juego.|Applies when you reopen the game.|Vale ao reabr
 Idioma|Language|Idioma|Langue|Lingua|Sprache
 Región|Region|Região|Région|Regione|Region
 Vértices en la gráfica|Vertices on the graphics chip
-Velocidad del procesador|Processor speed|Velocidade do processador|Vitesse du processeur|Velocità del processore|Prozessortakt
-siempre al máximo (%u MHz)|always at maximum (%u MHz)|sempre no máximo (%u MHz)|toujours au maximum (%u MHz)|sempre al massimo (%u MHz)|immer Maximum (%u MHz)
-la pone sys-clk u otro|set by sys-clk or another|o sys-clk ou outro define|fixée par sys-clk ou un autre|la imposta sys-clk o altro|von sys-clk o. Ä. gesetzt
-automática (ahora %u MHz)|automatic (now %u MHz)|automática (agora %u MHz)|automatique (%u MHz)|automatica (ora %u MHz)|automatisch (jetzt %u MHz)
+Procesador y gráfica|Processor and graphics|Processador e gráficos|Processeur et graphismes|Processore e grafica|Prozessor und Grafik
+siempre al máximo (%u y %u MHz)|always at maximum (%u and %u MHz)|sempre no máximo (%u e %u MHz)|toujours au maximum (%u et %u MHz)|sempre al massimo (%u e %u MHz)|immer Maximum (%u und %u MHz)
+los pone sys-clk u otro|set by sys-clk or another|o sys-clk ou outro define|fixés par sys-clk ou un autre|li imposta sys-clk o altro|von sys-clk o. Ä. gesetzt
+automático (ahora %u y %u MHz)|automatic (now %u and %u MHz)|automático (agora %u e %u MHz)|automatique (%u et %u MHz)|automatico (ora %u e %u MHz)|automatisch (jetzt %u und %u MHz)
 Gráficos|Graphics|Gráficos|Graphismes|Grafica|Grafik
 %s (hay %s: − en la biblioteca)|%s (there is %s: − in the library)|%s (há %s: − na biblioteca)|%s (il y a %s : − dans la bibliothèque)|%s (c'è %s: − nella libreria)|%s (neu: %s: − in der Bibliothek)
 Enviar los registros a tu GitHub|Send the logs to your GitHub|Enviar os registros ao seu GitHub|Envoyer les journaux à votre GitHub|Invia i registri al tuo GitHub|Protokolle an dein GitHub senden

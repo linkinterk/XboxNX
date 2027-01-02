@@ -38,9 +38,10 @@ Halo 2 en una Switch OLED con CPU a 1963 MHz, memoria a 1600 MHz y GPU a 768 MHz
 **entre 26 y 30 FPS en combate**, con bajadas a unos 19–24 en los momentos más
 cargados. Son relojes por encima de los de fábrica; con los normales irá más lento.
 
-El procesador sube solo cuando hace falta: en los juegos que lo dejan descansar, XboxNX
-baja la velocidad poco a poco (menos calor y menos ventilador), también si usas sys-clk
-u Horizon OC. Se ve y se apaga en Menú → Sistema.
+El procesador y la gráfica suben solos cuando hace falta: si al juego le sobra, XboxNX
+baja la velocidad de los dos poco a poco (menos calor, menos ventilador y más batería),
+también si usas sys-clk u Horizon OC. En la mano se dibuja a 720 líneas, las de la
+pantalla, y en la base a 1080. Se ve y se apaga en Menú → Sistema → Procesador y gráfica.
 
 ## Instalar
 
@@ -106,7 +107,7 @@ Es el mismo dentro del juego y en la biblioteca, con **+ y −** juntos. Tambié
 - **General:** en la biblioteca, pasar juegos por Wi-Fi, idioma de XboxNX, idioma y región del Xbox, formato 4:3 o 16:9, actualizar, datos del juego elegido, pruebas de la consola e invitar un cafecito; en el juego, seguir, **mandar captura de lo que se ve** (si configuraste tu GitHub), **datos al tocar la pantalla** y **al apretar los dos sticks** (vienen en No: al jugar no hacen nada), **límite de FPS de ese juego** (según el juego, no, o 30), ver el registro y detener. Con un archivo `avanzado.txt` vacío en `switch/XboxNX` aparecen además la velocidad del reloj, el traductor y el núcleo de los gráficos; no hacen falta y mal puestos vuelven lento cualquier juego.
 - **Controles:** qué control tiene cada jugador, qué botón es cuál, y la **vibración**: No, Suave, Normal o Fuerte (al cambiarla, el control da un toque). Si no vibra nada, mira que esté encendida en la configuración de la consola. También **Halo 2: agacharse caminando** (viene en Sí): el juego ignora el joystick apretado si vas a más de media velocidad, y con esto lo toma igual. Mantenlo apretado para seguir agachado. Cambiar los botones está pendiente.
 - **Pantalla:** resolución, **texturas** (como en el Xbox, nítidas a lo lejos, HD, o HD guardando las del juego para [hacer un paquete](docs/TEXTURAS_HD.md)), **filtro de imagen** (no, natural o fuerte), Vulkan, formato, saltar cuadros, FPS, brillo, contraste, saturación y gamma.
-- **Sistema:** la velocidad del procesador: automática (sube al máximo solo si el juego lo necesita) o siempre al máximo.
+- **Sistema:** la velocidad del procesador y de la gráfica: automática (sube al máximo solo si el juego lo necesita) o siempre al máximo.
 - **Audio:** encender o apagar el sonido, y qué hace si el juego va lento: seguir normal (como en un Xbox) o ir lento con la imagen.
 - **Red:** apagada, System Link o Insignia, cómo va la conexión, y **Preparar Insignia, paso a paso**.
 - **Sistema:** idioma, región, EEPROM, vértices en la gráfica, versión, enviar los registros a tu GitHub, capturar un cuadro y guardar un volcado para depurar.

@@ -2,6 +2,14 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.78
+
+- **La gráfica también baja sola.** El procesador ya lo hacía; la gráfica se quedaba siempre al máximo, aunque un cuadro le ocupara un tercio del tiempo. Ahora usa la velocidad más baja con la que le sobra, y si algo la apura, sube al máximo en un segundo. Menos calor, menos ventilador y más batería. También con sys-clk u Horizon OC, igual que el procesador: un valor temporal que se quita al salir.
+- **En modo portátil se dibuja a 720 líneas, las de la pantalla.** Cuando le sobraba, subía a 1080 para suavizar los bordes: más del doble de trabajo para algo que en una pantalla de 720 casi no se nota (y de eso ya se encarga el filtro). En la base, hasta 1080. Si prefieres más, se elige en Menú → Pantalla → Resolución.
+- **Menú → Sistema → Procesador y gráfica:** automático o siempre al máximo, y a cuánto van en ese momento.
+
+*The GPU clock is now automatic too, like the CPU: less heat, less fan noise and more battery. In handheld mode games are drawn at the screen's own 720 lines.*
+
 ## 0.20.77
 
 - **El menú de Doom 3 sale antes al pulsar Start.** En ese momento, y al entrar a cada nivel, el juego prepara sus materiales dibujándolos todos de golpe: 11000 dibujos en cuatro cuadros, unos encima de otros. A 1080p eran unos 3 segundos de gráfica. Ahora, mientras dura esa ráfaga, se dibuja a la resolución del Xbox, y después vuelve sola a la tuya. Vale para cualquier juego que haga lo mismo.
