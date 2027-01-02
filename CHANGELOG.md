@@ -2,6 +2,13 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.68
+
+- **Sin chasquidos.** Cada vez que el juego le cambiaba el volumen a un sonido, si el chip pasaba justo en ese momento se lo saltaba: un huequito de 0,7 ms. GTA San Andreas lo hace miles de veces por segundo, y se oía como un parlante gargajoso. Ahora el chip espera esos microsegundos. En la prueba, el ruido de más bajó de -17 dB a -81 dB.
+- **Los picos ya no se rompen.** Con muchos sonidos fuertes a la vez, la suma se pasaba del máximo y se recortaba. Ahora, si viene un pico, el volumen de todo baja un poco antes de que llegue y vuelve a subir despacio.
+- **Los cambios de volumen son suaves,** como en el chip del Xbox, y no de golpe.
+- Vale para todos los juegos. `resumen.txt` dice cuántos picos y huecos hubo.
+
 ## 0.20.67
 
 - **El sonido ya no se corta ni suena a robot cuando el juego se atrasa.** En todos los juegos, el sonido iba atado a la velocidad del juego: si bajaba al 70 %, faltaba un 30 % del sonido y se rellenaba repitiendo pedacitos, hasta 24 por segundo en GTA San Andreas. Ahora el chip de sonido va a su propio ritmo, como en un Xbox de verdad, y el sonido sale entero y en su tono.

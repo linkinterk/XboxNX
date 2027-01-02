@@ -1331,6 +1331,10 @@ static void resumen_tick(const UiState *s, double fps, double spd)
                         seg > 0 ? RDELTA(q.saltado, p.saltado) / 480.0 / seg : 0.0, RDELTA(q.empalmes, p.empalmes),
                         RDELTA(q.forzados, p.forzados), seg > 0 ? (double)(q.alargado - p.alargado) / 480.0 / seg : 0.0,
                         RDELTA(q.perdido, p.perdido) / 48.0, RDELTA(apu_stats()->de_mas, p_dm) / 1.5, RDELTA(apu_stats()->ya_hechos, p_yh) / 1.5);
+                ApuPicos pk; /* v0.20.68 */
+                apu_picos(&pk);
+                fprintf(f, "Sonido, los picos: %.1f s con el volumen bajado para que quepa (el más alto, %.2f veces el máximo) · huecos en una voz: %u · veces que se esperó a que el juego la soltara: %u\n",
+                        pk.bajados / 1500.0, pk.pico / 100.0, pk.huecos, pk.esperas);
                 p_dm = apu_stats()->de_mas, p_yh = apu_stats()->ya_hechos;
                 p = q;
             }

@@ -571,6 +571,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         }
 
         off_notify_now(d, selected_handle);    /* its last VOICE_OFF's, before it plays again */
+        d->vp.filters[selected_handle].g_hay = false; /* v0.20.68 */
 
         list = GET_MASK(d->regs[NV_PAPU_FEAV], NV_PAPU_FEAV_LST);
         if (list != NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_INHERIT) {
@@ -958,6 +959,9 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         break;
     }
 }
+
+/* v0.20.68: lo que se acerca al volumen nuevo en cada cuadro (en 2 ms, casi todo) */
+#define VOL_PASO 0.35f
 
 /* The voice whose state a guest method changes that the VP's frame changes
  * too (the envelope's state and counts, the play offset), 0xFFFF for none:
@@ -1861,6 +1865,7 @@ static void voice_process(MCPXAPUState *d, uint8_t *c,
      * loop, so this is consumed only on the non-multipass path. */
     d->vp.filters[v].cb_skip_decode = skip_muted;
 #endif
+    bool acaba = false;
     if (multipass) {
         get_multipass_samples(d, c, mixbins, v, samples);
     } else {
@@ -1868,7 +1873,11 @@ static void voice_process(MCPXAPUState *d, uint8_t *c,
             int active = voice_get_mask_nolock(d, c, v, NV_PAVS_VOICE_PAR_STATE,
                                         NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
             if (!active) {
-                return;
+                if (!sample_count) {
+                    return;
+                }
+                acaba = true; /* v0.20.68: lo que alcanzó a sonar se mezcla */
+                break;
             }
             int count =
                 voice_resample(d, c, v, &samples[sample_count],
@@ -1882,7 +1891,7 @@ static void voice_process(MCPXAPUState *d, uint8_t *c,
 
     int active = voice_get_mask_nolock(d, c, v, NV_PAVS_VOICE_PAR_STATE,
                                 NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
-    if (!active) {
+    if (!active && !acaba) {
         return;
     }
 #else
@@ -2002,6 +2011,8 @@ static void voice_process(MCPXAPUState *d, uint8_t *c,
         VP_ADD(skipped_voices, 1);
 #endif
         d->vp.filters[v].muted_prev = true;
+        d->vp.filters[v].g_hay = true; /* v0.20.68: cuando vuelva a oírse, desde cero */
+        d->vp.filters[v].gv[0] = d->vp.filters[v].gv[1] = d->vp.filters[v].g[0] = d->vp.filters[v].g[1] = 0;
         return;
     }
 #endif
@@ -2155,12 +2166,24 @@ static void voice_process(MCPXAPUState *d, uint8_t *c,
             g0 = fmaxf(gl, gc);
             g1 = fmaxf(gr, gc);
         }
-        g0 *= ea_value;
-        g1 *= ea_value;
-        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
-            sample_buf[i][0] += g0*samples[i][0];
-            sample_buf[i][1] += g1*samples[i][1];
+        /* XboxNX v0.20.68: el chip no salta de un volumen a otro: se va acercando
+         * (TAR_VOL es a dónde va). De golpe, cada cambio era un chasquido. */
+        MCPXAPUVoiceFilter *f = &d->vp.filters[v];
+        if (!f->g_hay) { /* recién encendida: desde el suyo */
+            f->g_hay = true;
+            f->gv[0] = g0, f->gv[1] = g1;
+            f->g[0] = g0 * ea_value, f->g[1] = g1 * ea_value;
+        } else {
+            f->gv[0] = fabsf(g0 - f->gv[0]) < 1e-5f ? g0 : f->gv[0] + (g0 - f->gv[0]) * VOL_PASO;
+            f->gv[1] = fabsf(g1 - f->gv[1]) < 1e-5f ? g1 : f->gv[1] + (g1 - f->gv[1]) * VOL_PASO;
         }
+        const float h0 = f->g[0], h1 = f->g[1], e0 = f->gv[0] * ea_value, e1 = f->gv[1] * ea_value;
+        const float p0 = (e0 - h0) / NUM_SAMPLES_PER_FRAME, p1 = (e1 - h1) / NUM_SAMPLES_PER_FRAME;
+        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+            sample_buf[i][0] += (h0 + p0 * (float)(i + 1)) * samples[i][0];
+            sample_buf[i][1] += (h1 + p1 * (float)(i + 1)) * samples[i][1];
+        }
+        f->g[0] = e0, f->g[1] = e1;
     }
 }
 
@@ -2317,7 +2340,12 @@ static void *voice_worker_thread(void *arg)
  * kept the holding thread off a core they shared: holds then lasted until
  * the spin gave up, and about one a second was left out of its frames (a
  * gap of 0.7-2.7 ms in the voice). */
-#define HELD_WAIT_US 8000
+/* XboxNX v0.20.68: aquí la salida no dice cuánto tiene en cola (siempre 0) y nunca
+ * se esperaba: la voz se quedaba sin su cuadro, un hueco de 0,7 ms. GTA San
+ * Andreas le cambia el volumen a sus voces unas 17 000 veces por segundo, y eso
+ * eran decenas de chasquidos por segundo. El juego la suelta en unos
+ * microsegundos: se la espera, y a lo sumo esto. */
+#define HELD_WAIT_US 400
 #define HELD_SPIN_US 50                 /* then slept for, HELD_NAP_US at a time */
 #define HELD_NAP_US 100
 #define HELD_STUCK_FRAMES 1500          /* a second of GP frames */
@@ -2342,7 +2370,7 @@ static VoiceTake voice_take(MCPXAPUState *d, uint8_t *c, uint16_t v)
         if (!*held) {
             const int64_t t0 = apu_host_us();
             int64_t us = 0;
-            while (us < HELD_WAIT_US && apu_out_queued() >= d->monitor.device_buffer_bytes) {
+            while (us < HELD_WAIT_US) {
                 if (!is_voice_locked(d, v)) {
                     apu_spin_lock(s);
                     if ((got = !is_voice_locked(d, v))) {
@@ -2692,6 +2720,63 @@ void mcpx_apu_vp_diag(MCPXAPUState *d, char *o, unsigned n)
     }
 }
 
+/* XboxNX v0.20.68: con muchas voces fuertes a la vez la suma se pasa del máximo, y
+ * lo que se pasaba se recortaba: los picos sonaban rotos ("gargajoso"). Ahora, si
+ * viene un pico, el volumen de todo baja un poco antes de que llegue y vuelve a
+ * subir despacio. Para verlo venir, el sonido sale LIM_N cuadros después (2,7 ms). */
+#define LIM_N 4
+#define LIM_TOPE 0.97f
+#define LIM_SUBE 0.0027f /* lo que recupera en cada cuadro: un cuarto de segundo */
+static struct {
+    float b[LIM_N][NUM_SAMPLES_PER_FRAME][2];
+    float cabe[LIM_N]; /* a cuánto hay que bajar cada uno para que quepa */
+    unsigned i;
+    float g;
+} g_lim;
+uint32_t g_vp_lim_cuadros; /* los que se bajaron; y el pico más alto (en centésimas del máximo) */
+uint32_t g_vp_lim_pico;
+
+static void limita(float (*s)[2])
+{
+    float p = 0;
+    for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+        const float a = fabsf(s[i][0]), b = fabsf(s[i][1]);
+        p = a > p ? a : p;
+        p = b > p ? b : p;
+    }
+    if (!(p < 1e6f)) { /* un cuadro roto (inf, nan): callado */
+        memset(s, 0, sizeof(float[NUM_SAMPLES_PER_FRAME][2]));
+        p = 0;
+    }
+    if (p > 1.0f && (uint32_t)(p * 100) > apu_ld(&g_vp_lim_pico)) {
+        apu_st(&g_vp_lim_pico, (uint32_t)(p * 100));
+    }
+    const unsigned k = g_lim.i++ % LIM_N; /* el más viejo sale, y este entra en su lugar */
+    float sale[NUM_SAMPLES_PER_FRAME][2];
+    memcpy(sale, g_lim.b[k], sizeof(sale));
+    memcpy(g_lim.b[k], s, sizeof(sale));
+    g_lim.cabe[k] = p > LIM_TOPE ? LIM_TOPE / p : 1.0f;
+    const float h = g_lim.g;
+    float g = h + (1.0f - h) * LIM_SUBE;
+    g = g > 0.9995f ? 1.0f : g;
+    for (unsigned j = 1; j <= LIM_N; j++) { /* el que sale dentro de j cuadros */
+        const float c = g_lim.cabe[(k + j) % LIM_N], t = c + (h - c) * (float)(j - 1) / (float)j;
+        g = h > c ? (t < g ? t : g) : (c < g ? c : g);
+    }
+    if (h == 1.0f && g == 1.0f) {
+        memcpy(s, sale, sizeof(sale));
+    } else {
+        apu_inc(&g_vp_lim_cuadros);
+        const float d = (g - h) / NUM_SAMPLES_PER_FRAME;
+        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+            const float q = h + d * (float)(i + 1);
+            s[i][0] = sale[i][0] * q;
+            s[i][1] = sale[i][1] * q;
+        }
+    }
+    g_lim.g = g;
+}
+
 void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 {
     memset(d->vp.sample_buf, 0, sizeof(d->vp.sample_buf));
@@ -2786,6 +2871,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_P
     }
 
     if (d->monitor.point == MCPX_APU_DEBUG_MON_VP) {
+        limita(d->vp.sample_buf);
         /* Mix all voices together to hear any audible voice */
         int16_t isamp[NUM_SAMPLES_PER_FRAME * 2];
         src_float_to_short_array((float *)d->vp.sample_buf, isamp,
@@ -2803,6 +2889,11 @@ void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_P
 
 void mcpx_apu_vp_init(MCPXAPUState *d)
 {
+    memset(&g_lim, 0, sizeof(g_lim));
+    g_lim.g = 1;
+    for (unsigned i = 0; i < LIM_N; i++) {
+        g_lim.cabe[i] = 1;
+    }
     attenuation_init();
     for (int i = 0; i < MCPX_HW_MAX_VOICES; i++) {
         apu_spin_init(&d->vp.voice_spinlocks[i]);

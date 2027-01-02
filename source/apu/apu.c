@@ -868,6 +868,17 @@ const ApuStats *apu_stats(void)
     return &g_stats;
 }
 
+void apu_picos(ApuPicos *p)
+{
+    extern uint32_t g_vp_lim_cuadros, g_vp_lim_pico, g_vp_held_skips, g_vp_held_waits;
+    static uint32_t c, h, e;
+    const uint32_t c1 = __atomic_load_n(&g_vp_lim_cuadros, __ATOMIC_RELAXED), h1 = __atomic_load_n(&g_vp_held_skips, __ATOMIC_RELAXED),
+                   e1 = __atomic_load_n(&g_vp_held_waits, __ATOMIC_RELAXED);
+    p->bajados = c1 - c, p->huecos = h1 - h, p->esperas = e1 - e;
+    p->pico = __atomic_exchange_n(&g_vp_lim_pico, 0, __ATOMIC_RELAXED);
+    c = c1, h = h1, e = e1;
+}
+
 void apu_set_ritmo(ApuRitmoFn fn) { __atomic_store_n(&g_falta, fn, __ATOMIC_RELEASE); }
 
 /* v0.20.67: antes de soltar la RAM del juego (se abre otro): el hilo de los

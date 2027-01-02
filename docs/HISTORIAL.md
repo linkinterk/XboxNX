@@ -270,3 +270,11 @@ los de más, y nunca va hacia atrás. `apu_calla` lo detiene antes de soltar la 
 cambiar de juego. `tests/ritmo_test.c`: un tono de 440 Hz con el juego al 100, 70 y
 50 % y con parones de 120 ms sale sin un solo empalme; con lo de antes, al 70 %, todo
 el tiempo torcido.
+
+v0.20.68: chasquidos y picos (`source/apu/vp/vp.c`). 1) `voice_take`: una voz que el
+juego tiene agarrada (VOICE_LOCK) se dejaba para el cuadro siguiente sin esperar nada,
+porque aquí `apu_out_queued` siempre es 0; ahora se la espera hasta 0,4 ms. 2) `limita`:
+la suma de las voces pasaba por un recorte a ±1; ahora un limitador que ve 2,7 ms hacia
+adelante. 3) El volumen se acerca al nuevo (`VOL_PASO`) y cambia muestra por muestra. 4)
+Una voz que se acaba a medio cuadro mezcla lo que alcanzó a sonar.
+`tests/chasquidos_test.c` mide lo que no son los tonos que se tocan.

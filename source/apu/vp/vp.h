@@ -59,6 +59,10 @@ typedef struct MCPXAPUVoiceFilter {
      *   transition. */
     bool cb_skip_decode;
     bool muted_prev;
+    /* XboxNX v0.20.68: el volumen por el que va (izquierda y derecha), y lo que
+     * se aplicó al terminar el cuadro anterior (con la envolvente) */
+    bool g_hay;
+    float gv[2], g[2];
     /* The ADPCM block decoded last (voice_get_samples): its bytes as read
      * and its samples. A call that reads the same bytes takes the samples:
      * each GP frame's call decoded its first block again (a 64-sample block

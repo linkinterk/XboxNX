@@ -54,6 +54,10 @@ void apu_set_output(ApuOutFn fn, void *ctx);
  * juego se atrase. Se llama desde el hilo de los cuadros. NULL: con el juego. */
 typedef int (*ApuRitmoFn)(void);
 void apu_set_ritmo(ApuRitmoFn fn);
+/* v0.20.68: desde la última vez: cuadros con el volumen bajado por un pico, el más
+ * alto (100: el máximo), huecos en una voz y veces que se la esperó. */
+typedef struct ApuPicos { unsigned bajados, pico, huecos, esperas; } ApuPicos;
+void apu_picos(ApuPicos *p);
 void apu_calla(void); /* antes de soltar la RAM del juego */
 
 #endif

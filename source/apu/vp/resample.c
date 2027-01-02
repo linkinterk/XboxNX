@@ -265,7 +265,7 @@ void src_float_to_short_array(const float *in, short *out, int len)
         float32x4_t v = vld1q_f32(&in[i]);
         v = vminq_f32(vmaxq_f32(v, lo), hi);
         v = vmulq_f32(v, scale);
-        int32x4_t iv = vcvtq_s32_f32(v);
+        int32x4_t iv = vcvtnq_s32_f32(v); /* v0.20.68: al más cercano */
         int16x4_t sv = vqmovn_s32(iv);
         vst1_s16(&out[i], sv);
     }
@@ -273,7 +273,7 @@ void src_float_to_short_array(const float *in, short *out, int len)
         float v = in[i];
         if (v > 1.0f) v = 1.0f;
         else if (v < -1.0f) v = -1.0f;
-        out[i] = (short)(v * 32767.0f);
+        out[i] = (short)lrintf(v * 32767.0f);
     }
 #else
     for (int i = 0; i < len; ++i) {
@@ -283,7 +283,7 @@ void src_float_to_short_array(const float *in, short *out, int len)
         } else if (v < -1.0f) {
             v = -1.0f;
         }
-        out[i] = (short)(v * 32767.0f);
+        out[i] = (short)lrintf(v * 32767.0f);
     }
 #endif
 }
