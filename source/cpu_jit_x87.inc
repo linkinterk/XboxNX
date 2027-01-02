@@ -35,7 +35,8 @@ static void fmovd(Em *e, int d, int n) { E(e, 0x1E604000u | (uint32_t)n << 5 | (
 static bool fk_x87(const Insn *in)
 {
     return (in->fn == x_interp && (in->sz & (INTERP_MARK | INTERP_0F)) == INTERP_MARK && in->aop >= 0xD8 && in->aop <= 0xDF) ||
-           in->fn == x_ftol; /* v0.20.65 */
+           in->fn == x_ftol || /* v0.20.65 */
+           (in->fn == x_vec && (k_vec[in->aop].fl & VF_X87)); /* v0.20.66 */
 }
 
 /* A memoria lo que diga k (top, empty y los st cambiados); no toca NZCV. */
@@ -194,6 +195,104 @@ static void emit_zeros(Em *e)
     e->nzero = 0;
 }
 
+/* v0.20.66: ¿lo único que se hace con el resultado de esta instrucción (en el st
+ * físico p) es guardarlo como float? Con 53 bits, una sola cuenta entre dos float que
+ * luego se redondea a float da lo mismo hecha en float (53 >= 2 * 24 + 2): sobran las
+ * tres conversiones. Se mira lo que sigue en el bloque; con cualquier duda, no. */
+static int g_jit_no_solo = -1; /* CPU_SIN_SOLO=1 (pruebas) */
+static bool fk_solo(const Em *e, unsigned p)
+{
+    if (g_jit_no_solo < 0) {
+        g_jit_no_solo = getenv("CPU_SIN_SOLO") != NULL;
+    }
+    if (g_jit_no_solo) {
+        return false;
+    }
+    const Block *b = e->cur_b;
+    unsigned i = e->cur_i;
+    int pos = (int)((p - e->k.ft) & 7u); /* st(pos) */
+    if (b->in[i].is_reg && b->in[i].aop == 0xDE) {
+        pos--;
+    }
+    for (unsigned j = i + 1; j < b->n && j < i + 24 && pos >= 0 && pos < 7; j++) {
+        const Insn *x = &b->in[j];
+        InsnFn f = x->fn;
+        if (f == x_vec) {
+            unsigned fl = k_vec[x->aop].fl;
+            if (fl & (VF_ST0 | VF_COLA)) {
+                return false;
+            }
+            continue;
+        }
+        if (f == x_mov_ge || f == x_mov_eg || f == x_mov_ei || f == x_lea || f == x_nop || f == x_push_r || f == x_push_i ||
+            f == x_pop_r || f == x_alu_eg || f == x_alu_ge || f == x_alu_ei || f == x_movx || f == x_incdec || f == x_test_eg ||
+            f == x_test_ei || f == x_ret_in) {
+            continue;
+        }
+        if (f == x_ftol || !fk_x87(x) || (x->sz & 7u)) {
+            return false;
+        }
+        unsigned op = x->aop, reg = x->reg, k = x->rm;
+        if (!x->is_reg) {
+            switch (op << 4 | reg) {
+            case 0xD80: case 0xD81: case 0xD84: case 0xD85: case 0xD86: case 0xD87: case 0xD82:
+            case 0xDC0: case 0xDC1: case 0xDC4: case 0xDC5: case 0xDC6: case 0xDC7: case 0xDC2:
+            case 0xDD2: case 0xDB2: case 0xDF2:
+                if (!pos) {
+                    return false;
+                }
+                break;
+            case 0xD83: case 0xDC3: case 0xDD3: case 0xDB3: case 0xDF3: case 0xDF7:
+                if (!pos) {
+                    return false;
+                }
+                pos--;
+                break;
+            case 0xD90: case 0xDD0: case 0xDB0: case 0xDF0: case 0xDF5:
+                pos++;
+                break;
+            case 0xD92: case 0xD97: /* fst m32 (es lo que se busca, pero sigue vivo), fnstcw */
+                break;
+            case 0xD93: /* fstp m32 */
+                if (!pos) {
+                    return true;
+                }
+                pos--;
+                break;
+            default:
+                return false;
+            }
+            continue;
+        }
+        unsigned m = 0xC0u | reg << 3 | k;
+        if (op == 0xD8 || op == 0xDC || op == 0xDE) {
+            if (!pos || pos == (int)k || (op == 0xDE && m == 0xD9)) {
+                return false; /* (fcompp: la usa o no importa) */
+            }
+            pos -= op == 0xDE || (op == 0xD8 && reg == 3);
+        } else if (op == 0xD9 && reg == 0) { /* fld st(k) */
+            if (pos == (int)k) {
+                return false;
+            }
+            pos++;
+        } else if (op == 0xD9 && reg == 1) { /* fxch */
+            pos = !pos ? (int)k : pos == (int)k ? 0 : pos;
+        } else if (op == 0xD9 && (m == 0xE0 || m == 0xE1)) { /* fchs, fabs: da igual antes o después */
+        } else if (op == 0xD9 && (m == 0xE8 || m == 0xEE)) { /* fld1, fldz */
+            pos++;
+        } else if (op == 0xDD && reg == 3 && !k) { /* fstp st(0) */
+            if (!pos) {
+                return false;
+            }
+            pos--;
+        } else if (op == 0xDF && m == 0xE0) { /* fnstsw ax */
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 /* st(físico p) = a op b (a y b: registros, con su forma); deja el resultado */
 static void fk_arith(Em *e, unsigned op, unsigned p, int a, bool as, int b, bool bs, Slow *s)
 {
@@ -218,6 +317,18 @@ static void fk_arith(Em *e, unsigned op, unsigned p, int a, bool as, int b, bool
             fk_range(e, 3, op, a, b, true, s);
             fmovs(e, FV(&e->k, p), 3);
         }
+        fk_mark(e, p, true, false);
+        return;
+    }
+    if (as && bs && fk_solo(e, p)) { /* v0.20.66 */
+        static const uint32_t so[8] = {FADDS, FMULS, 0, 0, FSUBS, FSUBS, FDIVS, FDIVS};
+        bool sw = op == 5 || op == 7;
+        fop(e, so[op], 2, sw ? b : a, sw ? a : b);
+        if (nan_exact()) {
+            fcmps(e, 2, 2);
+            slow_bcond(e, s, COND_VS);
+        }
+        fmovs(e, FV(&e->k, p), 2);
         fk_mark(e, p, true, false);
         return;
     }
@@ -585,6 +696,12 @@ static bool emit_x87k(Em *e, const Block *b, unsigned i, const Vm *vm)
                 slow_bcond(e, &s, COND_VS);
                 E(e, 0x1E644000u | (uint32_t)d << 5 | (uint32_t)v); /* frintn d, d */
                 fk_mark(e, p0, false, false);
+            } else if (iss && (e->fk_cw >> 8 & 3) && fk_solo(e, p0)) { /* v0.20.66 */
+                E(e, 0x1E21C000u | (uint32_t)v << 5 | 2u); /* fsqrt s2, s */
+                fcmps(e, 2, 2);
+                slow_bcond(e, &s, COND_VS);
+                fmovs(e, v, 2);
+                fk_mark(e, p0, true, false);
             } else {
                 int d = iss ? 0 : v;
                 if (iss) {
@@ -679,6 +796,86 @@ static bool emit_x87k(Em *e, const Block *b, unsigned i, const Vm *vm)
         return false;
     default:
         return false;
+    }
+    slow_tail(e, b, i, vm, &s);
+    return true;
+}
+
+#include "cpu_rut.inc"
+/* lo que recuerda la de dynamic_cast (Memo, en tools/rutinas.c) */
+static uint32_t g_dync[256][6];
+/* v0.20.66: una de k_vec, por su rutina (cpu_rut.inc). Entran w0 y w1; no toca
+ * ningún registro del x86 ni del JIT, solo x9-x15, x17 y v0-v7. */
+static bool emit_vec(Em *e, const Block *b, unsigned i, const Vm *vm)
+{
+    const Insn *in = &b->in[i];
+    const Vec *v = &k_vec[in->aop];
+    if (!e->flat || !g_jit.rut_rx) {
+        return false;
+    }
+    if (v->fl & VF_X87) { /* da lo del x87 a 53 bits, al más cercano */
+        if (!fk_begin(e, in) || (e->fk_cw & 0xF3Fu) != 0x23Fu || e->fk_cwx) {
+            return false;
+        }
+    }
+    if (v->a1 == VA_MEMO) {
+        memset(g_dync, 0, sizeof(g_dync)); /* código nuevo: puede ser otro juego */
+    }
+    Slow s = {{0}, 0};
+    if (g_jit_stk_check < 0) {
+        g_jit_stk_check = getenv("CPU_PILA_MIRA") != NULL;
+    }
+    if (g_jit_lento == 1) {
+        slow_add(e, &s, fwd_cb(e, J_CBZ, XZR)); /* pruebas: siempre el lento */
+    }
+    uint32_t arg = in->reg ? 0 : 4; /* la pila: ya sin la dirección de vuelta, o con ella */
+    bool pila = v->a0 == VA_PILA || v->a1 == VA_PILA;
+    if (pila) {
+        if (g_jit_stk_check) {
+            lsrw(e, W13, k_rmap[R_ESP], 12);
+            ldrb_r(e, W13, XFS, W13);
+            slow_add(e, &s, e->p);
+            E(e, 0x37000000u | 2u << 19 | (uint32_t)W13); /* tbnz w13, #2 */
+        }
+        E(e, 0x8B204000u | (uint32_t)k_rmap[R_ESP] << 16 | (uint32_t)XFLAT << 5 | W13); /* add x13, x27, wesp, uxtw */
+    }
+    for (int k = 0; k < 2; k++) {
+        switch (k ? v->a1 : v->a0) {
+        case VA_ECX: mov_w(e, k, k_rmap[R_ECX]); break;
+        case VA_ESI: mov_w(e, k, k_rmap[R_ESI]); break;
+        case VA_PILA: ldrw(e, k, W13, arg); break;
+        case VA_TABLA: movw(e, k, in->disp); break;
+        case VA_DPILA: addwi(e, k, k_rmap[R_ESP], arg); break;
+        case VA_MEMO: movx(e, k, (uint64_t)(uintptr_t)g_dync); break;
+        case VA_CERO: movw(e, k, 0); break;
+        case VA_UNO: movw(e, k, 1); break;
+        default: break;
+        }
+    }
+    intptr_t bl = ((intptr_t)g_jit.rut_rx + 4 * (intptr_t)k_rut_off[v->rut] - (intptr_t)em_rx(e)) >> 2;
+    E(e, 0x94000000u | ((uint32_t)bl & 0x3FFFFFFu));
+    if (v->fl & (VF_ST0 | VF_EAXR)) {
+        E(e, 0xB100041Fu); /* cmn x0, #1 */
+        slow_bcond(e, &s, COND_EQ);
+        if (v->fl & VF_ST0) {
+            fmov_dx(e, fk_push(e, false, false), X0);
+        } else {
+            mov_w(e, k_rmap[R_EAX], X0);
+        }
+    } else {
+        slow_add(e, &s, fwd_cb(e, J_CBNZ, X0));
+    }
+    if (v->fl & VF_EAX) {
+        mov_w(e, k_rmap[R_EAX], v->a0 == VA_ESI ? k_rmap[R_ESI] : k_rmap[R_ECX]);
+    }
+    if (v->fl & VF_COLA) {
+        E(e, 0x8B204000u | (uint32_t)k_rmap[R_ESP] << 16 | (uint32_t)XFLAT << 5 | W13);
+        ldrw(e, k_rmap[R_ESI], W13, 0);
+        addwi(e, k_rmap[R_ESP], k_rmap[R_ESP], 0x30);
+        fk_pop(e);
+    }
+    if (in->rm) {
+        addwi(e, k_rmap[R_ESP], k_rmap[R_ESP], 4u * in->rm);
     }
     slow_tail(e, b, i, vm, &s);
     return true;

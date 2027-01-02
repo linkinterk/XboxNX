@@ -1969,6 +1969,216 @@ static void x_ftol(Cpu *c, const Insn *in)
     fpop(c);
 }
 
+/* ---- v0.20.66: funciones de cuentas de un juego, hechas de una vez ----
+ *
+ * Max Payne mueve los huesos y la piel de sus personajes en el procesador: en los
+ * segundos lentos de un registro, un tercio del tiempo eran una docena de funciones
+ * suyas (vector por matriz, matriz por matriz, sumar, escalar, copiar una matriz tres
+ * veces seguidas...), de 15 a 100 instrucciones cada una. Se reconocen por su huella
+ * (el FNV de sus bytes, sin las direcciones que cambian de una versión a otra) y el JIT
+ * llama a una rutina de tools/rutinas.c, que deja lo mismo en la memoria y en st0.
+ * Lo que no puede una rutina (una página sin acceso directo, zonas encimadas, otro
+ * modo del x87), y el intérprete, siguen por las instrucciones del juego. */
+/* lo que hay en una dirección que no entra en la huella: otra de estas, un 0.0f, un
+ * 1.0f, una tabla (su dirección va a la rutina), el modo "hacia abajo" del x87, o da igual */
+enum { VR_CALL = 1, VR_CERO, VR_UNO, VR_TABLA, VR_PISO, VR_LIBRE };
+/* de dónde salen x0 y x1: un registro, el argumento, su dirección, la tabla, 0, 1, g_dync */
+enum { VA_NADA, VA_ECX, VA_ESI, VA_PILA, VA_DPILA, VA_TABLA, VA_CERO, VA_UNO, VA_MEMO };
+/* cuentas del x87; deja un número en st0; eax = lo que entró en w0; termina una función:
+ * saca st0, hace su pop esi y su add esp, 0x2C; eax = lo que da */
+enum { VF_X87 = 1, VF_ST0 = 2, VF_EAX = 4, VF_COLA = 8, VF_EAXR = 16 };
+#define VEC_REF 12
+#define VEC_LEN 512 /* la más larga */
+typedef struct {
+    uint32_t cab, cabm, fnv; /* sus 4 primeros bytes (y cuáles cuentan), y la huella de todos */
+    uint16_t len, ret;     /* cuántos, y dónde hay un ret */
+    uint8_t rut, a0, a1, fl;
+    struct {
+        uint16_t off;
+        uint8_t que, id;   /* VR_CALL: la entrada de k_vec a la que llama */
+    } ref[VEC_REF];
+} Vec;
+enum {
+    V_MULV3, V_MULV43, V_ESCALA, V_SUMA, V_RESTA, V_MUL33, V_COPIA36, V_COPIA36Z, V_COPIA48A,
+    V_COPIA48B, V_RAIZ, V_LARGO, V_RAIZ0, V_NORMAL, V_NORMAL0, V_F2H, V_H2F, V_INV33, V_UNID33G,
+    V_UNID43G, V_UNID33, V_UNID43, V_INV33E, V_PISO, V_DYNCAST, V_NOMBRE, V_MUL44, V_MUL44S, V_MUL44O,
+    V_FIN,
+};
+#define VEC_SOLO 255 /* no se cambia: solo la llaman otras */
+static const Vec k_vec[] = {
+    /* vector por matriz de 3x3 */
+    [V_MULV3] = {0x244C8951, 0xFFFFFFFF, 0x146FEF64, 97, 94, 0, VA_ECX, VA_PILA, VF_X87 | VF_EAX, {{0, 0, 0}}},
+    /* vector por matriz de 4x3 */
+    [V_MULV43] = {0x244C8951, 0xFFFFFFFF, 0x502E66FF, 114, 111, 1, VA_ECX, VA_PILA, VF_X87 | VF_EAX, {{0, 0,
+        0}}},
+    /* vector por número */
+    [V_ESCALA] = {0x244C8951, 0xFFFFFFFF, 0x4EA0455A, 45, 42, 2, VA_ECX, VA_PILA, VF_X87 | VF_EAX, {{0, 0, 0}}},
+    /* vector más vector */
+    [V_SUMA] = {0x244C8951, 0xFFFFFFFF, 0xFFB9EBFA, 47, 44, 3, VA_ECX, VA_PILA, VF_X87 | VF_EAX, {{0, 0, 0}}},
+    /* vector menos vector */
+    [V_RESTA] = {0x244C8951, 0xFFFFFFFF, 0x62EEACDA, 47, 44, 4, VA_ECX, VA_PILA, VF_X87 | VF_EAX, {{0, 0, 0}}},
+    /* matriz de 3x3 por otra */
+    [V_MUL33] = {0x51EC8B55, 0xFFFFFFFF, 0x5736113E, 111, 108, 5, VA_ECX, VA_PILA, VF_X87 | VF_EAX, {{0, 0,
+        0}}},
+    /* copiar una de 3x3 */
+    [V_COPIA36] = {0x57565351, 0xFFFFFFFF, 0xCCF0A098, 79, 76, 7, VA_ECX, VA_PILA, VF_EAX, {{0, 0, 0}}},
+    /* lo mismo, poniéndola antes en cero dos veces */
+    [V_COPIA36Z] = {0x33F18B56, 0xFFFFFFFF, 0x19C96DA8, 71, 68, 7, VA_ECX, VA_PILA, VF_EAX, {{61, VR_CALL,
+        V_COPIA36}}},
+    /* copiar una de 4x3 (tres veces) */
+    [V_COPIA48A] = {0x56555351, 0xFFFFFFFF, 0xBB9ED85C, 221, 218, 6, VA_ECX, VA_PILA, VF_EAX, {{13, VR_CALL,
+        V_COPIA36}}},
+    /* lo mismo, otra */
+    [V_COPIA48B] = {0x8B565553, 0xFFFFFFFF, 0x213F7893, 140, 137, 6, VA_ECX, VA_PILA, VF_EAX, {{12, VR_CALL,
+        V_COPIA36Z}}},
+    /* 1 / sqrt aproximado */
+    [V_RAIZ] = {0x530CEC83, 0xFFFFFFFF, 0x8EDB6785, 127, 124, 10, VA_PILA, VA_TABLA, VF_X87 | VF_ST0, {{25,
+        VR_TABLA, 0}}},
+    /* largo de un vector */
+    [V_LARGO] = {0xD901D951, 0xFFFFFFFF, 0x3236D920, 80, 79, 8, VA_ECX, VA_TABLA, VF_X87 | VF_ST0, {{41,
+        VR_CERO, 0}, {54, VR_CERO, 0}, {70, VR_CALL, V_RAIZ}}},
+    /* 1 / sqrt, más aproximado */
+    [V_RAIZ0] = {0x042444D9, 0xFFFFFFFF, 0xD4290361, 110, 107, 11, VA_PILA, VA_TABLA, VF_X87 | VF_ST0, {{9,
+        VR_CERO, 0}, {22, VR_CERO, 0}, {46, VR_TABLA, 0}}},
+    /* vector de largo 1 */
+    [V_NORMAL] = {0xD95101D9, 0xFFFFFFFF, 0x46EE0100, 48, 47, 9, VA_ECX, VA_CERO, VF_X87 | VF_EAX, {{35, VR_UNO,
+        0}, {43, VR_CALL, V_ESCALA}}},
+    /* lo mismo, mirando si es 0 */
+    [V_NORMAL0] = {0xD901D951, 0xFFFFFFFF, 0xF8A7AFE4, 94, 67, 9, VA_ECX, VA_UNO, VF_X87 | VF_EAX, {{35,
+        VR_CERO, 0}, {62, VR_CALL, V_ESCALA}, {70, VR_UNO, 0}, {88, VR_CALL, V_ESCALA}}},
+    /* float a medio-flotante */
+    [V_F2H] = {0x24748B56, 0xFFFFFFFF, 0x111DE8DA, 129, 66, 12, VA_ECX, VA_PILA, VF_EAX, {{0, 0, 0}}},
+    /* medio-flotante a float */
+    [V_H2F] = {0x09B70F51, 0xFFFFFFFF, 0xD2B8907E, 103, 102, 13, VA_ECX, VA_NADA, VF_X87 | VF_ST0, {{0, 0, 0}}},
+    /* inversa de una de 3x3 (desde su segunda instrucción: la primera cruza de página) */
+    [V_INV33] = {0xD9204ED8, 0xFFFFFFFF, 0xCCE2AE11, 246, 245, 14, VA_ESI, VA_NADA, VF_X87 | VF_EAX | VF_COLA,
+        {{61, VR_UNO, 0}, {237, VR_CALL, V_COPIA36}}},
+    /* la matriz unidad de 3x3 (dónde está) */
+    [V_UNID33G] = {0x69380D8A, 0xFFFFFFFF, 0x2FAB41ED, 85, 84, 255, VA_NADA, VA_NADA, 0, {{62, VR_LIBRE, 0},
+        {67, VR_LIBRE, 0}, {72, VR_LIBRE, 0}, {80, VR_TABLA, 0}}},
+    /* la de 4x3 */
+    [V_UNID43G] = {0x6AF00D8A, 0xFFFFFFFF, 0x362BB68F, 91, 90, 255, VA_NADA, VA_NADA, 0, {{68, VR_LIBRE, 0},
+        {73, VR_LIBRE, 0}, {78, VR_LIBRE, 0}, {86, VR_TABLA, 0}}},
+    /* hacer una unidad de 3x3 */
+    [V_UNID33] = {0x33F18B56, 0xFFFFFFFF, 0x7E30398A, 70, 69, 15, VA_ECX, VA_TABLA, VF_EAX, {{54, VR_CALL,
+        V_UNID33G}, {62, VR_CALL, V_COPIA36}}},
+    /* hacer una de 4x3 */
+    [V_UNID43] = {0xE8F18B56, 0xFFFFFFFF, 0xA1100220, 95, 94, 16, VA_ECX, VA_TABLA, VF_EAX, {{4, VR_CALL,
+        V_UNID33}, {79, VR_CALL, V_UNID43G}, {87, VR_CALL, V_COPIA48A}}},
+    /* la inversa entera */
+    [V_INV33E] = {0x562CEC83, 0xFFFFFFFF, 0xFD3259B4, 264, 263, 14, VA_ECX, VA_NADA, VF_X87 | VF_EAX, {{11,
+        VR_CALL, V_UNID33}, {79, VR_UNO, 0}, {255, VR_CALL, V_COPIA36}}},
+    /* floor */
+    [V_PISO] = {0x51EC8B55, 0xFFFFFFFF, 0xA7CAEBFD, 206, 205, 17, VA_DPILA, VA_NADA, VF_X87 | VF_ST0, {{15,
+        VR_PISO, 0}, {20, VR_LIBRE, 0}, {50, VR_LIBRE, 0}, {82, VR_LIBRE, 0}, {94, VR_LIBRE, 0}, {111, VR_LIBRE,
+        0}, {135, VR_LIBRE, 0}, {157, VR_LIBRE, 0}, {195, VR_LIBRE, 0}}},
+    /* dynamic_cast */
+    [V_DYNCAST] = {0x0068346A, 0x00FFFFFF, 0x4A1526F1, 220, 26, 18, VA_DPILA, VA_MEMO, VF_EAXR, {{3, VR_LIBRE,
+        0}, {8, VR_LIBRE, 0}, {22, VR_LIBRE, 0}, {147, VR_LIBRE, 0}, {155, VR_LIBRE, 0}, {160, VR_LIBRE, 0},
+        {193, VR_LIBRE, 0}, {201, VR_LIBRE, 0}, {206, VR_LIBRE, 0}, {215, VR_LIBRE, 0}}},
+    /* buscar un nombre en una lista */
+    [V_NOMBRE] = {0x000000A1, 0x000000FF, 0x62362112, 116, 108, 19, VA_ECX, VA_TABLA, VF_EAXR, {{1, VR_TABLA,
+        0}}},
+    /* v0.20.73: matriz de 4x4 por otra, con el x87 (D3DXMatrixMultiply) */
+    [V_MUL44] = {0x83EC8B55, 0xFFFFFFFF, 0xC1D1882D, 227, 224, 20, VA_DPILA, VA_NADA, VF_X87 | VF_EAXR, {{0, 0, 0}}},
+    /* y con SSE: las dos de la biblioteca de Direct3D */
+    [V_MUL44S] = {0x0824448B, 0xFFFFFFFF, 0xE998533E, 250, 247, 21, VA_DPILA, VA_NADA, VF_EAXR, {{0, 0, 0}}},
+    [V_MUL44O] = {0x0824448B, 0xFFFFFFFF, 0x12666C8F, 254, 251, 22, VA_DPILA, VA_NADA, VF_EAXR, {{0, 0, 0}}},
+};
+#define N_VEC (sizeof(k_vec) / sizeof(k_vec[0]))
+static int g_vec = -1;       /* CPU_SIN_RUTINAS=1 (pruebas) */
+static const Vm *g_vec_vm;   /* mientras se arma un bloque */
+
+static uint32_t vec_fnv(const uint8_t *p, const Vec *v)
+{
+    uint32_t h = 0x811C9DC5u;
+    for (unsigned i = 0; i < v->len; i++) {
+        uint8_t b = p[i];
+        for (unsigned k = 0; k < VEC_REF && v->ref[k].que; k++) {
+            if (i - v->ref[k].off < 4u) {
+                b = 0;
+            }
+        }
+        h = (h ^ b) * 0x01000193u;
+    }
+    return h;
+}
+/* ¿Es v lo que hay en va? tabla: la dirección de la suya, si usa una */
+static bool vec_es(const Vm *vm, uint32_t va, const Vec *v, uint32_t *tabla, unsigned hondo)
+{
+    uint32_t e = vm->pt[va >> 12], off = va & 0xFFFu, w;
+    if (!e || off + 4 > VM_PAGE) {
+        return false;
+    }
+    const uint8_t *p = vm->ram + ((size_t)(e - 1) << 12) + off;
+    uint8_t dos[VEC_LEN];
+    memcpy(&w, p, 4);
+    if ((w ^ v->cab) & v->cabm) {
+        return false;
+    }
+    if (off + v->len > VM_PAGE) { /* sigue en la página de al lado */
+        uint32_t e2 = vm->pt[(va >> 12) + 1], n = VM_PAGE - off;
+        if (!e2) {
+            return false;
+        }
+        memcpy(dos, p, n);
+        memcpy(dos + n, vm->ram + ((size_t)(e2 - 1) << 12), v->len - n);
+        p = dos;
+    }
+    if (vec_fnv(p, v) != v->fnv) {
+        return false;
+    }
+    for (unsigned k = 0; k < VEC_REF && v->ref[k].que; k++) {
+        memcpy(&w, p + v->ref[k].off, 4);
+        uint32_t t = 0;
+        switch (v->ref[k].que) {
+        case VR_CALL:
+            if (!hondo || !vec_es(vm, va + v->ref[k].off + 4 + w, &k_vec[v->ref[k].id], &t, hondo - 1)) {
+                return false;
+            }
+            if (t) {
+                *tabla = t;
+            }
+            break;
+        case VR_CERO:
+        case VR_UNO:
+        case VR_PISO: {
+            uint32_t m = vm->pt[w >> 12], x;
+            if (!m || (w & 0xFFFu) > 0xFFCu) {
+                return false;
+            }
+            memcpy(&x, vm->ram + ((size_t)(m - 1) << 12) + (w & 0xFFFu), 4);
+            if (v->ref[k].que == VR_PISO ? (x & 0xC00u) != 0x400u : x != (v->ref[k].que == VR_UNO ? 0x3F800000u : 0)) {
+                return false;
+            }
+            break;
+        }
+        case VR_TABLA:
+            *tabla = w;
+            break;
+        default:
+            break;
+        }
+    }
+    return true;
+}
+
+/* in->reg: 0, la función desde su primer byte (sigue su ret); 1, metida en quien la
+ * llama, con su call y su ret (rm: cuántas palabras de argumentos saca). Aquí, lo del
+ * juego: la primera instrucción, o el call; el resto viene solo. */
+static void x_vec(Cpu *c, const Insn *in)
+{
+    if (in->reg) {
+        push(c, 4, in->next);
+        c->eip = in->imm;
+        return;
+    }
+    c->eip = in->start;
+    if (step(c) == CPU_RUNNING) {
+        c->icount--; /* run_blocks la cuenta */
+    }
+}
+
 static void x_call_e(Cpu *c, const Insn *in)
 {
     uint32_t t = e_get(c, in, 4);
@@ -2453,6 +2663,29 @@ static bool dec_interp_1(Rd *r, Insn *in, uint8_t op, unsigned pfx)
 }
 
 /* Una instrucción con función propia; false: la hace el intérprete. */
+/* v0.20.66: ¿empieza aquí una de k_vec? Queda en la función (aop) y en su tabla (disp) */
+static bool vec_busca(Rd *r, uint32_t page_va, uint32_t start, Insn *in)
+{
+    uint32_t w;
+    if (start + 4 > VM_PAGE) {
+        return false;
+    }
+    memcpy(&w, r->p + start, 4);
+    for (unsigned k = 0; k < N_VEC; k++) {
+        if (!((w ^ k_vec[k].cab) & k_vec[k].cabm) && k_vec[k].rut != VEC_SOLO && start + k_vec[k].len <= VM_PAGE) {
+            uint32_t t = 0;
+            if (vec_es(g_vec_vm, page_va + start, &k_vec[k], &t, 3)) {
+                in->fn = x_vec;
+                in->aop = (uint8_t)k;
+                in->disp = t;
+                r->pos = start + k_vec[k].ret;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static bool decode(Rd *r, uint32_t page_va, Insn *in)
 {
     uint32_t start = r->pos;
@@ -2481,7 +2714,9 @@ static bool decode(Rd *r, uint32_t page_va, Insn *in)
     in->fs = fs;
     in->base = in->index = NOREG;
     unsigned pfx = (o16 ? INTERP_P66 : 0) | (rep_ == 0xF3 ? INTERP_PF3 : 0) | (rep_ == 0xF2 ? INTERP_PF2 : 0);
-    if (op == 0x55 && r->pos - start == 1 && r->pos + sizeof(k_ftol2) <= VM_PAGE && !memcmp(r->p + r->pos, k_ftol2 + 1, sizeof(k_ftol2) - 1)) {
+    if (g_vec_vm && r->pos - start == 1 && vec_busca(r, page_va, start, in)) { /* v0.20.66 */
+        in->sz = 4;
+    } else if (op == 0x55 && r->pos - start == 1 && r->pos + sizeof(k_ftol2) <= VM_PAGE && !memcmp(r->p + r->pos, k_ftol2 + 1, sizeof(k_ftol2) - 1)) {
         r->pos += (uint32_t)sizeof(k_ftol2) - 1;
         in->fn = x_ftol;
         in->sz = 4;
@@ -2875,6 +3110,46 @@ typedef struct {
 } Meter;
 static int g_meter = -1; /* CPU_SIN_METER=1 (pruebas) */
 
+/* v0.20.66: una de k_vec que empieza en una página y sigue en la otra: solo así,
+ * metida en quien la llama (un bloque suelto no pasa de su página) */
+static bool vec_cruza(const Vm *vm, const Insn *call, Insn *out, Meter *m)
+{
+    const uint32_t va = call->imm, off = va & 0xFFFu, e = vm->pt[va >> 12], e2 = vm->pt[(va >> 12) + 1];
+    if (!e || !e2 || m->nr + 2 > sizeof(m->rg) / sizeof(m->rg[0])) {
+        return false;
+    }
+    for (unsigned k = 0; k < N_VEC; k++) {
+        const Vec *v = &k_vec[k];
+        uint32_t t = 0, r = va + v->ret;
+        if (off + v->len <= VM_PAGE || v->rut == VEC_SOLO || !vec_es(vm, va, v, &t, 3)) {
+            continue;
+        }
+        unsigned q = 0;
+        while (q < m->np && m->pg[q].vp != (va >> 12) + 1) {
+            q++;
+        }
+        if (q == m->np && (va >> 12) + 1 != m->vp) {
+            if (q == BLK_PAG) {
+                return false;
+            }
+            m->pg[m->np++] = (struct BlkPag){(va >> 12) + 1, e2 - 1, 0};
+        }
+        const uint8_t *b = vm->ram + ((size_t)((r >> 12) == (va >> 12) ? e - 1 : e2 - 1) << 12) + (r & 0xFFFu);
+        m->rg[m->nr].pp = e - 1, m->rg[m->nr].a = off, m->rg[m->nr++].b = VM_PAGE;
+        m->rg[m->nr].pp = e2 - 1, m->rg[m->nr].a = 0, m->rg[m->nr++].b = off + v->len - VM_PAGE;
+        Insn p = *call;
+        p.fn = x_vec;
+        p.sz = 4;
+        p.aop = (uint8_t)k;
+        p.disp = t;
+        p.reg = 1;
+        p.rm = b[0] == 0xC2 ? b[1] / 4 : 0;
+        out[0] = p;
+        return true;
+    }
+    return false;
+}
+
 static unsigned hoja(Cpu *c, const Insn *call, Insn *out, unsigned max, unsigned hondo, Meter *m)
 {
     const uint32_t eip = call->imm, vuelta = call->next, vp = eip >> 12, e = c->vm->pt[vp];
@@ -2895,6 +3170,9 @@ static unsigned hoja(Cpu *c, const Insn *call, Insn *out, unsigned max, unsigned
             m->pg[m->np++] = (struct BlkPag){vp, e - 1, 0};
         }
     }
+    if (g_vec_vm && vec_cruza(c->vm, call, out, m)) {
+        return 1;
+    }
     m->nr++; /* el lugar del suyo (los de adentro van después) */
     Insn p = *call;
     p.fn = x_push_i;
@@ -2908,6 +3186,17 @@ static unsigned hoja(Cpu *c, const Insn *call, Insn *out, unsigned max, unsigned
         if (f == x_ret) {
             if (out[n].imm >= 4092) {
                 break;
+            }
+            if (n == 2 && out[1].fn == x_vec && !out[1].reg && out[n].imm < 256) { /* v0.20.66: sin su call ni su ret */
+                m->rg[nr].pp = e - 1, m->rg[nr].a = eip & 0xFFFu, m->rg[nr].b = r.pos;
+                p = out[1];
+                p.start = call->start;
+                p.next = vuelta;
+                p.imm = eip;
+                p.reg = 1;
+                p.rm = (uint8_t)(out[n].imm / 4);
+                out[0] = p;
+                return 1;
             }
             out[n].fn = x_ret_in;
             out[n].next = vuelta;
@@ -3011,6 +3300,10 @@ static Block *get_block(Cpu *c, uint32_t eip)
     if (corta < 0) {
         corta = getenv("CPU_SIN_CORTAR") ? 0 : 3; /* pruebas */
     }
+    if (g_vec < 0) {
+        g_vec = getenv("CPU_SIN_RUTINAS") == NULL;
+    }
+    g_vec_vm = g_vec ? c->vm : NULL;
     uint32_t meta[BLK_MAX];
     unsigned nmeta = 0, metidas = 0;
     Meter m;
@@ -3066,6 +3359,7 @@ static Block *get_block(Cpu *c, uint32_t eip)
             break;
         }
     }
+    g_vec_vm = NULL;
     /* n == 0: la primera ya no tiene función (queda guardado: el intérprete) */
     Block *nb;
     if (old && old->cap >= n) {
@@ -3715,3 +4009,11 @@ const char *cpu_stop_text(CpuStop s)
     }
     return "?";
 }
+
+#ifdef CPU_TEST_API
+/* v0.20.66: con las rutinas o sin ellas (vale para los bloques que se armen después) */
+void cpu_test_vec(int on)
+{
+    g_vec = on;
+}
+#endif

@@ -430,12 +430,21 @@ static bool op_clean(uint32_t *seg, uint32_t **end, uint32_t live_out, uint8_t *
                             if (!q->rmw && !q->wide) {
                                 q->w = (q->w & ~31u) | (uint32_t)d;
                                 q->rd = (int8_t)d;
+                                /* v0.20.73: los que lo leían en medio, también (push: sub w6, w6, #4;
+                                 * str w2, [x27, w6, uxtw], sin pasar por w9) */
+                                for (unsigned t = j + 1; t < i; t++) {
+                                    for (int u = 0; u < 4 && !o[t].dead; u++) {
+                                        if (o[t].us[u] >= 0 && op_use(&o[t], u) == m) {
+                                            o[t].w = (o[t].w & ~(31u << o[t].us[u])) | (uint32_t)d << o[t].us[u];
+                                        }
+                                    }
+                                }
                                 a->dead = true;
                                 c1 = true;
                             }
                             break;
                         }
-                        if (q->br || q->rd == d || op_reads(q, d) || op_reads(q, m)) {
+                        if (q->br || q->rd == d || op_reads(q, d)) {
                             break;
                         }
                     }
@@ -489,6 +498,60 @@ static bool op_clean(uint32_t *seg, uint32_t **end, uint32_t live_out, uint8_t *
                         }
                     }
                     if (q->rd == a->rd || q->rd == rn) {
+                        break;
+                    }
+                }
+            }
+            /* v0.20.73: add x13, x27, w9, uxtw; ldr w2, [x13]: ldr w2, [x27, w9, uxtw] (si no lo usa nadie más) */
+            if ((a->w & 0xFFE0FC00u) == 0x8B204000u && op_scratch(a->rd)) {
+                int rn = op_use(a, 0), rm = op_use(a, 1);
+                for (unsigned j = i + 1; j < n; j++) {
+                    AOp *q = &o[j];
+                    if (q->dead) {
+                        continue;
+                    }
+                    if (op_reads(q, a->rd)) {
+                        if ((q->w & 0x3B3FFC00u) == 0x39000000u && op_use(q, 0) == a->rd && op_use(q, 2) != a->rd && op_use(q, 1) < 0 &&
+                            (q->rd == a->rd || !op_live(o, n, j, a->rd, live_out))) {
+                            q->w = (q->w & 0xC4C0001Fu) | 0x38204800u | (uint32_t)rm << 16 | (uint32_t)rn << 5;
+                            q->us[1] = 16;
+                            a->dead = true;
+                            c1 = true;
+                        }
+                        break;
+                    }
+                    if (q->rd == rn || q->rd == rm || q->rd == a->rd) {
+                        break;
+                    }
+                }
+                if (a->dead) {
+                    continue;
+                }
+            }
+            /* v0.20.73: uxtb w9, w5; tst w9, #0x40: tst w5, #0x40. Y strb w9: strb w5 */
+            if (((a->w & 0xFFFFFC00u) == 0x53001C00u || (a->w & 0xFFFFFC00u) == 0x53003C00u) && op_scratch(a->rd)) {
+                const uint32_t tope = (a->w >> 10 & 0x3Fu) == 15 ? 0xFFFFu : 0xFFu;
+                int rn = op_use(a, 0);
+                for (unsigned j = i + 1; j < n && rn != a->rd; j++) {
+                    AOp *q = &o[j];
+                    if (q->dead) {
+                        continue;
+                    }
+                    if ((q->w & 0x7FC0801Fu) == 0x7200001Fu && !(q->w >> 31) && op_use(q, 0) == a->rd) {
+                        unsigned r = q->w >> 16 & 31u, un = (q->w >> 10 & 31u) + 1;
+                        uint32_t v = un == 32 ? ~0u : (1u << un) - 1;
+                        v = r ? v >> r | v << (32 - r) : v;
+                        if (!(v & ~tope)) {
+                            op_ren(q, 0, rn);
+                            c1 = true;
+                        }
+                    } else if (((q->w & 0xFFC00000u) == 0x39000000u || (q->w & 0xFFE00C00u) == 0x38200800u ||
+                                (tope == 0xFFFFu && ((q->w & 0xFFC00000u) == 0x79000000u || (q->w & 0xFFE00C00u) == 0x78200800u))) &&
+                               op_use(q, 2) == a->rd && op_use(q, 0) != a->rd && op_use(q, 1) != a->rd) {
+                        op_ren(q, 2, rn);
+                        c1 = true;
+                    }
+                    if (q->rd == rn || q->rd == a->rd) {
                         break;
                     }
                 }
