@@ -20,6 +20,7 @@
 #include <strings.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -58,13 +59,10 @@ static bool read_fd(int fd, uint8_t *p, size_t len, uint64_t off)
     return ok;
 }
 
-static bool read_at(const XDisc *d, void *buf, size_t len, uint64_t off)
+/* (con g_read_mx tomado) */
+static bool lee(const XDisc *d, void *buf, size_t len, uint64_t off)
 {
-    int fd = d->f ? d->fd : -1;
-    if (fd < 0) {
-        return false;
-    }
-    pthread_mutex_lock(&g_read_mx);
+    int fd = d->fd;
     bool ok = true;
     if (!d->nmore) {
         ok = read_fd(fd, buf, len, off);
@@ -83,6 +81,103 @@ static bool read_at(const XDisc *d, void *buf, size_t len, uint64_t off)
         }
         ok = ok && !len;
     }
+    return ok;
+}
+
+static const XDiscUsb *g_usb;
+void xdisc_usb(const XDiscUsb *u) { g_usb = u; }
+
+static bool abre(XDisc *d, const char *path);
+static void cierra(XDisc *d);
+
+static uint64_t mide(const XDisc *d)
+{
+    uint64_t t = d->size[0];
+    for (int i = 0; i < d->nmore; i++) {
+        t += d->size[i + 1];
+    }
+    return t;
+}
+
+/* v0.20.79: la misma ISO, abierta otra vez (con g_read_mx tomado) */
+static bool reabre(XDisc *d)
+{
+    XDisc n;
+    memset(&n, 0, sizeof(n));
+    memcpy(n.ruta, d->ruta, sizeof(n.ruta));
+    if (!g_usb->busca(n.ruta, sizeof(n.ruta), d->size[0])) {
+        return false;
+    }
+    char r[sizeof(n.ruta)];
+    memcpy(r, n.ruta, sizeof(r));
+    if (!abre(&n, r) || !n.sello || n.nmore != d->nmore || memcmp(n.size, d->size, sizeof(n.size))) {
+        cierra(&n);
+        return false;
+    }
+    cierra(d);
+    d->f = n.f;
+    d->fd = n.fd;
+    memcpy(d->more, n.more, sizeof(d->more));
+    d->nmore = n.nmore;
+    d->sello = n.sello;
+    memcpy(d->ruta, n.ruta, sizeof(d->ruta));
+    return true;
+}
+
+XDiscUsbCuenta xdisc_usb_cuenta;
+
+static bool lee_y_cuenta(const XDisc *d, void *buf, size_t len, uint64_t off)
+{
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    bool ok = lee(d, buf, len, off);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    uint64_t ns = (uint64_t)(b.tv_sec - a.tv_sec) * 1000000000u + (uint64_t)b.tv_nsec - (uint64_t)a.tv_nsec;
+    XDiscUsbCuenta *c = &xdisc_usb_cuenta;
+    c->lecturas++;
+    c->bytes += ok ? len : 0;
+    c->ns += ns;
+    c->ns_max = ns > c->ns_max ? ns : c->ns_max;
+    return ok;
+}
+
+static bool lee_usb(XDisc *d, void *buf, size_t len, uint64_t off)
+{
+    if (d->dejado || !g_usb) {
+        return false;
+    }
+    /* con la memoria quitada, lo abierto ni se toca */
+    if (g_usb->sello(d->ruta) == d->sello && lee_y_cuenta(d, buf, len, off)) {
+        return true;
+    }
+    uint64_t total = mide(d);
+    if (off > total || len > total - off) {
+        return false; /* la ISO está incompleta: no es culpa de la memoria */
+    }
+    bool ok = false;
+    for (int mal = 0; !ok && mal < 3;) {
+        if (reabre(d)) {
+            xdisc_usb_cuenta.vueltas++;
+            ok = lee_y_cuenta(d, buf, len, off);
+            if (!ok && g_usb->sello(d->ruta) == d->sello) {
+                mal++; /* está puesta y no se deja leer */
+            }
+        } else if (!g_usb->espera()) {
+            d->dejado = true;
+            break;
+        }
+    }
+    g_usb->ya();
+    return ok;
+}
+
+static bool read_at(const XDisc *d, void *buf, size_t len, uint64_t off)
+{
+    if (!d->f) {
+        return false;
+    }
+    pthread_mutex_lock(&g_read_mx);
+    bool ok = d->sello ? lee_usb((XDisc *)d, buf, len, off) : lee(d, buf, len, off);
     pthread_mutex_unlock(&g_read_mx);
     return ok;
 }
@@ -109,19 +204,26 @@ static uint64_t file_size(FILE *f)
     return fstat(fileno(f), &st) == 0 && st.st_size > 0 ? (uint64_t)st.st_size : 0;
 }
 
-bool xdisc_open(XDisc *d, const char *path)
+/* El archivo y sus trozos, sin mirar qué hay dentro */
+static bool abre(XDisc *d, const char *path)
 {
+    static unsigned ids;
     memset(d, 0, sizeof(*d));
     d->fd = -1;
+    d->id = __atomic_add_fetch(&ids, 1, __ATOMIC_RELAXED);
+    d->sello = g_usb && strlen(path) < sizeof(d->ruta) ? g_usb->sello(path) : 0;
+    if (d->sello) {
+        strcpy(d->ruta, path);
+    }
     d->f = fopen(path, "rb");
     if (!d->f) {
         return false;
     }
     setvbuf(d->f, NULL, _IONBF, 0); /* solo se lee por el descriptor */
     d->fd = fileno(d->f);
+    d->size[0] = file_size(d->f);
     const char *pn = part_digit(path);
     if (pn && *pn == '1') { /* v0.18.87: los demás trozos */
-        d->size[0] = file_size(d->f);
         char next[1024];
         for (int i = 2; i <= 8 && strlen(path) < sizeof(next); i++) {
             strcpy(next, path);
@@ -134,6 +236,14 @@ bool xdisc_open(XDisc *d, const char *path)
             d->more[d->nmore++] = f;
             d->size[d->nmore] = file_size(f);
         }
+    }
+    return true;
+}
+
+bool xdisc_open(XDisc *d, const char *path)
+{
+    if (!abre(d, path)) {
+        return false;
     }
     for (size_t i = 0; i < sizeof(k_part_offsets) / sizeof(k_part_offsets[0]); i++) {
         uint8_t vd[XDISC_SECTOR];
@@ -154,16 +264,11 @@ bool xdisc_open(XDisc *d, const char *path)
 
 bool xdisc_open_file(XDisc *d, const char *path, XDiscFile *out)
 {
-    memset(d, 0, sizeof(*d));
     memset(out, 0, sizeof(*out));
-    d->fd = -1;
-    d->f = fopen(path, "rb");
-    if (!d->f) {
+    if (!abre(d, path)) {
         return false;
     }
-    setvbuf(d->f, NULL, _IONBF, 0);
-    d->fd = fileno(d->f);
-    uint64_t n = file_size(d->f);
+    uint64_t n = d->size[0];
     if (!n || n > 0x7FFFFFFFu) {
         xdisc_close(d);
         return false;
@@ -174,20 +279,30 @@ bool xdisc_open_file(XDisc *d, const char *path, XDiscFile *out)
 
 static void dirs_olvidar(void);
 
-void xdisc_close(XDisc *d)
+/* v0.20.79: lo abierto en una memoria que se quitó no se cierra: cerrarlo toca
+ * cosas suyas que ya se soltaron (se pierden unos pocos KB) */
+static void cierra(XDisc *d)
 {
-    if (d->f) {
-        dirs_olvidar();
-    }
-    if (d->f) {
+    bool esta = !d->sello || (g_usb && g_usb->sello(d->ruta) == d->sello);
+    if (d->f && esta) {
         fclose(d->f);
     }
-    for (int i = 0; i < d->nmore; i++) {
+    for (int i = 0; i < d->nmore && esta; i++) {
         fclose(d->more[i]);
     }
     d->nmore = 0;
     d->f = NULL;
     d->fd = -1;
+}
+
+void xdisc_close(XDisc *d)
+{
+    if (d->f) {
+        dirs_olvidar();
+    }
+    pthread_mutex_lock(&g_read_mx);
+    cierra(d);
+    pthread_mutex_unlock(&g_read_mx);
 }
 
 XDiscFile xdisc_root(const XDisc *d)
@@ -266,7 +381,7 @@ static uint8_t *read_dir(const XDisc *d, const XDiscFile *dir)
 #define DIRS_MAX 64
 #define DIRS_BYTES (4u << 20)
 static struct DirGuardada {
-    const FILE *f;
+    unsigned id;
     uint64_t part_off;
     uint32_t sector, size;
     uint8_t *buf;
@@ -291,7 +406,7 @@ static const uint8_t *dir_guardada(const XDisc *d, const XDiscFile *dir)
 {
     for (unsigned i = 0; i < g_ndirs; i++) {
         const struct DirGuardada *g = &g_dirs[i];
-        if (g->sector == dir->sector && g->size == dir->size && g->f == d->f && g->part_off == d->part_off) {
+        if (g->sector == dir->sector && g->size == dir->size && g->id == d->id && g->part_off == d->part_off) {
             return g->buf;
         }
     }
@@ -306,7 +421,7 @@ static const uint8_t *dir_guardada(const XDisc *d, const XDiscFile *dir)
         }
         g_ndirs = g_dirs_bytes = 0;
     }
-    g_dirs[g_ndirs++] = (struct DirGuardada){d->f, d->part_off, dir->sector, dir->size, buf};
+    g_dirs[g_ndirs++] = (struct DirGuardada){d->id, d->part_off, dir->sector, dir->size, buf};
     g_dirs_bytes += dir->size;
     return buf;
 }
@@ -362,11 +477,7 @@ uint64_t xdisc_image_size(const XDisc *d)
     if (!d->f) {
         return 0;
     }
-    uint64_t t = file_size(d->f);
-    for (int i = 0; i < d->nmore; i++) {
-        t += d->size[i + 1];
-    }
-    return t;
+    return mide(d);
 }
 
 static int walk(const uint8_t *dir, uint32_t size, uint32_t off, unsigned depth,

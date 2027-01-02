@@ -62,6 +62,7 @@ jobs:
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/qr_test tests/qr_test.c source/qr.c source/cafe.c && ./build-test/qr_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/resauto_test tests/resauto_test.c source/resauto.c -lm
           ./build-test/resauto_test
+          gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/memusb_test tests/memusb_test.c source/memusb.c source/disc.c -lpthread && ./build-test/memusb_test # v0.20.79
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Isource -o build-test/sound_test tests/sound_test.c source/sound.c source/estira.c source/apu/vp/resample.c -lm && ASAN_OPTIONS=detect_leaks=0 ./build-test/sound_test
           gcc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize=alignment -g -Isource -o build-test/arc_test tests/arc_test.c source/descomprime.c source/7z/*.c && ASAN_OPTIONS=allocator_may_return_null=1 timeout 300 python3 tests/arc_test.py ./build-test/arc_test # v0.20.45
           python3 tests/hd_test.py build-test/hd && for f in address,undefined thread; do gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=$f -Isource -o build-test/hd_test tests/hd_test.c source/hd.c source/prof.c -lm -lpthread && setarch -R ./build-test/hd_test build-test/hd || exit 1; done # v0.20.74
@@ -161,6 +162,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: OpenGL para la Switch (mesa/nouveau, etapa 4c)
         run: dkp-pacman -S --noconfirm --needed switch-mesa switch-libdrm_nouveau switch-curl || dkp-pacman -Sy --noconfirm --needed switch-mesa switch-libdrm_nouveau switch-curl || ls /opt/devkitpro/portlibs/switch/lib/libEGL.a
+      - name: NTFS para las memorias USB (v0.20.79; sin esto, solo FAT32 y exFAT)
+        run: dkp-pacman -S --noconfirm --needed switch-ntfs-3g || dkp-pacman -Sy --noconfirm --needed switch-ntfs-3g || echo "::warning::sin NTFS"
       - name: Vulkan para la Switch (NVK de mesa-switch, el SDK que usa h2nx)
         continue-on-error: true
         run: |

@@ -298,6 +298,9 @@ static void draw_card(const UiCard *c, int x, int y, bool sel)
         cx += chip_w(c->kind) + 8;
     }
     chip(cx, y + CARD_H - 44, sz, C_VARIANT, C_ON_VAR);
+    if (c->dir[0]) { /* v0.20.79 */
+        chip(cx + chip_w(sz) + 8, y + CARD_H - 44, "USB", C_VARIANT, C_ON);
+    }
 }
 
 /* v0.20.22: abrir, buscar, versiones (o la nueva, resaltada), el menú y salir */
@@ -316,6 +319,13 @@ static void draw_library(const UiState *s)
     char sub[192];
     snprintf(sub, sizeof(sub), TR("%d %s en sd:/xbox/  ·  %s"), s->ncards, s->ncards == 1 ? TR("juego") : TR("juegos"),
              s->console);
+    int usb = 0; /* v0.20.79 */
+    for (int i = 0; i < s->ncards; i++) {
+        usb += s->cards[i].dir[0] != 0;
+    }
+    if (usb) {
+        snprintf(sub, sizeof(sub), TR("%d en sd:/xbox/ y %d en USB  ·  %s"), s->ncards - usb, usb, s->console);
+    }
     top_bar(s, s->ncards ? sub : "Emulador de Xbox original para Nintendo Switch");
 
     if (s->ncards == 0) {
@@ -326,7 +336,8 @@ static void draw_library(const UiState *s)
         gfx_text_center(px, 760, py + 160, 30, C_ON, "No hay juegos todavía");
         gfx_text_center(px, 760, py + 210, 21, C_ON_VAR, "Copia tu ISO (.iso o .xiso, de un disco tuyo) a");
         gfx_text_center(px, 760, py + 240, 21, C_GREEN, "sd:/xbox/");
-        gfx_text_center(px, 760, py + 290, 18, C_ON_VAR, "o pulsa A para pasarla por Wi-Fi, desde la computadora o el teléfono.");
+        gfx_text_center(px, 760, py + 274, 18, C_ON_VAR, "o conecta una memoria USB que ya la tenga,");
+        gfx_text_center(px, 760, py + 302, 18, C_ON_VAR, "o pulsa A para pasarla por Wi-Fi, desde la computadora o el teléfono.");
         library_bar(false);
         return;
     }
@@ -3022,6 +3033,21 @@ static void draw_cafe(const UiState *s)
     bottom_bar(b + una, 2 - una);
 }
 
+/* v0.20.79: se quitó la memoria USB (o se durmió la consola) con el juego andando */
+static void draw_usb_falta(const UiState *s)
+{
+    const int w = 700, h = 210, x = (UI_W - w) / 2, y = (UI_H - h) / 2;
+    gfx_rrect(x, y, w, h, 24, C_SURF_HI);
+    gfx_rrect_outline(x, y, w, h, 24, 2, C_GREEN_MID);
+    gfx_text_center(x, w, y + 36, 30, C_ON, "Esperando a la memoria USB");
+    gfx_text_center(x, w, y + 86, 20, C_ON_VAR, "Conéctala otra vez y el juego sigue donde iba.");
+    gfx_text_center(x, w, y + 142, 18, C_ON_VAR, "Para salir del juego, mantén apretado B.");
+    if (s->usb_sale) {
+        gfx_rrect(x + 150, y + 176, w - 300, 8, 4, C_SURF);
+        gfx_rrect(x + 150, y + 176, 8 + (w - 308) * (int)s->usb_sale / 100, 8, 4, C_GREEN);
+    }
+}
+
 void ui_draw(const UiState *s)
 {
     g_nhit = 0;
@@ -3067,6 +3093,9 @@ void ui_draw(const UiState *s)
     }
     if (s->menu && !(s->screen == UI_RUN && s->run_screen)) {
         draw_menu(s); /* v0.20.22: el mismo menú, de configuración (en el juego lo dibuja draw_run) */
+    }
+    if (s->usb_falta) {
+        draw_usb_falta(s);
     }
 }
 

@@ -28,6 +28,7 @@ Dibujadas en una PC con el mismo código del programa; los juegos son de ejemplo
 - **Gráficos:** Vulkan (NVK) u OpenGL, con los vertex programs y los register combiners del juego en la gráfica de la Switch. Texturas HD (agrandadas por XboxNX o de [un paquete tuyo](docs/TEXTURAS_HD.md)), nítidas a lo lejos, y un filtro para la imagen. Resolución automática: 720p en la mano y 1080p en la base, y por encima (bordes suaves) cuando sobra, según lo que aguante la gráfica.
 - **Sonido:** el chip de audio del Xbox, con sus voces y efectos, en otro núcleo.
 - **Disco duro del Xbox:** carpetas normales en la SD, con tus partidas.
+- **Juegos en la SD o en una memoria USB**, sin copiarlos.
 - **Red:** System Link por Wi-Fi e Insignia (Xbox Live). Probado con Halo 2 entre dos consolas.
 - **En tu idioma:** español, inglés, portugués, francés, italiano y alemán, según el de la Switch. *(Available in English: it follows your console's language.)*
 - **Menú sobre el juego**, idioma, región, 16:9, brillo, contraste, gamma y contador de FPS.
@@ -48,7 +49,7 @@ pantalla, y en la base a 1080. Se ve y se apaga en Menú → Sistema → Procesa
 Hace falta una Switch con Atmosphère y el Homebrew Menu.
 
 1. Descarga **`XboxNX_vulkan.nro`** de [Releases](../../releases/latest) y cópialo a `sd:/switch/`.
-2. Copia la ISO de tu juego (`.iso` o `.xiso`) a `sd:/xbox/`. Si la SD es FAT32, pártela en `juego.1.iso`, `juego.2.iso`... O pásala desde XboxNX, [por Wi-Fi](#pasar-juegos-por-wi-fi).
+2. Copia la ISO de tu juego (`.iso` o `.xiso`) a `sd:/xbox/`. Si la SD es FAT32, pártela en `juego.1.iso`, `juego.2.iso`... También puedes dejarla en [una memoria USB](#jugar-desde-una-memoria-usb) o pasarla [por Wi-Fi](#pasar-juegos-por-wi-fi).
 3. Abre el Homebrew Menu **manteniendo R al abrir un juego** (no desde el Álbum: ahí no alcanza la memoria) y entra a XboxNX.
 4. Elige el juego y pulsa **A**.
 
@@ -56,6 +57,16 @@ Hace falta una Switch con Atmosphère y el Homebrew Menu.
 crea XboxNX. Las primeras partidas dan más tirones, mientras se preparan los efectos de cada escena; después quedan guardados.
 
 `XboxNX.nro` es la versión solo con OpenGL, por si la de Vulkan falla.
+
+### Jugar desde una memoria USB
+
+Conecta la memoria o el disco a la base, o al puerto USB-C de la consola con un adaptador OTG.
+Las ISO que tenga salen en la biblioteca con la marca **USB**, y se juegan sin copiarlas.
+
+- FAT32, exFAT o NTFS. Las ISO, en cualquier carpeta (hasta tres adentro). En FAT32, las de más de 4 GB van partidas, como en la SD.
+- XboxNX solo la lee. Tus partidas se guardan en la SD.
+- Si se desconecta o la consola se duerme, el juego espera a que vuelva y sigue donde iba.
+- Un disco duro grande puede pedir más corriente de la que da la consola sola: en ese caso, por la base o con un hub con su propio cargador.
 
 ### Pasar juegos por Wi-Fi
 
@@ -157,6 +168,7 @@ Todo queda en `sd:/switch/XboxNX/`:
 | `perfil.txt` | qué partes del juego gastan más |
 | `perfil_gpu.txt` | en qué se va el tiempo del hilo que dibuja |
 | `red.txt` | qué pasó con la red |
+| `usb.txt` | el último juego desde una memoria USB: qué tan rápido se leyó |
 | `cierre.txt`, `caja_negra.txt` | qué hacía si se cerró |
 | `salida.txt` | al salir con +: si la memoria quedó limpia para volver al menú homebrew |
 | `vulkan.txt`, `vulkan_anterior.txt` | lo que dijo la gráfica, ahora y la vez anterior: si se cayó, por qué, y cuánta memoria usa |
@@ -166,7 +178,7 @@ Todo queda en `sd:/switch/XboxNX/`:
 
 Para probar sin alguna parte, crea un archivo vacío con ese nombre: `jit_simple.txt`,
 `sin_fastmem.txt`, `sin_vertices_gpu.txt`, `sin_precompilar.txt`, `sin_perfil_gpu.txt`,
-`sin_guardar_modelos.txt`, `sin_parches.txt`.
+`sin_guardar_modelos.txt`, `sin_parches.txt`, `sin_usb.txt`.
 
 ### Mandar los registros solos a tu GitHub
 
@@ -235,7 +247,7 @@ recupera hasta 0,15 s en las siguientes.
 
 GitHub Actions compila y prueba cada cambio, y publica la versión cuando llega a
 `main` y pasan todas las pruebas. A mano, con devkitPro (`switch-dev`, `switch-mesa`,
-`switch-libdrm_nouveau`):
+`switch-libdrm_nouveau`, `switch-curl`, y `switch-ntfs-3g` para leer memorias USB en NTFS):
 
 ```
 make                                      # OpenGL
@@ -280,6 +292,7 @@ GPL-3.0-or-later (ver [COPYING](COPYING)). XboxNX se apoya en el trabajo de:
 - [Liberation Sans](https://github.com/liberationfonts) (SIL OFL 1.1, ver [licencia](docs/OFL-Liberation.txt)): la letra de reserva para los programas de Xbox Live; formato según [xboxdevwiki](https://xboxdevwiki.net/Xtf).
 - [h2nx](https://github.com/dukeflywalker/h2nx) (GPL-3.0) y SSX3NX: el núcleo de Vulkan (`source/vk`, ver [PROVENANCE](source/vk/PROVENANCE.md)).
 - xboxrecomp-toolkit, de sp00nz (MIT): la tarjeta de red, el enlace y el enrutador.
+- [libusbhsfs](https://github.com/DarkMatterCore/libusbhsfs) de DarkMatterCore (ISC), con [FatFs](http://elm-chan.org/fsw/ff/) de ChaN y [NTFS-3G](https://github.com/tuxera/ntfs-3g) (GPLv2+): las memorias USB (`source/usbms`, ver [qué cambia](source/usbms/LEEME.md)).
 - [LZMA SDK](https://github.com/ip7z/7zip) de Igor Pavlov (dominio público, en `source/7z`): leer los .7z.
 - `nv2a_vsh_cpu` (dominio público) y stb_truetype (dominio público o MIT).
 - mesa-switch con NVK, devkitPro y libnx.

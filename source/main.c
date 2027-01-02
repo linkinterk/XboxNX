@@ -19,6 +19,7 @@
 #include "idioma.h"
 #include "gfx.h"
 #include "kernel.h"
+#include "memusb.h"
 #include "net.h"
 #include "cafe.h"
 #include "loader.h"
@@ -48,7 +49,7 @@
 #include "apu/apu.h"
 #include <time.h>
 
-#define APP_VER   "0.20.78"
+#define APP_VER   "0.20.79"
 #define GAMES_DIR "sdmc:/xbox"
 #define MAX_GAMES 128
 
@@ -905,7 +906,7 @@ static bool direct_want(void)
 {
     static unsigned fl0;
     static u64 t0;
-    if (!(g_ui.screen == UI_RUN && g_ui.run_screen && !g_ui.menu && !g_ui.run_diag && g_run.state == RUN_ACTIVE &&
+    if (!(g_ui.screen == UI_RUN && g_ui.run_screen && !g_ui.menu && !g_ui.run_diag && !g_ui.usb_falta && g_run.state == RUN_ACTIVE &&
           gpu_enabled() && gpu_direct_ready() && !gpu_direct_failed())) {
         t0 = 0;
         return false;
@@ -1129,6 +1130,171 @@ static int cmp_cards(const void *a, const void *b)
     return strcasecmp(nx, ny);
 }
 
+/* ---- v0.20.79: juegos en una memoria USB (memusb.h) ---- */
+
+static bool g_usb_escanea; /* mirando la lista: si la quitan, no se espera */
+static volatile bool g_usb_dejar; /* B: dejar el juego en vez de esperar */
+static bool g_salir;       /* la consola pidió cerrar mientras se esperaba */
+static void *g_usb_hilo;   /* el principal, el que dibuja y mira los controles */
+
+/* Una vuelta de la espera, en el hilo principal: el aviso y B */
+static bool usb_vuelta(void)
+{
+    static PadState p;
+    static bool lista;
+    static u64 antes, desde;
+    if (!lista) {
+        padInitializeAny(&p);
+        lista = true;
+    }
+    if (!appletMainLoop()) {
+        g_salir = g_usb_dejar = true;
+    }
+    padUpdate(&p);
+    const u64 ya = armGetSystemTick();
+    const bool b = (padGetButtons(&p) & HidNpadButton_B) != 0;
+    if (!b || armTicksToNs(ya - antes) > 1000000000ull) { /* la B de antes de la espera no cuenta */
+        desde = ya;
+    }
+    antes = ya;
+    const u64 ms = armTicksToNs(ya - desde) / 1000000u;
+    g_ui.usb_sale = ms >= 1500 ? 100 : (unsigned)(ms / 15);
+    if (ms >= 1500) {
+        g_usb_dejar = true;
+    }
+    present();
+    svcSleepThread(50000000ull);
+    return !g_usb_dejar;
+}
+
+/* Las de disc.h: las llama el hilo que estaba leyendo */
+static bool usb_espera(void)
+{
+    if (g_usb_escanea || g_usb_dejar) {
+        return false;
+    }
+    g_ui.usb_falta = true;
+    if (armGetTls() != g_usb_hilo) { /* el aviso lo pone el principal, en su vuelta */
+        svcSleepThread(50000000ull);
+        return !g_usb_dejar;
+    }
+    return usb_vuelta();
+}
+
+static void usb_ya(void)
+{
+    g_ui.usb_falta = false;
+    g_ui.usb_sale = 0;
+}
+
+static bool opt_file(const char *name);
+
+static void usb_abre(void)
+{
+    static const XDiscUsb u = {memusb_sello, memusb_busca, usb_espera, usb_ya};
+    g_usb_hilo = armGetTls();
+    if (!opt_file("sin_usb.txt")) {
+        xdisc_usb(&u);
+        memusb_abre();
+    }
+}
+
+static void card_ruta(const UiCard *c, char *out, size_t n)
+{
+    snprintf(out, n, "%s/%s", c->dir[0] ? c->dir : GAMES_DIR, c->file);
+}
+
+/* La misma ISO, aunque la memoria tenga ahora otro nombre (ums0:, ums1:) */
+static bool es_la_misma(const UiCard *c, const MemusbIso *m)
+{
+    const char *a = strchr(c->dir, ':'), *b = strchr(m->dir, ':');
+    return a && b && !strcmp(a, b) && !strcmp(c->file, m->file) && c->size == m->size;
+}
+
+/* Pone en la biblioteca lo que hay ahora en las memorias, y quita lo que ya no está.
+ * Las que ya se habían leído no se leen otra vez (al despertar la consola, todas). */
+static void usb_juntar(void)
+{
+    static MemusbIso l[MAX_GAMES];
+    static bool nueva[MAX_GAMES];
+    const int n = memusb_isos(l, MAX_GAMES);
+    int faltan = 0, quedan = 0;
+    for (int i = 0; i < n; i++) {
+        nueva[i] = true;
+    }
+    for (int j = 0; j < g_ncards; j++) {
+        bool sigue = !g_cards[j].dir[0];
+        for (int i = 0; i < n && !sigue; i++) {
+            if (nueva[i] && es_la_misma(&g_cards[j], &l[i])) {
+                snprintf(g_cards[j].dir, sizeof(g_cards[j].dir), "%s", l[i].dir);
+                nueva[i] = false;
+                sigue = true;
+            }
+        }
+        if (!sigue) {
+            ui_card_free(&g_cards[j]);
+        } else {
+            if (quedan != j) {
+                g_cards[quedan] = g_cards[j];
+            }
+            quedan++;
+        }
+    }
+    g_ncards = quedan;
+    for (int i = 0; i < n; i++) {
+        faltan += nueva[i];
+    }
+    const UiScreen antes = g_ui.screen;
+    g_ui.load_total = faltan;
+    g_ui.load_done = 0;
+    g_usb_escanea = true;
+    for (int i = 0; i < n && g_ncards < MAX_GAMES; i++) {
+        if (!nueva[i]) {
+            continue;
+        }
+        g_ui.screen = UI_LOADING;
+        g_ui.load_name = l[i].file;
+        present();
+        g_ui.load_done++;
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", l[i].dir, l[i].file);
+        bool ok = game_open(&g_scan, path);
+        if (g_scan.disc_ok) { /* en una USB puede haber ISO de cualquier otra cosa */
+            UiCard *c = &g_cards[g_ncards++];
+            ui_card_from_game(c, &g_scan, l[i].file, l[i].size, ok);
+            snprintf(c->dir, sizeof(c->dir), "%s", l[i].dir);
+        }
+        game_close(&g_scan);
+    }
+    g_usb_escanea = false;
+    g_ui.load_name = NULL;
+    g_ui.screen = antes;
+}
+
+static void keep_visible(void);
+
+/* Se conectó o se quitó una memoria, con la biblioteca en pantalla */
+static void usb_cambio(void)
+{
+    static char file[256], dir[224];
+    const UiCard *c = g_ui.sel < g_ncards ? &g_cards[g_ui.sel] : NULL;
+    const char *d = c ? strchr(c->dir, ':') : NULL;
+    snprintf(file, sizeof(file), "%s", c ? c->file : "");
+    snprintf(dir, sizeof(dir), "%s", d ? d : "");
+    usb_juntar();
+    qsort(g_cards, (size_t)g_ncards, sizeof(g_cards[0]), cmp_cards);
+    g_ui.ncards = g_ncards;
+    g_ui.sel = 0;
+    for (int i = 0; i < g_ncards; i++) {
+        d = strchr(g_cards[i].dir, ':');
+        if (!strcmp(g_cards[i].file, file) && !strcmp(d ? d : "", dir)) {
+            g_ui.sel = i;
+        }
+    }
+    g_ui.first_row = 0;
+    keep_visible();
+}
+
 static void scan_games(void)
 {
     for (int i = 0; i < g_ncards; i++) {
@@ -1165,6 +1331,7 @@ static void scan_games(void)
         ui_card_from_game(&g_cards[g_ncards++], &g_scan, names[i], size, ok);
         game_close(&g_scan);
     }
+    usb_juntar();
     qsort(g_cards, (size_t)g_ncards, sizeof(g_cards[0]), cmp_cards);
     g_ui.load_name = NULL;
     g_ui.ncards = g_ncards;
@@ -1187,7 +1354,9 @@ static void keep_visible(void)
 static void open_detail(void)
 {
     char path[512];
-    snprintf(path, sizeof(path), GAMES_DIR "/%s", g_cards[g_ui.sel].file);
+    card_ruta(&g_cards[g_ui.sel], path, sizeof(path));
+    g_usb_dejar = false;
+    memset(&xdisc_usb_cuenta, 0, sizeof(xdisc_usb_cuenta));
     game_close(&g_game);
     game_open(&g_game, path);
     g_ui.game = &g_game;
@@ -1604,7 +1773,7 @@ static void mandar_paso(u64 k, int tx, int ty, bool *dirty)
             for (int i = 0; i < g_ui.rec.notras; i++) {
                 puerto = strcmp(g_ui.rec.otra[i].ip, g_ui.man_ip) ? puerto : g_ui.rec.otra[i].puerto;
             }
-            snprintf(ruta, sizeof(ruta), GAMES_DIR "/%s", g_cards[g_ui.man_sel].file);
+            card_ruta(&g_cards[g_ui.man_sel], ruta, sizeof(ruta));
             mandar_abre(ruta, g_ui.man_ip, puerto);
         }
         mandar_info(&g_ui.man);
@@ -1660,9 +1829,29 @@ static int menu_step(int v, int d, int step, int lo, int hi)
     return v < lo ? lo : v > hi ? hi : v;
 }
 
+/* v0.20.79: cómo fue el juego desde la USB, para los registros */
+static void usb_apunta(void)
+{
+    const XDiscUsbCuenta c = xdisc_usb_cuenta;
+    if (!c.lecturas) {
+        return;
+    }
+    FILE *f = fopen(DIR_APP "usb.txt", "w");
+    if (f) {
+        char t[64];
+        fprintf(f, "Último juego desde una memoria USB: %s (%08X) · memoria: %s\n", g_game.xbe.title_name, (unsigned)g_game.xbe.title_id,
+                memusb_cual(g_game.disc.ruta, t, sizeof(t))[0] ? t : "ya no está puesta");
+        fprintf(f, "%llu lecturas · %.1f MB · %.1f MB/s · %.2f ms cada una · la más larga %.1f ms · abierta otra vez: %u\n",
+                (unsigned long long)c.lecturas, (double)c.bytes / 1e6, c.ns ? (double)c.bytes * 1e3 / (double)c.ns : 0.0,
+                (double)c.ns / 1e6 / (double)c.lecturas, (double)c.ns_max / 1e6, c.vueltas);
+        fclose(f);
+    }
+}
+
 /* v0.20.29: y a la biblioteca */
 static void detener(void)
 {
+    usb_apunta();
     g_run.state = RUN_CPU_STOP;
     snprintf(g_run.end, sizeof(g_run.end), TR("Detenido por ti"));
     env_enviar("se detuvo el juego"); /* v0.20.19 */
@@ -2282,6 +2471,7 @@ int main(int argc, char **argv)
     g_ui.version = APP_VER;
     g_ui.cards = g_cards;
     g_ui.probe = &g_probe;
+    usb_abre(); /* v0.20.79: lo que esté puesto entra en la biblioteca en un par de segundos */
     scan_games();
     AppletType at = appletGetAppletType(); /* v0.20.33 */
     g_ui.album = at != AppletType_Application && at != AppletType_SystemApplication;
@@ -2317,8 +2507,25 @@ int main(int argc, char **argv)
     }
     parches_on = !opt_file("sin_parches.txt"); /* v0.20.27: parches.c, para probar */
 
-    while (appletMainLoop()) {
+    unsigned usb_visto = 0; /* v0.20.79 */
+    u64 usb_t = 0;
+    while (!g_salir && appletMainLoop()) {
         clocks_hold(); /* v0.22.9 */
+        while (g_ui.usb_falta && usb_vuelta()) { /* otro hilo espera a la memoria USB: aquí, el aviso */
+        }
+        if (g_usb_dejar && g_ui.screen == UI_RUN) {
+            g_usb_dejar = false;
+            detener();
+            dirty = true;
+        }
+        if (usb_visto != memusb_cambios()) {
+            usb_visto = memusb_cambios();
+            usb_t = armGetSystemTick();
+        } else if (usb_t && g_ui.screen == UI_LIBRARY && !g_ui.menu && !g_ui.cafe_aviso && armTicksToNs(armGetSystemTick() - usb_t) > 700000000ull) {
+            usb_t = 0; /* (al despertar se va y vuelve: un solo cambio) */
+            usb_cambio();
+            dirty = true;
+        }
         reloj_tick();
         padUpdate(&pad);
         u64 k = padGetButtonsDown(&pad);
@@ -2889,10 +3096,13 @@ int main(int argc, char **argv)
     gpu_ram_suelta(0, VM_RAM_SIZE);
     vm_free(&g_vm);
     crash_step("cerrar el juego");
+    usb_apunta();
     game_close(&g_game);
     for (int i = 0; i < g_ncards; i++) {
         ui_card_free(&g_cards[i]);
     }
+    crash_step("soltar la memoria USB");
+    memusb_cierra();
     crash_step("cerrar la pantalla");
     fb_close();
     plExit();

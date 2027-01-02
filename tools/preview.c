@@ -68,7 +68,7 @@ static unsigned char *read_file(const char *path, size_t *len)
 static Game g_game;
 
 #ifndef PREVIEW_VER
-#define PREVIEW_VER "0.20.78" /* la del Makefile: -DPREVIEW_VER */
+#define PREVIEW_VER "0.20.79" /* la del Makefile: -DPREVIEW_VER */
 #endif
 
 /* Una sección del menú: {nombre, valor, "" si se puede cambiar y "-" si no}; como menu_build de main.c */
@@ -133,6 +133,9 @@ int main(int argc, char **argv)
         }
         if (i != 1 && i != 3) {
             fake_icon(&c->icon, i);
+        }
+        if (i == 1 || i == 2) { /* v0.20.79 */
+            snprintf(c->dir, sizeof(c->dir), "ums0:/juegos");
         }
     }
 
@@ -260,6 +263,10 @@ int main(int argc, char **argv)
     s.sel = 0;
     ui_draw(&s);
     save(argv[3], "2_biblioteca");
+    s.usb_falta = true, s.usb_sale = 40; /* v0.20.79 */
+    ui_draw(&s);
+    save(argv[3], "43_usb_falta");
+    s.usb_falta = false, s.usb_sale = 0;
     { /* v0.20.22: la configuración (+ y −), y dónde se toca la barra de abajo */
         static const char *const m[][2] = {{"Pasar juegos por Wi-Fi", "pulsa A"}, {"Idioma de XboxNX", "Español"}, {"Idioma del Xbox", "Español"}, {"Región del Xbox", "la del juego"}, {"Formato de pantalla", "16:9"},
                                            {"Actualizar XboxNX", "tienes la " PREVIEW_VER}, {"Datos del juego elegido", "pulsa A"},

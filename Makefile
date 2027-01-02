@@ -40,9 +40,19 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	XboxNX
 APP_TITLE	:=	XboxNX
 APP_AUTHOR	:=	Linkinterk
-APP_VERSION	:=	0.20.78
+APP_VERSION	:=	0.20.79
 BUILD		:=	build
 SOURCES		:=	source source/apu source/apu/vp source/apu/dsp source/vsh source/usb source/7z
+
+# v0.20.79: juegos en una memoria USB (source/usbms: libusbhsfs). FAT32 y exFAT
+# siempre; NTFS si está instalado switch-ntfs-3g (dkp-pacman -S switch-ntfs-3g)
+USBMS		:=	source/usbms source/usbms/fatfs source/usbms/sxos
+ifneq ($(wildcard $(PORTLIBS)/lib/libntfs-3g.a),)
+USBMS		+=	source/usbms/ntfs-3g
+NTFS_LIB	:=	-lntfs-3g
+NTFS_DEF	:=	-DGPL_BUILD
+endif
+SOURCES		+=	$(USBMS)
 DATA		:=	data
 INCLUDES	:=	include source
 #ROMFS	:=	romfs
@@ -65,7 +75,7 @@ LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*
 
 # v0.20.16: libcurl para el actualizador (HTTPS)
 CURL	:= $(filter -l% %.a,$(shell $(PORTLIBS)/bin/curl-config --static-libs 2>/dev/null || echo -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz))
-LIBS	:= $(CURL) -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lm
+LIBS	:= $(NTFS_LIB) $(CURL) -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -77,7 +87,7 @@ LIBDIRS	:= $(PORTLIBS) $(LIBNX)
 # mismo que usa h2nx) se enlaza su mesa: OpenGL más nuevo (26.x) y Vulkan
 ifneq ($(strip $(NVK_SDK)),)
 LIBDIRS	:= $(NVK_SDK) $(PORTLIBS) $(LIBNX)
-LIBS	:= -Wl,--start-group -lEGL -lglapi -lvulkan -lexpat -lzstd -lz $(CURL) -Wl,--end-group -lstdc++ -lnx -lm
+LIBS	:= $(NTFS_LIB) -Wl,--start-group -lEGL -lglapi -lvulkan -lexpat -lzstd -lz $(CURL) -Wl,--end-group -lstdc++ -lnx -lm
 CFLAGS	+= -DXBOXNX_VULKAN
 endif
 
@@ -122,6 +132,8 @@ endif
 export OFILES_BIN	:=	$(addsuffix .o,$(BINFILES))
 export OFILES_SRC	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o) $(SSFILES:.S=.o)
 export OFILES 	:=	$(OFILES_BIN) $(OFILES_SRC)
+# v0.20.79: la biblioteca de USB está escrita para C23
+export USBMS_O	:=	$(patsubst %.c,%.o,$(foreach dir,$(USBMS),$(notdir $(wildcard $(dir)/*.c))))
 export HFILES_BIN	:=	$(addsuffix .h,$(subst .,_,$(BINFILES)))
 
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
@@ -196,6 +208,8 @@ else
 .PHONY:	all
 
 DEPENDS	:=	$(OFILES:.o=.d)
+
+$(USBMS_O): CFLAGS += -std=gnu2x -D_GNU_SOURCE $(NTFS_DEF) -Wno-implicit-fallthrough
 
 #---------------------------------------------------------------------------------
 # main targets

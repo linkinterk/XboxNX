@@ -352,3 +352,10 @@ v0.20.78: `reloj_gpu` (`source/resauto.c`): el escalón más bajo con el que el 
 vez. Solo baja si la resolución ya está en su tope (`max_auto` en `source/main.c`: con el reloj automático, `RES_PANTALLA`, no más). Escalones en
 `clocks_escalones_gpu`: 307, 384, 460 y 614 en la mano, 460, 614, 768 y 844 en la base, y el último es lo que haya al máximo (con un perfil de sys-clk más
 alto, ese). Por encima de lo pedido: `oc_pide(1, Hz)`, como el procesador. El registro de Doom 3 con la 0.20.76 estaba en la mano, a 1080 líneas y 768 MHz.
+
+v0.20.79: juegos desde USB. `source/usbms` es libusbhsfs (qué cambia: su LEEME.md); `source/memusb.c` busca las ISO (en anchura, hasta 3 carpetas, 400 como
+mucho, las que suenan a juegos antes) y le pone un número a cada conexión (`memusb_sello`). En `source/disc.c`, una ISO de USB recuerda su ruta y ese número
+(`XDisc.sello`): si cambió, lo abierto ni se toca (ni se cierra: el volumen ya se soltó) y `lee_usb` espera a que `memusb_busca` encuentre la misma ruta con el
+mismo tamaño, la abre y repite la lectura. Dormir la consola es eso mismo. El aviso lo dibuja `usb_vuelta` (`source/main.c`), desde dentro de la lectura si leía
+el hilo principal. Con FatFs, un salto dentro de un archivo recorría su cadena en la FAT desde el principio (4 GB en FAT32: 1024 lecturas de un sector); ahora,
+la lista de tramos al abrir, leída de 32 KB en 32 KB. Probado en qemu con imágenes de mkfs.vfat y mkfs.exfat y el archivo en 480 tramos.

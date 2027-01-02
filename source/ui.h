@@ -29,6 +29,7 @@ typedef struct UiCard {
     XImage icon;
     bool ok;            /* se pudo leer el XBE */
     char error[128];
+    char dir[224];      /* v0.20.79: la carpeta, si está en una memoria USB ("ums0:/juegos"); vacío: sd:/xbox */
 } UiCard;
 
 typedef enum { UI_LOADING, UI_LIBRARY, UI_DETAIL, UI_PROBE, UI_MEMORY, UI_RUN, UI_STAGES, UI_VERSIONS, UI_RECIBIR, UI_INSIGNIA, UI_MANDAR, UI_PARTIDAS, UI_CAFE } UiScreen;
@@ -82,6 +83,8 @@ typedef struct UiState {
     int menu_tab, menu_row, menu_n;
     UiMenuRow menu_rows[UI_MENU_ROWS];
     char menu_note[260];
+    volatile bool usb_falta; /* v0.20.79: el juego espera a que vuelva su memoria USB */
+    unsigned usb_sale;       /* ...y cuánto llevan apretando B para dejarlo, de 0 a 100 */
     char toast[300];         /* un aviso en el registro (el volcado) */
     int ver_sel, ver_first;  /* v0.20.16: la pantalla de versiones */
     bool ver_ask;            /* A otra vez para confirmar */

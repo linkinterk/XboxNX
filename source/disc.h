@@ -26,7 +26,36 @@ typedef struct XDisc {
     uint64_t part_off;     /* donde empieza la partición del juego */
     uint32_t root_sector;
     uint32_t root_size;
+    unsigned id;           /* v0.20.79: distinto en cada apertura (las carpetas guardadas) */
+    /* v0.20.79: en una memoria USB (ver XDiscUsb) */
+    unsigned sello;        /* el de la memoria de donde se abrió (0: no es USB) */
+    bool dejado;           /* ya no se espera por ella */
+    char ruta[512];
 } XDisc;
+
+/* v0.20.79: las memorias USB se quitan, y al dormir la consola se van y vuelven
+ * solas: lo abierto deja de servir. Con esto, una lectura espera a que la memoria
+ * esté otra vez, abre la misma ISO y sigue donde iba. Lo pone memusb.c. */
+typedef struct XDiscUsb {
+    /* La memoria de esa ruta, con un número distinto cada vez que se conecta; 0:
+     * no es de USB o no está. */
+    unsigned (*sello)(const char *ruta);
+    /* La misma ISO (ruta dentro de la memoria y tamaño) en lo que esté puesto
+     * ahora; cambia ruta. */
+    bool (*busca)(char *ruta, size_t cap, uint64_t size);
+    /* No está: se llama cada vez, duerme un rato, y false es dejarlo. */
+    bool (*espera)(void);
+    /* Terminó de esperar, bien o mal. */
+    void (*ya)(void);
+} XDiscUsb;
+void xdisc_usb(const XDiscUsb *u);
+/* Cuánto se leyó de la USB y en cuánto tiempo, la lectura más larga (sin contar las
+ * esperas) y cuántas veces se abrió otra vez (usb.txt) */
+typedef struct XDiscUsbCuenta {
+    uint64_t lecturas, bytes, ns, ns_max;
+    unsigned vueltas;
+} XDiscUsbCuenta;
+extern XDiscUsbCuenta xdisc_usb_cuenta;
 
 typedef struct XDiscFile {
     uint32_t sector;

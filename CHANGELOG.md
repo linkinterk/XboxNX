@@ -2,6 +2,17 @@
 
 Las versiones publicadas. El detalle técnico está en [docs/HISTORIAL.md](docs/HISTORIAL.md).
 
+## 0.20.79
+
+- **Juegos desde una memoria USB.** Conecta una memoria, un disco o un lector de tarjetas al puerto USB-C (con un adaptador OTG) o a los de la base, y las ISO que tenga salen en la biblioteca con la marca **USB**, junto a las de la SD. Se juegan desde ahí, sin copiarlas.
+  - Pueden estar en cualquier carpeta, hasta tres adentro. Lo que no sea un juego de Xbox no sale.
+  - Sirve con FAT32, exFAT y NTFS. En FAT32, una ISO de más de 4 GB va partida, igual que en la SD.
+  - **Se abre solo para leer:** XboxNX no escribe nada en ella. Las partidas guardadas siguen en la SD.
+  - Si se desconecta, o si la consola se duerme, el juego espera a que vuelva y sigue donde iba.
+- Falta probarlo con más memorias. Si la tuya no aparece, `switch/XboxNX/sin_usb.txt` (vacío) lo apaga todo.
+
+*Play straight from a USB drive: plug a stick, disk or card reader into the USB-C port (OTG adapter) or the dock, and the games on it show up in the library. FAT32, exFAT and NTFS, read only; saves stay on the SD card.*
+
 ## 0.20.78
 
 - **La gráfica también baja sola.** El procesador ya lo hacía; la gráfica se quedaba siempre al máximo, aunque un cuadro le ocupara un tercio del tiempo. Ahora usa la velocidad más baja con la que le sobra, y si algo la apura, sube al máximo en un segundo. Menos calor, menos ventilador y más batería. También con sys-clk u Horizon OC, igual que el procesador: un valor temporal que se quita al salir.
